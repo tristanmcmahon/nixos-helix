@@ -11,6 +11,21 @@ let
   helixLib = import ../lib/helix.nix { inherit lib pkgs utils; };
   cfg = config.helix.gaming;
   doomRoot = "${helix.gamesNvme.mountPoint}/doom";
+  # Experimental identity probe. Steam is expected to invoke this as its game
+  # launch shell with -c COMMAND; preserve the arguments exactly. Unlike #142,
+  # this does not wrap /bin/sh in MangoHud or preload any game libraries.
+  steamLaunchProbe = pkgs.writeShellScript "helix-steam-launch-probe" ''
+    app_id="''${SteamAppId:-unknown}"
+    compat_id="''${STEAM_COMPAT_APP_ID:-unknown}"
+    first_arg="''${1:-none}"
+    state_dir="''${XDG_STATE_HOME:-$HOME/.local/state}/helix"
+    if mkdir -p -- "$state_dir" 2>/dev/null; then
+      printf 'appid=%s compat_id=%s argc=%s first=%s\n' \
+        "$app_id" "$compat_id" "$#" "$first_arg" \
+        >> "$state_dir/steam-launch-probe.log" 2>/dev/null || true
+    fi
+    exec /bin/sh "$@"
+  '';
   doomRunnerCommand = pkgs.writeShellApplication {
     name = "doomrunner";
     runtimeInputs = with pkgs; [
@@ -102,6 +117,9 @@ in
         # desktop environment or edit Steam's mutable launch preferences.
         package = pkgs.steam.override {
           extraEnv = {
+            # OBSERVATION ONLY: intentionally experimental. Do not promote this
+            # into main before the real Steam launch path is qualified.
+            STEAM_GAME_LAUNCH_SHELL = "${steamLaunchProbe}";
             MANGOHUD = "1";
             MANGOHUD_CONFIG = "autostart_log=5,log_duration=0,log_interval=100,output_folder=${helix.home}/.local/state/helix/game-benchmarks,permit_upload=0";
           };
