@@ -33,39 +33,57 @@ state, safety, and network rules.
   rule, not to mirror implementation details. Keep docs in step: `check-docs.py`
   verifies some cross-file facts.
 
-## Runtime safety gate — 2026-11-27 Steam incident
+## Experimentation, recovery and promotion — 2026-11-27 lesson
 
-- **The ability to use the workstation is a hard invariant.** Game launch,
-  window display, inputs and Steam startup outrank optional instrumentation,
-  including FPS logging, monitoring, and convenience features.
-- Classify changes to Steam/Proton startup, wrapper or FHS environments,
-  `LD_PRELOAD`, `LD_LIBRARY_PATH`, `XDG_DATA_DIRS`, Vulkan layers,
-  `STEAM_GAME_LAUNCH_SHELL`, `extraProfile`, `extraBwrapArgs`, and
-  other game-launch hooks as **runtime-critical**.
-- For runtime-critical changes, CI, Nix evaluation, a full closure build,
-  a clean `helix-health --check`, and an apparently successful activation
-  are **not** evidence that games launch. No merge or release based solely
-  on those checks. Keep experiments on a branch; require the owner's
-  explicit permission for an isolated, reversible live test on Helix.
-- Before promoting such a change to `main`, record evidence from the
-  candidate itself: Steam starts; Noita starts **and displays a window**;
-  Tekken 7 and/or Space Marine 2 launch; existing Vulkan FPS recording
-  still produces a fresh CSV. For claimed automatic OpenGL support,
-  verify a new Noita CSV with **no per-game override**. Distinguish tested
-  cases from untested claims and preserve the old configuration for rollback.
-  Never substitute a sample from a different generation or a manual
-  `mangohud %command%` launch for automatic acceptance.
-- Never edit users' game launch options, bypass hamSteam, or introduce
-  Steam-wide loader preloads or game-launch overrides as a speculative
-  fix. Such mechanisms are not qualified by static checks and must not
-  enter `main` without the complete runtime evidence and owner approval.
-- At the first launch/display regression, stop. Restore the known-good
-  generation, restart/reboot as needed, and verify that games work.
-  Revert dangerous code from `main` before any future update; do not
-  stack further unqualified fixes on a broken baseline.
-- If a safe implementation is not demonstrated, leave the feature
-  incomplete. OpenGL recording is optional; working games are not.
-  See `docs/mangohud-incident-2026-11-27.md`.
+Helix is a gaming computer **and** an engineering playground. The owner is
+comfortable occasionally breaking the running system while learning. Do not
+treat "never break the computer" as a requirement or replace engineering
+judgement with a blanket ban on risky mechanisms.
+
+Separate two operations explicitly:
+
+- **Experiment:** work in a branch, state the hypothesis and uncertainty,
+  choose the smallest meaningful test, predict what can break, identify a
+  known-good NixOS generation and a recovery procedure before activation.
+  With the owner's permission, temporary activation or deliberate breakage is
+  fine. Record what actually happened, including negative results. A failed
+  experiment can be a successful investigation.
+- **Promote to normal use:** require evidence from *that candidate* that the
+  relevant functionality works on Helix. Passing CI, evaluation, a closure
+  build, or `helix-health --check` does not prove that Steam/Proton games
+  start, display a window, or capture FPS. Keep experimental branches out of
+  `main` until the owner and evidence justify promotion.
+
+For changes to Steam/Proton startup, FHS/pressure-vessel, loader environment,
+graphics instrumentation, or game launch hooks:
+
+1. Preserve the currently working configuration and a bootable recovery
+   generation; avoid automatic GC while evaluating an experiment.
+2. Test in stages. First verify that any new launch interception is an
+   identity/pass-through operation, before attaching MangoHud or changing
+   the game command. Observe the actual arguments, architecture and runtime
+   boundaries instead of assuming they survive.
+3. Verify Steam starts, Noita starts **and displays**, and at least one
+   previously working Vulkan title still launches. Verify new CSVs for any
+   claimed logging functionality. An automatic Noita claim requires a fresh
+   Noita CSV **without** a manually configured per-game override.
+4. If a stage fails, isolate the failure rather than stacking speculative
+   changes. Roll back to the known-good system when the experiment is over.
+   Do not call a rollback a fix for repository `main`: ensure `main`
+   remains or is restored to a qualified configuration before routine updates.
+5. Do not rewrite mutable Steam game launch preferences or duplicate hamSteam
+   ownership as an incidental shortcut; any intentional integration with
+   that sibling project requires explicit scope and a separate review.
+
+An experiment may use `LD_PRELOAD`, `STEAM_GAME_LAUNCH_SHELL` or another
+risky mechanism deliberately: these are **not forbidden**. Their inclusion
+requires honest labelling, staged validation and a recovery path, not a
+fictional guarantee that they cannot cause trouble. Once a risk is understood,
+the owner may decide it is worthwhile.
+
+See `docs/mangohud-incident-2026-11-27.md` for the actual regression and
+its observed recovery. Be a competent experimental collaborator, not either
+a reckless improviser or an overprotective custodian.
 
 ## Validation
 
