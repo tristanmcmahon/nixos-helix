@@ -30,6 +30,12 @@ let
         >> "$state_dir/steam-launch-probe.log" 2>/dev/null || true
     fi
     if [ "$#" -eq 1 ]; then
+      # Experimental: match only Noita's verified AppID. The manual Steam
+      # option "mangohud %command%" successfully captured Noita, but this
+      # wrapper position is *not* yet qualified across pressure-vessel.
+      if [ "$app_id" = 881100 ]; then
+        exec ${pkgs.mangohud}/bin/mangohud /bin/sh -c "$1"
+      fi
       exec /bin/sh -c "$1"
     else
       exec /bin/sh "$@"
