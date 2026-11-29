@@ -11,20 +11,29 @@ let
   helixLib = import ../lib/helix.nix { inherit lib pkgs utils; };
   cfg = config.helix.gaming;
   doomRoot = "${helix.gamesNvme.mountPoint}/doom";
-  # Experimental identity probe. Steam is expected to invoke this as its game
-  # launch shell with -c COMMAND; preserve the arguments exactly. Unlike #142,
-  # this does not wrap /bin/sh in MangoHud or preload any game libraries.
+  # Experimental identity probe. Steam passes the entire launch command as
+  # a single argument for Noita (observed on Helix); interpret it as shell
+  # command text, not a shell script filename. Other shapes pass through.
+  # Neither path wraps /bin/sh in MangoHud or alters loader variables.
   steamLaunchProbe = pkgs.writeShellScript "helix-steam-launch-probe" ''
     app_id="''${SteamAppId:-unknown}"
     compat_id="''${STEAM_COMPAT_APP_ID:-unknown}"
-    first_arg="''${1:-none}"
     state_dir="''${XDG_STATE_HOME:-$HOME/.local/state}/helix"
+    if [ "$#" -eq 1 ]; then
+      mode="command-string"
+    else
+      mode="argv"
+    fi
     if mkdir -p -- "$state_dir" 2>/dev/null; then
-      printf 'appid=%s compat_id=%s argc=%s first=%s\n' \
-        "$app_id" "$compat_id" "$#" "$first_arg" \
+      printf 'appid=%s compat_id=%s argc=%s mode=%s\n' \
+        "$app_id" "$compat_id" "$#" "$mode" \
         >> "$state_dir/steam-launch-probe.log" 2>/dev/null || true
     fi
-    exec /bin/sh "$@"
+    if [ "$#" -eq 1 ]; then
+      exec /bin/sh -c "$1"
+    else
+      exec /bin/sh "$@"
+    fi
   '';
   doomRunnerCommand = pkgs.writeShellApplication {
     name = "doomrunner";
