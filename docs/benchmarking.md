@@ -59,10 +59,10 @@ Automatic recording is qualified only for the observed Vulkan/Proton
 paths (including Space Marine 2 and Tekken 7). OpenGL games such as Noita
 are **not** instrumented automatically. A temporary per-game
 `mangohud %command%` launch option successfully recorded Noita in a live
-test. Do not install a Steam-wide preload, replace
-`STEAM_GAME_LAUNCH_SHELL`, modify Steam's bubblewrap environment, or change
-per-game launch options to make that automatic without prior explicit
-approval and a reversible, real-game test.
+test. A future experiment may use a Steam
+launch hook, preload or other mechanism, but only as a deliberately
+reversible, unqualified branch experiment. The goal is evidence, not
+premature promotion of a proposed fix.
 
 On 27 November 2026, the Steam-wide OpenGL preload added by #141 and
 the game-launch-shell hook in #142 caused failures launching Noita.
@@ -72,11 +72,12 @@ launched normally after reboot. CI had passed for the bad changes; CI
 does not establish that Steam games can start or display a window.
 See [the incident record](mangohud-incident-2026-11-27.md).
 
-The next experiment, if any, belongs on an unmerged branch and must
-demonstrate normal Steam startup, visible game windows, a Noita session,
-and preservation of Vulkan logging on the actual workstation before
-promotion. In the absence of that evidence, keep the existing working
-Vulkan-only logging and accept that OpenGL requires an opt-in launch option.
+The next experiment belongs on an unmerged branch. It may temporarily
+break Steam or a game as long as there is a known-good NixOS generation
+and a deliberate test plan. Before **promotion** to normal use, demonstrate
+normal Steam startup, visible game windows, a Noita session, and preservation
+of Vulkan logging on the actual workstation. Until then, the qualified
+baseline remains automatic Vulkan-only logging; OpenGL is opt-in.
 
 ### Managed GPU benchmarking is separate
 

@@ -49,20 +49,24 @@ an optional benchmark feature.
   after local rollback; source repair was not completed first.
 - The scope and risk of the change were disproportionate to the feature.
 
-## Containment and policy
+## Containment and operating lesson
 
-- Remove PR #141's Steam-wide loader overrides while preserving its
-  independent benchmark CSV reader improvements.
-- Keep PR #143's earlier revert of #142.
-- Preserve Steam-scoped Vulkan recording from #140.
-- Do not implement automatic OpenGL injection until a branch-isolated
-  candidate has passed owner-authorised live testing: Steam opens,
-  Noita displays and plays, Tekken 7 or Space Marine 2 displays and
-  plays, and fresh per-game CSVs show no regression. A claimed
-  automatic Noita capture must work without a manual launch option.
-- Roll back immediately if a game stops launching, and do not merge
-  unverified follow-up fixes. An incomplete optional feature is
-  preferable to compromising the computer.
+- PR #144 restored the Steam package configuration from the
+  known-working pre-#141 revision and preserved the independent benchmark
+  history improvements.
+- PR #143 reverted the failed #142 game-shell override.
+- The incident was not caused by trying something ambitious. It was caused
+  by promoting unverified runtime changes, treating confident hypotheses
+  as diagnoses and adding complexity before isolating the failure.
+- Experimental breakage is acceptable when it is **deliberate,
+  recoverable and informative**. Record the known-good generation, make
+  small staged changes, collect runtime evidence and back out.
+- Passing CI is not proof of Steam or Noita usability. Do not silently
+  promote an experiment to `main`; demonstrate real game windows and
+  capture results on the experimental configuration first.
+- Previous blanket bans on Steam launch hooks and preloads were an
+  overcorrection. This repository now permits explicitly scoped experiments
+  while keeping a separate evidence bar for normal deployment.
 
-This record is about evidence and operating rules, not a claim that a
-new automatic OpenGL solution has been found.
+This record describes what we observed, not a root-cause proof or a
+guarantee that a different injection mechanism will work.
