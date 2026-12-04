@@ -9,10 +9,10 @@ cannot recreate:
 - `/etc/NetworkManager/system-connections`.
 
 Snapshots go to `/mnt/infernalnexus/nas1/data/backups/helix-restic`, encrypted
-and deduplicated. That is the NAS's `/volume1/nas1/data/backups`, the same
-directory as the hamology archives below; `config/infernalnexus.nix` names it
-once for every Helix backup. Like the hamology archives, only the two newest
-snapshots are kept (`backups.keep` in the same file drives both). That is
+and deduplicated. That is the NAS's `/volume1/nas1/data/backups`, which also
+contains separately owned hamology archives. `config/infernalnexus.nix` names
+the Restic destination and retention. Only the two newest Helix Restic
+snapshots are kept. That is
 normally the last two nights, so a file is recoverable for about two nights
 after it changes or disappears; a manual run counts as a snapshot and shortens
 the window. Each run ends
@@ -72,8 +72,8 @@ rmdir backup   # fails, and says why, if anything is left behind
 The first run after the move prunes the repository to the two newest
 snapshots; the older daily, weekly and monthly snapshots are deleted for good.
 
-Until the password file exists the unit is skipped, not failed. Both nightly
-backups first wait up to three minutes for the NAS to answer on its SMB port,
+Until the password file exists the unit is skipped, not failed. Helix's Restic
+backup first waits up to three minutes for the NAS to answer on its SMB port,
 because waking from suspend fires missed timers a few seconds before Wi-Fi is
 back. If the NAS is offline the run then starts anyway and fails, so it raises
 a desktop alert (see [operations.md](operations.md#failure-alerts)) and appears
@@ -96,22 +96,28 @@ ls /tmp/restore-drill/home/tristan/Documents && sudo rm -rf /tmp/restore-drill
 password. To recover a whole machine, restore into the new installation's
 paths with `--target /`, then run `./scripts/rebuild.sh switch`.
 
-## hamology service-state backups
+## NAS-internal backups belong to hamology
 
-`services/hamology-backup.nix` is a thin system timer that runs as `tristan`
-(no login needed, and no user lingering): around 04:23 it runs
-`~/Projects/hamology/scripts/hamology-backup --unattended --keep 2`, which
-backs up Infernalnexus's service state on the NAS itself
-(`/volume1/nas1/data/backups`) and keeps the two newest verified archives.
-Nothing is copied to Helix. hamology owns what is captured and how it is
-verified (see its `docs/operations.md`). Authorise the NAS once:
+The previous `services/hamology-backup.nix` and its Helix systemd timer were
+retired: Helix sleeping overnight is expected, and systemd's
+`Persistent=true` missed-run catch-up would stop the NAS media stack when
+Helix wakes. The NAS now owns its own fixed 02:00 local-time capture and its
+independent five-minute recovery watchdog through Synology DSM Task Scheduler.
+See `hamology/docs/operations.md` for the two root-owned scheduled commands,
+the installed helper, the 01:50–02:30 allowed start window and cutover.
+
+Only **Helix's own Restic backup** remains in NixOS. Its normal catch-up
+behavior is preserved: Restic reads the desktop and writes an encrypted archive
+to the NAS; it does not stop or change media containers.
+
+At cutover, first validate the NAS-local recovery task and a successful capture,
+then deploy this NixOS change. Confirm the retired timer is no longer loaded:
 
 ```bash
-cd ~/Projects/hamology && scripts/hamology-backup --install-unattended
-sudo systemctl start hamology-backup.service   # first run
-journalctl -u hamology-backup.service
+systemctl status hamology-backup.timer hamology-backup.service --no-pager || true
+systemctl list-timers --all | grep -F hamology-backup || true
+systemctl status restic-backups-helix.timer --no-pager
 ```
 
-The run never prompts and has no desktop SSH agent: it needs an SSH key usable
-without a passphrase, and fails visibly (a desktop alert and a failed unit in
-`helix-health`) if the NAS is offline or not authorised.
+Do not delete historical hamology backups or change the separate Restic
+retention policy as part of this scheduling fix.
