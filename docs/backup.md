@@ -98,20 +98,28 @@ paths with `--target /`, then run `./scripts/rebuild.sh switch`.
 
 ## NAS-internal backups belong to hamology
 
-The previous `services/hamology-backup.nix` and its Helix systemd timer were
-retired: Helix sleeping overnight is expected, and systemd's
-`Persistent=true` missed-run catch-up would stop the NAS media stack when
-Helix wakes. The NAS now owns its own fixed 02:00 local-time capture and its
-independent five-minute recovery watchdog through Synology DSM Task Scheduler.
-See `hamology/docs/operations.md` for the two root-owned scheduled commands,
-the installed helper, the 01:50–02:30 allowed start window and cutover.
+The previous `services/hamology-backup.nix` and its Helix systemd timer are
+retired by this change: Helix sleeping overnight is expected, and systemd's
+`Persistent=true` missed-run catch-up previously stopped the NAS media stack
+when Helix woke. The NAS independently owns its fixed 02:00 local-time
+capture and five-minute recovery watchdog via version-controlled systemd
+units installed by `hamology-backup --install-nas-schedule`. There are no
+manual DSM Task Scheduler entries. See `hamology/docs/operations.md` for the
+installer, `--audit-nas-schedule` command, legacy capture fence, start window
+and recovery safeguards.
 
 Only **Helix's own Restic backup** remains in NixOS. Its normal catch-up
 behavior is preserved: Restic reads the desktop and writes an encrypted archive
 to the NAS; it does not stop or change media containers.
 
-At cutover, first validate the NAS-local recovery task and a successful capture,
-then deploy this NixOS change. Confirm the retired timer is no longer loaded:
+At cutover, first verify the NAS-local timers and ownership fence using
+`hamology-backup --audit-nas-schedule`, then accept a real overnight capture
+and healthy container restoration before deploying this NixOS change.
+On NixOS, a declaratively installed systemd unit cannot be permanently
+disabled with `systemctl disable --now`: the unit path is read-only.
+A temporary `systemctl stop hamology-backup.timer` does not survive reboot
+or a declarative rebuild. This change removes the unit at its source.
+After activation, confirm the retired timer is no longer loaded:
 
 ```bash
 systemctl status hamology-backup.timer hamology-backup.service --no-pager || true
