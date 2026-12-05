@@ -75,6 +75,46 @@ here because three independent signals agree.
   not confirmed to apply to 75, and this file's whole purpose is to stop
   relying on unexplained good luck.
 
+## Phase 1: the permanent recovery mechanism
+
+Beyond the Phase 0 GC root (which protects the closure's *data* but not a
+boot menu entry — these are genuinely separate things, confirmed by reading
+the actual `systemd-boot` entry-generation logic this system runs), the
+golden baseline uses NixOS's own named sub-profile support: a generation
+registered under `/nix/var/nix/profiles/system-profiles/helix-golden` gets
+a permanent, uniquely-named systemd-boot entry
+(`nixos-helix-golden-generation-1.conf`) that every future bootloader
+regeneration preserves regardless of the main `system` profile's generation
+count or age — because the entry-generator computes its "which entries to
+keep" set from every registered profile, not just `system`'s own last-20.
+No new daemon, no custom boot-entry scripting, bounded storage (one extra
+kernel+initrd copy on the ESP).
+
+`helix.goldenRecovery` (`system/golden-recovery.nix`) declares the intended
+state (profile name, closure, GC root) and installs
+`helix-golden-recovery-status`, a read-only reporting command surfaced
+through `helix-health`'s plain report — deliberately *not* `helix-health
+--check`, per `docs/survivability-contract.md`'s recovery-readiness plane:
+a degraded or unconfigured golden baseline must never gate ordinary boot or
+promotion. The module only declares and reports; creating the profile and
+regenerating the bootloader both need root, so they're manual, deliberate
+commands, not something this module or an agent does on its own:
+
+```bash
+sudo nix-env --profile /nix/var/nix/profiles/system-profiles/helix-golden \
+  --set /nix/store/h5axsr0kjd7037s0acn5y9zvsqy9p68i-nixos-system-helix-26.05.12400.da6dc0e7b260
+sudo /nix/store/cx7ar109kmn8flbm9i4fdc63msf2s3gs-systemd-boot/bin/systemd-boot /run/current-system
+```
+
+The second command only regenerates boot entries and `loader.conf`'s
+default pointer; it does not touch `/nix/var/nix/profiles/system`,
+re-register anything as current, or restart services. Verify afterward:
+
+```bash
+sudo helix-golden-recovery-status --verify-boot-entry
+sudo cat /boot/loader/entries/nixos-helix-golden-generation-1.conf
+```
+
 ## Replacing or retiring this baseline
 
 Per the campaign's engineering principles, this requires explicit owner

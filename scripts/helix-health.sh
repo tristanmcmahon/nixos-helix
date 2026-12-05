@@ -109,6 +109,16 @@ for unit in "${critical_units[@]}"; do
   printf '%-39s %s\n' "${unit%.service}" "$(status_word "$unit")"
 done
 
+heading 'Recovery readiness'
+# Informational only, per docs/survivability-contract.md's recovery-readiness
+# plane: a degraded or unconfigured golden baseline must never show up as a
+# workstation health failure, so its exit status is deliberately ignored here.
+if command -v helix-golden-recovery-status >/dev/null 2>&1; then
+  helix-golden-recovery-status || true
+else
+  printf 'golden recovery reporting is not installed on this generation\n'
+fi
+
 heading 'Nixpkgs'
 # Nixpkgs is pinned in the repository's nixpkgs.json; nix.nixPath exposes the
 # pinned tree that built this system.

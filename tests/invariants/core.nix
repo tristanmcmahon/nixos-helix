@@ -131,6 +131,14 @@ assert
     "/etc/nixos/secrets"
     "/etc/ssh"
   ];
+# Generation Independence campaign, Phase 1: the golden recovery baseline is
+# declared (closure, GC root, named profile), and reported on without
+# gating boot or promotion. See docs/golden-baseline-gen75.md.
+assert config.helix.goldenRecovery.enable;
+assert system.pkgs.lib.hasPrefix builtins.storeDir config.helix.goldenRecovery.closure;
+assert config.helix.goldenRecovery.gcRoot == "/nix/var/nix/gcroots/helix-golden-gen75";
+assert config.helix.goldenRecovery.profileName == "helix-golden";
+assert builtins.elem "helix-golden-recovery-status" packageNames;
 # Unfree software is allowed by name only, never wholesale.
 assert !(config.nixpkgs.config.allowUnfree or false);
 assert (config.nixpkgs.config.permittedInsecurePackages or [ ]) == [ ];
