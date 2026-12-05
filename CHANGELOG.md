@@ -16,6 +16,18 @@ A later post-reboot check on 2026-11-21 reported
 the separate full release closure gate. Run `check.sh --full` on Helix
 before creating the release tag.
 
+Qualified on Helix generation 78 on 2026-12-06 (commit `93b78aa`), closing
+out the Generation Independence campaign's Phase 3: `helix-deploy-isolated
+--execute` test-activated, health-checked, registered and switched cleanly
+(closure diff: only `helix-golden-recovery-status` added, +7.1KiB). Live
+runtime acceptance confirmed by the owner: Steam, Noita (visible, playable —
+the specific regression from the 27 November incident), Tekken 7 (with a
+fresh automatic MangoHud capture), Space Marine 2 (sustained session on the
+battle barge), audio and the DualSense controller all normal, no new NVIDIA
+Xid. Generation 75 remains the protected golden recovery baseline
+(`docs/golden-baseline-gen75.md`) independently of this promotion; it was
+not touched, removed or relied upon.
+
 ### Changed
 
 - NVIDIA 620.70.06 is now the explicit production driver for the RTX 5080,
