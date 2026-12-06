@@ -88,7 +88,9 @@ for value in ("11, 13, 12", "24, 28, 25", "35, 40, 36", "103, 184, 122"):
 theme_module = (ROOT / "desktop/theme.nix").read_text(encoding="utf-8")
 assert "Exec=${helixTheme}/bin/helix-theme random" in theme_module
 assert "Usage: helix-theme {list|current|random|" in theme_module
-assert "showClock=false" in theme_module
+greeter_package = (ROOT / "packages/helix-greeter-presentation.nix").read_text(encoding="utf-8")
+assert "showClock=false" in greeter_package
+assert "(lib.hiPrio greeterPresentation)" in theme_module
 assert "--key alwaysShowClock --type bool false" in theme_module
 assert "--key showMediaControls --type bool false" in theme_module
 assert '--key Image "file://$source/lockscreen.svg"' in theme_module

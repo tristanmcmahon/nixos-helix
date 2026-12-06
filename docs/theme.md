@@ -124,6 +124,31 @@ The ordinary theme applicator owns these appearance keys at login; changing
 back to an older system generation does not itself undo mutable user settings.
 Use System Settings > Screen Locking > Appearance to reset them if needed.
 
+## Minimal authentication presentation
+
+The repository's greeter package copies the pinned Plasma desktop shell data
+and Breeze SDDM theme at build time, then applies exact-match presentation
+patches. It has higher priority in the NixOS system profile than the original
+shell data; Plasma binaries, the locker executable, PAM and session policy
+are not replaced. A missing or changed upstream QML anchor fails the build.
+
+The single-user avatar and large action row are hidden in the normal prompt.
+The password control and its native error handling are unchanged. The
+wallpaper reveal no longer runs the full-screen blur shader. A compact power
+button at bottom left remains visible when its native actions are available.
+Cold login exposes permitted sleep, hibernate, restart and shutdown; a locked
+session exposes only the existing sleep, hibernate and switch-user actions.
+No new permissions, service calls or shell commands are introduced. The
+alternate-user login path and keyboard/session controls remain accessible.
+
+Qualification must confirm that the running KPackage loader selects the
+patched shell files (not just that they exist in the system profile). Test
+idle/reveal, correct and incorrect passwords, Escape, keyboard-only navigation,
+opening/dismissing the power menu, suspend/resume, multi-user/alternate-user
+login and SDDM. Do not test destructive power actions with unsaved work.
+Retain the previous boot generation and use an attended isolated promotion
+only after these checks. No automatic deployment.
+
 ## How themes are rendered
 
 `packages/helix-theme-family.nix` passes `palettes.nix` as JSON to

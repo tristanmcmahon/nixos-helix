@@ -2,30 +2,13 @@
 
 let
   palettes = import ../config/theme/palettes.nix;
-  palette = palettes.base;
   themes = palettes.order;
   randomThemes = builtins.filter (theme: palettes.themes.${theme}.random) themes;
   themePattern = builtins.concatStringsSep "|" themes;
   schemeName =
     theme: "HelixGraphite" + lib.replaceStrings [ " " ] [ "" ] palettes.themes.${theme}.name;
   themeFamily = import ../packages/helix-theme-family.nix { inherit pkgs; };
-  fernLockscreen = "${themeFamily}/generated/fern/lockscreen.svg";
-  sddmTheme = pkgs.runCommand "sddm-theme-helix-graphite-fern" { } ''
-    mkdir -p $out/share/sddm/themes/helix-graphite-fern
-    cp -r ${pkgs.kdePackages.plasma-desktop}/share/sddm/themes/breeze/. \
-      $out/share/sddm/themes/helix-graphite-fern/
-    chmod -R u+w $out/share/sddm/themes/helix-graphite-fern
-    cat > $out/share/sddm/themes/helix-graphite-fern/theme.conf <<EOF
-    [General]
-    showlogo=hidden
-    showClock=false
-    type=image
-    color=${palette.background}
-    fontSize=10
-    background=${fernLockscreen}
-    needsFullUserModel=false
-    EOF
-  '';
+  greeterPresentation = import ../packages/helix-greeter-presentation.nix { inherit pkgs themeFamily; };
   helixTheme = pkgs.writeShellApplication {
     name = "helix-theme";
     runtimeInputs = with pkgs; [
@@ -199,7 +182,7 @@ in
     helixTheme
     applyTheme
     applySteamTheme
-    sddmTheme
+    (lib.hiPrio greeterPresentation)
   ];
   environment.etc =
     builtins.listToAttrs (
