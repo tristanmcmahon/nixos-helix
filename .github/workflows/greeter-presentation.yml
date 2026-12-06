@@ -1,0 +1,33 @@
+name: Greeter Presentation
+
+on:
+  pull_request:
+    paths:
+      - 'desktop/theme.nix'
+      - 'packages/helix-greeter-presentation.nix'
+      - 'packages/helix-theme-family.nix'
+      - 'config/theme/**'
+      - 'scripts/patch-greeter-presentation.py'
+      - 'nixpkgs.json'
+      - '.github/workflows/greeter-presentation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: greeter-presentation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  greeter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v31
+      - name: Build patched greeter data against pinned Plasma
+        env:
+          TMPDIR: /tmp
+        run: |
+          ./scripts/dev-shell.sh --run 'nix-build --no-out-link tests/greeter-presentation-package.nix'

@@ -41,6 +41,23 @@ sddm_theme=$system_closure/sw/share/sddm/themes/helix-graphite-fern/theme.conf
 require_readable "$sddm_theme"
 require_contains "$sddm_theme" '/generated/fern/lockscreen.svg'
 require_contains "$sddm_theme" 'showClock=false'
+sddm_ui=$system_closure/sw/share/sddm/themes/helix-graphite-fern
+lock_ui=$system_closure/sw/share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen
+for greeter in "$sddm_ui" "$lock_ui"; do
+  require_readable "$greeter/HelixPowerButton.qml"
+  require_readable "$greeter/HelixWallpaperFader.qml"
+  require_contains "$greeter/HelixPowerButton.qml" 'Accessible.name: qsTr("Power options")'
+done
+require_contains "$lock_ui/LockScreenUi.qml" 'HelixPowerButton {'
+require_contains "$lock_ui/LockScreenUi.qml" 'HelixWallpaperFader {'
+require_contains "$lock_ui/LockScreenUi.qml" 'onPasswordResult: password => {'
+require_contains "$lock_ui/LockScreenUi.qml" 'restartAvailable: sessionManagement.canReboot'
+require_contains "$lock_ui/LockScreenUi.qml" 'shutdownAvailable: sessionManagement.canShutdown'
+require_contains "$lock_ui/LockScreenUi.qml" 'onRestartRequested: sessionManagement.requestReboot(SessionManagement.Skip)'
+require_contains "$lock_ui/LockScreenUi.qml" 'onShutdownRequested: sessionManagement.requestShutdown(SessionManagement.Skip)'
+require_contains "$sddm_ui/Main.qml" 'HelixPowerButton {'
+require_contains "$sddm_ui/Main.qml" 'HelixWallpaperFader {'
+require_contains "$sddm_ui/Main.qml" 'sddm.login(username, password, sessionButton.currentIndex)'
 require_executable "$system_closure/sw/bin/helix-apply-theme"
 # Plasma/KDE helper commands are private runtime dependencies of
 # helix-apply-theme; they need not all be exposed as global system commands.

@@ -59,8 +59,8 @@ subtle curves and a dark graphite canvas in the active palette. It contains
 no text, hostname, clock or date. `helix-theme` sets the native image wallpaper
 plugin and its image in `kscreenlockerrc`, and disables the native clock and
 media controls using the Plasma screen locker appearance settings. The
-upstream authentication prompt, accessibility controls, idle reveal/blur
-and all locking/security policy remain untouched. SDDM uses the same artwork
+upstream authentication controls, accessibility and locking/security policy
+remain intact; see the minimal presentation section below. SDDM uses the same artwork
 in canonical Fern and disables its clock; its native login UI is retained. GTK 3/4 use maintained Breeze-Dark, Breeze Dark icons, and the native
 dark preference; no global GTK or Qt environment override is set.
 
@@ -117,12 +117,45 @@ not the active production checkout. In a candidate session apply Fern and
 Petrol with `helix-theme`, lock and unlock after each, confirm the matching
 artwork and absence of clock/date/hostname, then suspend and resume. Confirm
 that the native password prompt, wrong-password feedback, keyboard input,
-and successful unlock still work. Check cold SDDM login separately. The
-native prompt may blur the artwork while visible; the idle artwork is the
-intended unobscured presentation. Do not promote on visual inspection alone.
+and successful unlock still work. Check cold SDDM login separately. The artwork remains unblurred while the prompt is visible. Do not promote on visual inspection alone.
 The ordinary theme applicator owns these appearance keys at login; changing
 back to an older system generation does not itself undo mutable user settings.
 Use System Settings > Screen Locking > Appearance to reset them if needed.
+
+## Minimal authentication presentation
+
+The repository's greeter package copies the pinned Plasma desktop shell data
+and Breeze SDDM theme at build time, then applies exact-match presentation
+patches. It has higher priority in the NixOS system profile than the original
+shell data, and its real store share directory is prepended to the session's
+XDG_DATA_DIRS for KPackage discovery. Preview with the canonical package path,
+not the merged system-profile directory (KPackage rejects its external
+symlinks). Plasma binaries, the locker executable, PAM and session policy
+are not replaced. A missing or changed upstream QML anchor fails the build.
+
+The single-user avatar and large action row are hidden in the normal prompt.
+The password control and its native error handling are unchanged. The
+wallpaper reveal no longer runs the full-screen blur shader. A compact power
+button at bottom left remains visible when its native actions are available.
+Both cold login and locked sessions expose restart and shutdown when the
+native backend permits them. In the locker the existing SessionManagement
+API is capability-gated; a greeter-local confirmation dialog precedes the
+native logout/restart or logout/shutdown request. No sudo, polkit overrides,
+new privileges or shell commands are introduced. Sleep, hibernate and switch
+user retain their original capability checks. The
+alternate-user login path and keyboard/session controls remain accessible.
+
+Qualification must confirm that the running KPackage loader selects the
+patched shell files (not just that they exist in the system profile). Test
+idle/reveal, correct and incorrect passwords, Escape, keyboard-only navigation,
+opening/dismissing the power menu and its confirmation dialog, suspend/resume,
+multi-user/alternate-user login and SDDM. The Plasma SessionManagement test
+backend (PLASMA_SESSION_GUI_TEST=1) can exercise restart/shutdown requests
+without performing them. Never assume that this disables the locker's direct
+sleep/hibernate methods or SDDM power actions. Do not test destructive power
+actions with unsaved work.
+Retain the previous boot generation and use an attended isolated promotion
+only after these checks. No automatic deployment.
 
 ## How themes are rendered
 
