@@ -40,6 +40,7 @@ QQC2.ToolButton {
     QQC2.Menu {
         id: powerMenu
         parent: button
+        popupType: QQC2.Popup.Item
         x: 0
         y: -height
 

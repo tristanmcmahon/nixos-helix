@@ -96,10 +96,6 @@ def patch(source: str, surface: str) -> str:
         # Keep the native alternate-user screen and its List Users action.
         source = replace_once(
             source,
-            "                actionItemsVisible: !inputPanel.keyboardActive\n                actionItems: [",
-            "                actionItemsVisible: false\n                actionItems: [",
-        ) if source.count("                actionItemsVisible: !inputPanel.keyboardActive\n                actionItems: [") == 1 else replace_once(
-            source,
             "                actionItemsVisible: !inputPanel.keyboardActive\n                actionItems: [\n                    ActionButton {\n                        icon.name: \"system-hibernate\"",
             "                actionItemsVisible: false\n                actionItems: [\n                    ActionButton {\n                        icon.name: \"system-hibernate\"",
         )
