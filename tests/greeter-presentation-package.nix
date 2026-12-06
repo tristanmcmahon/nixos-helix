@@ -1,7 +1,9 @@
 let
   pkgs = import (import ../nixpkgs.nix) { };
   themeFamily = import ../packages/helix-theme-family.nix { inherit pkgs; };
-  greeter = import ../packages/helix-greeter-presentation.nix { inherit pkgs themeFamily; };
+  greeter = import ../packages/helix-greeter-presentation.nix {
+    inherit pkgs themeFamily;
+  };
 in
 pkgs.runCommand "helix-greeter-presentation-check" { } ''
   shell=${greeter}/share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen

@@ -8,7 +8,9 @@ let
   schemeName =
     theme: "HelixGraphite" + lib.replaceStrings [ " " ] [ "" ] palettes.themes.${theme}.name;
   themeFamily = import ../packages/helix-theme-family.nix { inherit pkgs; };
-  greeterPresentation = import ../packages/helix-greeter-presentation.nix { inherit pkgs themeFamily; };
+  greeterPresentation = import ../packages/helix-greeter-presentation.nix {
+    inherit pkgs themeFamily;
+  };
   helixTheme = pkgs.writeShellApplication {
     name = "helix-theme";
     runtimeInputs = with pkgs; [
