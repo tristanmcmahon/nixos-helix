@@ -53,9 +53,15 @@ blend/focus cue, inactive windows recede, and Breeze uses a small border with
 conservative outline and shadow settings. The existing Plasma panel layout
 remains mutable and is not rearranged.
 
-The local scalable SVG anchors Plasma, the lock screen, and SDDM.
-SDDM remains packaged Breeze with the Graphite + Fern wallpaper and loading
-colour. GTK 3/4 use maintained Breeze-Dark, Breeze Dark icons, and the native
+The desktop uses its existing local scalable SVG. A separate 4K vector
+`lockscreen.svg` gives the wake/lock screen a restrained double-helix emblem,
+subtle curves and a dark graphite canvas in the active palette. It contains
+no text, hostname, clock or date. `helix-theme` sets the native image wallpaper
+plugin and its image in `kscreenlockerrc`, and disables the native clock and
+media controls using the Plasma screen locker appearance settings. The
+upstream authentication prompt, accessibility controls, idle reveal/blur
+and all locking/security policy remain untouched. SDDM uses the same artwork
+in canonical Fern and disables its clock; its native login UI is retained. GTK 3/4 use maintained Breeze-Dark, Breeze Dark icons, and the native
 dark preference; no global GTK or Qt environment override is set.
 
 Ghostty has eight repository-owned profiles, each a palette and a font: Main
@@ -103,6 +109,20 @@ repository-owned colour override when the AdwSteamGtk settings schema is
 available. Launch AdwSteamGtk from Plasma to change or uninstall the skin.
 Store, Community, and profile web pages remain controlled by Steam and cannot
 be recoloured by this mechanism.
+
+## Lock and login qualification
+
+Before promoting this change, use the normal isolated qualification workflow,
+not the active production checkout. In a candidate session apply Fern and
+Petrol with `helix-theme`, lock and unlock after each, confirm the matching
+artwork and absence of clock/date/hostname, then suspend and resume. Confirm
+that the native password prompt, wrong-password feedback, keyboard input,
+and successful unlock still work. Check cold SDDM login separately. The
+native prompt may blur the artwork while visible; the idle artwork is the
+intended unobscured presentation. Do not promote on visual inspection alone.
+The ordinary theme applicator owns these appearance keys at login; changing
+back to an older system generation does not itself undo mutable user settings.
+Use System Settings > Screen Locking > Appearance to reset them if needed.
 
 ## How themes are rendered
 
