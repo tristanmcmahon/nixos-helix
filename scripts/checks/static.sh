@@ -185,6 +185,10 @@ fixture_started=$SECONDS
 helix_timing "subphase=fixture-isolated-deploy seconds=$((SECONDS - fixture_started))"
 
 fixture_started=$SECONDS
+bash scripts/test-golden-profile-generation.sh
+helix_timing "subphase=fixture-golden-profile seconds=$((SECONDS - fixture_started))"
+
+fixture_started=$SECONDS
 ./scripts/test-named-checks.sh
 helix_timing "subphase=fixture-named-invariants seconds=$((SECONDS - fixture_started))"
 
