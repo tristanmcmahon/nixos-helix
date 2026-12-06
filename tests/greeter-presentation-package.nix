@@ -16,10 +16,12 @@ pkgs.runCommand "helix-greeter-presentation-check" { } ''
   grep -Fq 'showUserList: false' "$shell/LockScreenUi.qml"
   grep -Fq 'onPasswordResult: password => {' "$shell/LockScreenUi.qml"
   grep -Fq 'onSleepRequested: root.suspendToRam()' "$shell/LockScreenUi.qml"
-  if grep -Eq 'on(Restart|Shutdown)Requested:' "$shell/LockScreenUi.qml"; then
-    echo "Locked session acquired new power actions" >&2
-    exit 1
-  fi
+  grep -Fq 'restartAvailable: sessionManagement.canReboot' "$shell/LockScreenUi.qml"
+  grep -Fq 'shutdownAvailable: sessionManagement.canShutdown' "$shell/LockScreenUi.qml"
+  grep -Fq 'onRestartRequested: sessionManagement.requestReboot(SessionManagement.Skip)' "$shell/LockScreenUi.qml"
+  grep -Fq 'onShutdownRequested: sessionManagement.requestShutdown(SessionManagement.Skip)' "$shell/LockScreenUi.qml"
+  grep -Fq 'onTriggered: confirmation.ask(true)' "$shell/HelixPowerButton.qml"
+  grep -Fq 'onTriggered: confirmation.ask(false)' "$shell/HelixPowerButton.qml"
   grep -Fq 'sddm.login(username, password, sessionButton.currentIndex)' "$login/Main.qml"
   grep -Fq 'onShutdownRequested: sddm.powerOff()' "$login/Main.qml"
   grep -Fq 'showClock=false' "$login/theme.conf"

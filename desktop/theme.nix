@@ -176,6 +176,9 @@ in
 {
   programs.dconf.enable = true;
   services.displayManager.sddm.theme = "helix-graphite-fern";
+  # KPackage must discover a real package directory, not the merged profile
+  # directory whose individual symlinks fail its path-containment checks.
+  environment.sessionVariables.XDG_DATA_DIRS = lib.mkBefore [ "${greeterPresentation}/share" ];
   environment.systemPackages = [
     themeFamily
     pkgs.kdePackages.breeze-gtk

@@ -26,6 +26,10 @@ POWER_COMMON = """        HelixPowerButton {
 POWER_LOCK = """            sleepAvailable: root.suspendToRamSupported
             hibernateAvailable: root.suspendToDiskSupported
             switchUserAvailable: sessionManagement.canSwitchUser
+            restartAvailable: sessionManagement.canReboot
+            shutdownAvailable: sessionManagement.canShutdown
+            onRestartRequested: sessionManagement.requestReboot(SessionManagement.Skip)
+            onShutdownRequested: sessionManagement.requestShutdown(SessionManagement.Skip)
             onSleepRequested: root.suspendToRam()
             onHibernateRequested: root.suspendToDisk()
             onSwitchUserRequested: sessionManagement.switchUser()

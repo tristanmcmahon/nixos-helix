@@ -1,5 +1,5 @@
 # Copy only the upstream shell data and SDDM theme, not Plasma binaries.
-# The profile's higher-priority shell package is selected by KPackage.
+# Prefer the real store data directory in XDG_DATA_DIRS for KPackage discovery.
 { pkgs, themeFamily }:
 let
   palettes = import ../config/theme/palettes.nix;

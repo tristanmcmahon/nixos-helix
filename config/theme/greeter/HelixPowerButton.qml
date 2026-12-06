@@ -10,7 +10,7 @@ QQC2.ToolButton {
     property bool restartAvailable: false
     property bool shutdownAvailable: false
     property bool switchUserAvailable: false
-    readonly property bool menuOpen: powerMenu.opened
+    readonly property bool menuOpen: powerMenu.opened || confirmation.visible
 
     signal sleepRequested()
     signal hibernateRequested()
@@ -63,14 +63,14 @@ QQC2.ToolButton {
             visible: button.restartAvailable
             enabled: visible
             height: visible ? implicitHeight : 0
-            onTriggered: button.restartRequested()
+            onTriggered: confirmation.ask(true)
         }
         QQC2.MenuItem {
             text: qsTr("Shut Down")
             visible: button.shutdownAvailable
             enabled: visible
             height: visible ? implicitHeight : 0
-            onTriggered: button.shutdownRequested()
+            onTriggered: confirmation.ask(false)
         }
         QQC2.MenuItem {
             text: qsTr("Switch User")
@@ -78,6 +78,38 @@ QQC2.ToolButton {
             enabled: visible
             height: visible ? implicitHeight : 0
             onTriggered: button.switchUserRequested()
+        }
+    }
+    // Confirm inside the secure greeter surface, not in a separate desktop
+    // window that may be obscured by the locker. Native policy still applies.
+    QQC2.Dialog {
+        id: confirmation
+        property bool restarting: false
+        function ask(restart) {
+            restarting = restart
+            open()
+        }
+
+        parent: QQC2.Overlay.overlay
+        popupType: QQC2.Popup.Item
+        x: Math.round((parent.width - width) / 2)
+        y: Math.round((parent.height - height) / 2)
+        modal: true
+        focus: true
+        title: restarting ? qsTr("Restart computer?") : qsTr("Shut down computer?")
+        standardButtons: QQC2.Dialog.Yes | QQC2.Dialog.No
+        closePolicy: QQC2.Popup.CloseOnEscape
+
+        contentItem: QQC2.Label {
+            text: qsTr("Unsaved work may be lost.")
+            wrapMode: Text.WordWrap
+        }
+
+        onAccepted: {
+            if (restarting && button.restartAvailable)
+                button.restartRequested()
+            else if (!restarting && button.shutdownAvailable)
+                button.shutdownRequested()
         }
     }
 }
