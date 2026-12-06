@@ -177,6 +177,10 @@ bash scripts/test-openclaw-mcp.sh
 helix_timing "subphase=fixture-openclaw-mcp seconds=$((SECONDS - fixture_started))"
 
 fixture_started=$SECONDS
+bash scripts/test-helix-health.sh
+helix_timing "subphase=fixture-health-gate seconds=$((SECONDS - fixture_started))"
+
+fixture_started=$SECONDS
 ./scripts/test-wait-for-nas.sh
 helix_timing "subphase=fixture-nas-wait seconds=$((SECONDS - fixture_started))"
 

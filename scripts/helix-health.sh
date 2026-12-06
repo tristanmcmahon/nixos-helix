@@ -4,7 +4,7 @@ set -uo pipefail
 
 # system/commands.nix prepends these lists from helix.health; declaring them
 # here keeps any prepended values and lets the script run standalone.
-declare -a critical_units critical_user_units
+declare -a critical_units=("${critical_units[@]}") critical_user_units=("${critical_user_units[@]}")
 
 usage() {
   printf 'Usage: helix-health [--check|--help]\n'
