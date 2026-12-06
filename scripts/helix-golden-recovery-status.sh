@@ -61,7 +61,13 @@ else
 fi
 
 profile_link="/nix/var/nix/profiles/system-profiles/$golden_profile_name"
+profile_generation=""
 if [[ -e $profile_link ]]; then
+  if profile_generation=$(golden_profile_current_generation "$profile_link" "$golden_profile_name"); then
+    printf '  Named profile generation: %s\n' "$profile_generation"
+  else
+    fail "Cannot determine named profile generation: $profile_link"
+  fi
   profile_target=$(readlink -f "$profile_link" 2>/dev/null || printf '')
   if [[ $profile_target == "$golden_closure" ]]; then
     printf '  Named profile status: OK\n'
@@ -81,8 +87,10 @@ fi
 if ((verify_boot_entry)); then
   if [[ $EUID -ne 0 ]]; then
     fail '--verify-boot-entry requires root; rerun with sudo'
+  elif [[ -z $profile_generation ]]; then
+    fail "Cannot verify boot entry without named profile generation"
   else
-    entry="/boot/loader/entries/nixos-${golden_profile_name}-generation-1.conf"
+    entry="/boot/loader/entries/nixos-${golden_profile_name}-generation-${profile_generation}.conf"
     if [[ -r $entry ]]; then
       printf '  Boot entry: present (%s)\n' "$entry"
       if grep -q '^linux /' "$entry" && grep -q '^initrd /' "$entry"; then
