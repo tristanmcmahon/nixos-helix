@@ -144,8 +144,8 @@ mismatch. Do not use SMB1 as a fallback.
   sudo systemctl start mnt-infernalnexus-nas1.automount
   ls /mnt/infernalnexus/nas1   # now triggers a fresh mount attempt
   ```
-  Anything depending on the share (e.g. `hamology-backup.service`) needs the
-  same `reset-failed` treatment afterward if it failed as a result.
+  Anything depending on the share (e.g. `restic-backups-helix.service`) needs
+  the same `reset-failed` treatment afterward if it failed as a result.
 
 
 ## Helix DNS via Pi-hole

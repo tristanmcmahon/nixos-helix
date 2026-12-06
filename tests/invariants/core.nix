@@ -52,14 +52,12 @@ assert builtins.elem "claude-agent-acp" packageNames;
 assert builtins.elem "helix-zed-agent-setup" packageNames;
 # `zed` must open the editor, not another package's `zed` CLI.
 assert builtins.elem "zed" packageNames;
-# hamology backups run unattended as the user, keep exactly the two newest
-# archives, and do not depend on a login session.
-assert
-  config.systemd.services.hamology-backup.serviceConfig.ExecStart
-  == "${system.pkgs.bash}/bin/bash /home/tristan/Projects/hamology/scripts/hamology-backup --unattended --keep 2";
-assert config.systemd.services.hamology-backup.serviceConfig.User == "tristan";
-assert config.systemd.timers.hamology-backup.timerConfig.Persistent;
+# NAS-internal backups must never be started by this sleeping workstation.
+# In particular no persistent catch-up timer may quiesce media at login.
+assert !(builtins.hasAttr "hamology-backup" config.systemd.services);
+assert !(builtins.hasAttr "hamology-backup" config.systemd.timers);
 assert !(builtins.hasAttr "hamology-backup" config.systemd.user.services);
+assert !(builtins.hasAttr "hamology-backup" config.systemd.user.timers);
 # No user lingering: it would start every user unit at boot without a login.
 assert config.users.users.tristan.linger != true;
 assert !(builtins.elem "codex-acp" packageNames);
@@ -93,26 +91,16 @@ assert builtins.all
   (unit: builtins.elem "helix-failure-alert@%n.service" config.systemd.services.${unit}.onFailure)
   [
     "restic-backups-helix"
-    "hamology-backup"
     "nix-gc"
     "nix-optimise"
   ];
-# A resume from suspend fires missed backup timers before Wi-Fi is back. The
-# NAS backups wait a bounded time for the NAS, then run once. They must not
-# restart on failure: a start limit counts starts, not run time, so a slow
-# failure would retry forever and its alert would never fire.
-assert builtins.all
-  (
-    unit:
-    builtins.any (system.pkgs.lib.hasInfix "helix-wait-for-nas") (
-      system.pkgs.lib.toList config.systemd.services.${unit}.serviceConfig.ExecStartPre
-    )
-    && !(config.systemd.services.${unit}.serviceConfig ? Restart)
+# Helix's own Restic timer is allowed to catch up after suspend. It waits
+# briefly for the NAS share and never initiates an NAS media-stack operation.
+assert
+  builtins.any (system.pkgs.lib.hasInfix "helix-wait-for-nas") (
+    system.pkgs.lib.toList config.systemd.services.restic-backups-helix.serviceConfig.ExecStartPre
   )
-  [
-    "restic-backups-helix"
-    "hamology-backup"
-  ];
+  && !(config.systemd.services.restic-backups-helix.serviceConfig ? Restart);
 # NIX_PATH exposes the repository's pinned Nixpkgs, not a moving channel.
 assert builtins.elem "nixpkgs=${import ../../nixpkgs.nix}" config.nix.nixPath;
 # Routine backups go to the NAS, cover the unrecreatable state, and keep the

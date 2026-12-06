@@ -92,8 +92,10 @@ Git commands.
 
 ## Failure alerts
 
-Unattended units raise a critical desktop notification when they fail: the
-nightly restic and hamology backups and weekly Nix GC and store optimisation.
+Unattended Helix units raise a critical desktop notification when they fail:
+the nightly Restic backup and weekly Nix GC and store optimisation. NAS-internal
+hamology backups and their recovery watchdog now run on infernalnexus itself;
+they are not Helix systemd units and cannot trigger Helix's old backup alerts.
 `services/failure-alerts.nix` attaches `OnFailure=helix-failure-alert@%n` to
 every unit in `helix.failureAlerts.units` or `userUnits`; each feature
 registers its own, as for the health gate. The notification names the unit and
