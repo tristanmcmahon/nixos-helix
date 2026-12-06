@@ -1,8 +1,10 @@
 # Golden recovery baseline: generation 75
 
-Status: protected (Phase 0 of the Generation Independence campaign, started
-2026-11-30). This is a safety net, not an instruction to stay on this
-generation — see `docs/roadmap.md` and the campaign's own tracking for
+Status: protected and successfully boot-tested on 2026-12-07, but **not yet
+qualified as an unattended recovery environment**. The golden generation
+still declaratively enables the retired Helix-owned NAS backup timer (see
+safety finding below). This is a safety net, not an instruction to stay on
+this generation — see `docs/roadmap.md` and the campaign's tracking for
 forward-deployment progress.
 
 ## Identity
@@ -51,21 +53,42 @@ here because three independent signals agree.
 
 - The owner manually switched to generation 75, rebooted, and confirmed
   Noita launches and displays correctly (`docs/mangohud-incident-2026-11-27.md`).
-- This is the *only* documented functional test of this exact generation.
-  It has not been run through the full acceptance matrix this campaign's
-  Phase 3 defines for a *new* candidate. That asymmetry is intentional:
-  generation 75 earns its status as a recovery baseline from being the
-  last point the owner confirmed games worked, not from a formal gate.
+- On 2026-12-07 the owner selected the dedicated `helix-golden` entry and
+  booted it on physical hardware. Both `/run/booted-system` and
+  `/run/current-system` resolved to the exact pinned `h5axsr0...` closure.
+  The status tool was unavailable inside the older golden userspace; from
+  the newer system, `sudo helix-golden-recovery-status --verify-boot-entry`
+  reported the named entry, ESP artifacts, GC root, store path and profile
+  all present, with readiness `PASS`.
+- During that real boot, `hamology-backup.timer` was `active` and `enabled`.
+  The corresponding service was inactive, and `journalctl -b -u
+  hamology-backup.service` showed **no entries**. The owner stopped the
+  timer and service; both then reported `inactive`. `systemctl disable`
+  could not change the declarative symlink under the read-only `/etc`.
+- The owner booted back to the normal production system (generation 82,
+  closure `ln8f9sb...`) on 2026-12-07. Booted/current system pointers
+  matched, the retired timer was `inactive` / `not-found`, and golden
+  recovery readiness remained `PASS`. Generation 81 was independently
+  identified as the prior post-migration `fsim42db...` closure.
+- These are useful **boot-path and round-trip** tests, not a full
+  application acceptance matrix or proof of unattended recovery safety.
+  Do not silently promote a different golden closure on this evidence.
 
 ## Known gaps, honestly stated
 
-- **Bootloader entry unverified.** `/boot/loader/entries/` and
-  `/boot/loader/loader.conf` are root-only; this session could not read
-  them without `sudo`. Generation 75 being the currently *selected and
-  running* generation makes it near-certain a systemd-boot entry exists,
-  but "near-certain" is not "verified" — confirm directly with
-  `sudo ls -la /boot/loader/entries/ | grep -i 75` before relying on this
-  for an actual degraded-boot recovery.
+- **Operational safety gap: retired NAS backup timer.** This older
+  golden closure declaratively enables `hamology-backup.timer`, which was
+  removed from the post-migration production configuration. The timer
+  activates on a golden boot, even though the NAS now owns its own backup
+  schedule. In the observed boot the service did not run, but future boots
+  cannot assume that. If using generation 75 for recovery, promptly stop
+  `hamology-backup.timer` and `hamology-backup.service`, check both are
+  inactive, and inspect the current-boot service journal. Do **not** run
+  `hamology-backup --install-unattended`; do not assume `systemctl disable`
+  can modify the read-only NixOS `/etc`. Replace this golden baseline with
+  a separately boot-tested, post-migration candidate before qualifying
+  unattended evolution, retaining generation 75 until the new candidate
+  is verified and replacement explicitly authorised.
 - **Unexplained GC survival pattern.** Generation 72 (created 2026-11-09,
   21 days old as of 2026-11-30, not the current generation, not covered by
   any known GC root) survived the 2026-11-30 07:07 weekly GC run despite
