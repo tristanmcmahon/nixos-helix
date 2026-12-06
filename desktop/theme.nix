@@ -176,42 +176,44 @@ in
 {
   programs.dconf.enable = true;
   services.displayManager.sddm.theme = "helix-graphite-fern";
-  # KPackage must discover a real package directory, not the merged profile
-  # directory whose individual symlinks fail its path-containment checks.
-  environment.sessionVariables.XDG_DATA_DIRS = lib.mkBefore [ "${greeterPresentation}/share" ];
-  environment.systemPackages = [
-    themeFamily
-    pkgs.kdePackages.breeze-gtk
-    pkgs.kdePackages.breeze-icons
-    pkgs.kdePackages.kconfig
-    helixTheme
-    applyTheme
-    applySteamTheme
-    (lib.hiPrio greeterPresentation)
-  ];
-  environment.etc =
-    builtins.listToAttrs (
-      map (theme: {
-        name = "helix/themes/${theme}";
-        value.source = "${themeFamily}/generated/${theme}";
-      }) themes
-    )
-    // {
-      "helix/theme/gtk-3.0-settings.ini".source = ../config/theme/gtk-3.0-settings.ini;
-      "helix/theme/gtk-4.0-settings.ini".source = ../config/theme/gtk-4.0-settings.ini;
-      "helix/theme/fuzzel.ini".source = "${themeFamily}/generated/fern/fuzzel.ini";
-      "helix/theme/steam.css".source = "${themeFamily}/generated/fern/steam.css";
-      "helix/theme/wallpaper.svg".source = "${themeFamily}/generated/fern/wallpaper.svg";
-      "helix/theme/apply-theme-settings.py".source = ../scripts/apply-theme-settings.py;
-      "xdg/autostart/helix-theme.desktop".text = ''
-        [Desktop Entry]
-        Type=Application
-        Name=Helix Theme
-        Comment=Choose a new civilized Helix theme after Plasma starts
-        Exec=${helixTheme}/bin/helix-theme random
-        OnlyShowIn=KDE;
-        NoDisplay=true
-      '';
-    };
+  environment = {
+    # KPackage must discover a real package directory, not the merged profile
+    # directory whose individual symlinks fail its path-containment checks.
+    sessionVariables.XDG_DATA_DIRS = lib.mkBefore [ "${greeterPresentation}/share" ];
+    systemPackages = [
+      themeFamily
+      pkgs.kdePackages.breeze-gtk
+      pkgs.kdePackages.breeze-icons
+      pkgs.kdePackages.kconfig
+      helixTheme
+      applyTheme
+      applySteamTheme
+      (lib.hiPrio greeterPresentation)
+    ];
+    etc =
+      builtins.listToAttrs (
+        map (theme: {
+          name = "helix/themes/${theme}";
+          value.source = "${themeFamily}/generated/${theme}";
+        }) themes
+      )
+      // {
+        "helix/theme/gtk-3.0-settings.ini".source = ../config/theme/gtk-3.0-settings.ini;
+        "helix/theme/gtk-4.0-settings.ini".source = ../config/theme/gtk-4.0-settings.ini;
+        "helix/theme/fuzzel.ini".source = "${themeFamily}/generated/fern/fuzzel.ini";
+        "helix/theme/steam.css".source = "${themeFamily}/generated/fern/steam.css";
+        "helix/theme/wallpaper.svg".source = "${themeFamily}/generated/fern/wallpaper.svg";
+        "helix/theme/apply-theme-settings.py".source = ../scripts/apply-theme-settings.py;
+        "xdg/autostart/helix-theme.desktop".text = ''
+          [Desktop Entry]
+          Type=Application
+          Name=Helix Theme
+          Comment=Choose a new civilized Helix theme after Plasma starts
+          Exec=${helixTheme}/bin/helix-theme random
+          OnlyShowIn=KDE;
+          NoDisplay=true
+        '';
+      };
+  };
 
 }
