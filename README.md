@@ -140,6 +140,7 @@ for disaster recovery and any deliberately planned future reinstall; see
 - [1Password integration](docs/onepassword.md)
 - [NVIDIA Xid 109 case file](docs/xid109.md)
 - [Golden recovery baseline: generation 75](docs/golden-baseline-gen75.md)
+- [Generation Independence campaign handoff](docs/generation-independence-handoff.md)
 - [Evaluation and consolidation roadmap](docs/roadmap.md)
 
 Repository branch hygiene is deliberately conservative. Preview branches that are
