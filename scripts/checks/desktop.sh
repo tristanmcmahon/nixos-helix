@@ -39,7 +39,8 @@ require_readable "$system_closure/sw/share/konsole/HelixGraphiteFern.colorscheme
 require_readable "$system_closure/sw/share/konsole/HelixGraphiteFern.profile"
 sddm_theme=$system_closure/sw/share/sddm/themes/helix-graphite-fern/theme.conf
 require_readable "$sddm_theme"
-require_contains "$sddm_theme" 'HelixGraphiteFern/contents/images/wallpaper.svg'
+require_contains "$sddm_theme" '/generated/fern/lockscreen.svg'
+require_contains "$sddm_theme" 'showClock=false'
 require_executable "$system_closure/sw/bin/helix-apply-theme"
 # Plasma/KDE helper commands are private runtime dependencies of
 # helix-apply-theme; they need not all be exposed as global system commands.
@@ -67,9 +68,14 @@ for theme_asset in gtk-3.0-settings.ini gtk-4.0-settings.ini \
 done
 for theme in fern petrol plum oxide amber rosewood hotdog; do
   [[ -r $system_closure/etc/helix/themes/$theme/zed.json ]]
+  require_readable "$system_closure/etc/helix/themes/$theme/lockscreen.svg"
 done
 helix_theme=$system_closure/sw/bin/helix-theme
 require_contains "$helix_theme" 'apply-theme-settings.py merge-zed'
+require_contains "$helix_theme" '--group Greeter --key WallpaperPlugin org.kde.image'
+require_contains "$helix_theme" '--key Image "file://$source/lockscreen.svg"'
+require_contains "$helix_theme" '--key alwaysShowClock --type bool false'
+require_contains "$helix_theme" '--key showMediaControls --type bool false'
 [[ -x $system_closure/sw/bin/adwaita-steam-gtk ]]
 [[ -x $system_closure/sw/bin/helix-apply-steam-theme ]]
 "$system_closure/sw/bin/helix-apply-steam-theme" --help | grep -qF 'Close Steam first'

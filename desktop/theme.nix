@@ -9,7 +9,7 @@ let
   schemeName =
     theme: "HelixGraphite" + lib.replaceStrings [ " " ] [ "" ] palettes.themes.${theme}.name;
   themeFamily = import ../packages/helix-theme-family.nix { inherit pkgs; };
-  fernWallpaper = "${themeFamily}/share/wallpapers/HelixGraphiteFern/contents/images/wallpaper.svg";
+  fernLockscreen = "${themeFamily}/generated/fern/lockscreen.svg";
   sddmTheme = pkgs.runCommand "sddm-theme-helix-graphite-fern" { } ''
     mkdir -p $out/share/sddm/themes/helix-graphite-fern
     cp -r ${pkgs.kdePackages.plasma-desktop}/share/sddm/themes/breeze/. \
@@ -18,11 +18,11 @@ let
     cat > $out/share/sddm/themes/helix-graphite-fern/theme.conf <<EOF
     [General]
     showlogo=hidden
-    showClock=true
+    showClock=false
     type=image
     color=${palette.background}
     fontSize=10
-    background=${fernWallpaper}
+    background=${fernLockscreen}
     needsFullUserModel=false
     EOF
   '';
@@ -121,6 +121,14 @@ let
           kwriteconfig6 --file breezerc --group Common --key ShadowStrength 180
           plasma-apply-colorscheme "$scheme"
           plasma-apply-wallpaperimage "$source/wallpaper.svg"
+          # The screen locker is a separate surface from the desktop and SDDM.
+          # Use upstream Plasma settings; do not change authentication or locking policy.
+          kwriteconfig6 --file kscreenlockerrc --group Greeter --key WallpaperPlugin org.kde.image
+          kwriteconfig6 --file kscreenlockerrc --group Greeter --group Wallpaper --group org.kde.image --group General --key Image "file://$source/lockscreen.svg"
+          kwriteconfig6 --file kscreenlockerrc --group Greeter --group Wallpaper --group org.kde.image --group General --key PreviewImage "file://$source/lockscreen.svg"
+          kwriteconfig6 --file kscreenlockerrc --group Greeter --group LnF --group General --key alwaysShowClock --type bool false
+          kwriteconfig6 --file kscreenlockerrc --group Greeter --group LnF --group General --key hideClockWhenIdle --type bool true
+          kwriteconfig6 --file kscreenlockerrc --group Greeter --group LnF --group General --key showMediaControls --type bool false
           kwriteconfig6 --file konsolerc --group "Desktop Entry" --key DefaultProfile "$scheme.profile"
           # Performance: no compositor eye-candy, no splash, no tearing
           # penalty for fullscreen games, and no background file indexing on

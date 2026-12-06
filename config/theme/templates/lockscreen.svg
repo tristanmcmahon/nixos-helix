@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160" viewBox="0 0 3840 2160">
+  <defs>
+    <linearGradient id="graphite" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0" stop-color="#181C19"/>
+      <stop offset="0.55" stop-color="#0B0D0C"/>
+      <stop offset="1" stop-color="#070908"/>
+    </linearGradient>
+    <radialGradient id="mist" cx="50%" cy="42%" r="60%">
+      <stop offset="0" stop-color="@accentDeep@" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#0B0D0C" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="3840" height="2160" fill="url(#graphite)"/>
+  <rect width="3840" height="2160" fill="url(#mist)"/>
+  <g fill="none" stroke="@accent@" stroke-width="3.4">
+    <path opacity="0.025" d="M-672 2400 C480 528 2736 2304 4416 -480"/>
+    <path opacity="0.029" d="M-624 2400 C518 566 2712 2256 4387 -480"/>
+    <path opacity="0.033" d="M-576 2400 C556 604 2688 2208 4358 -480"/>
+    <path opacity="0.037" d="M-528 2400 C594 642 2664 2160 4329 -480"/>
+    <path opacity="0.041" d="M-480 2400 C632 680 2640 2112 4300 -480"/>
+    <path opacity="0.045" d="M-432 2400 C670 718 2616 2064 4271 -480"/>
+    <path opacity="0.049" d="M-384 2400 C708 756 2592 2016 4242 -480"/>
+    <path opacity="0.053" d="M-336 2400 C746 794 2568 1968 4213 -480"/>
+    <path opacity="0.057" d="M-288 2400 C784 832 2544 1920 4184 -480"/>
+    <path opacity="0.061" d="M-240 2400 C822 870 2520 1872 4155 -480"/>
+    <path opacity="0.065" d="M-192 2400 C860 908 2496 1824 4126 -480"/>
+    <path opacity="0.069" d="M-144 2400 C898 946 2472 1776 4097 -480"/>
+    <path opacity="0.073" d="M-96 2400 C936 984 2448 1728 4068 -480"/>
+    <path opacity="0.077" d="M-48 2400 C974 1022 2424 1680 4039 -480"/>
+    <path opacity="0.081" d="M0 2400 C1012 1060 2400 1632 4010 -480"/>
+    <path opacity="0.085" d="M48 2400 C1050 1098 2376 1584 3981 -480"/>
+    <path opacity="0.089" d="M96 2400 C1088 1136 2352 1536 3952 -480"/>
+    <path opacity="0.093" d="M144 2400 C1126 1174 2328 1488 3923 -480"/>
+    <path opacity="0.097" d="M192 2400 C1164 1212 2304 1440 3894 -480"/>
+    <path opacity="0.101" d="M240 2400 C1202 1250 2280 1392 3865 -480"/>
+    <path opacity="0.105" d="M288 2400 C1240 1288 2256 1344 3836 -480"/>
+    <path opacity="0.109" d="M336 2400 C1278 1326 2232 1296 3807 -480"/>
+  </g>
+  <!-- Leave the central authentication area and screen edges quiet. -->
+  <g id="helix-emblem" transform="translate(1920 650) scale(4.8)" fill="none" stroke-linecap="round">
+    <g stroke="@accent@" stroke-width="1" opacity="0.4">
+      <path d="M-22 -40H22 M-16 -30H16 M-19 -7H19 M-19 7H19 M-16 30H16 M-22 40H22"/>
+    </g>
+    <path d="M-23 -47 C-23 -22 23 -25 23 0 S-23 25 -23 47" stroke="@accentBright@" stroke-width="2.5"/>
+    <path d="M23 -47 C23 -22 -23 -25 -23 0 S23 25 23 47" stroke="@accent@" stroke-width="2.5"/>
+  </g>
+</svg>

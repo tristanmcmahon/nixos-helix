@@ -88,6 +88,10 @@ for value in ("11, 13, 12", "24, 28, 25", "35, 40, 36", "103, 184, 122"):
 theme_module = (ROOT / "desktop/theme.nix").read_text(encoding="utf-8")
 assert "Exec=${helixTheme}/bin/helix-theme random" in theme_module
 assert "Usage: helix-theme {list|current|random|" in theme_module
+assert "showClock=false" in theme_module
+assert "--key alwaysShowClock --type bool false" in theme_module
+assert "--key showMediaControls --type bool false" in theme_module
+assert '--key Image "file://$source/lockscreen.svg"' in theme_module
 
 # Every theme renders complete, parseable assets.
 names = ("fern", "petrol", "plum", "oxide", "amber", "rosewood", "hotdog")
@@ -100,6 +104,16 @@ for name in names:
     assert (assets / "ghostty.ghostty").is_file()
     assert (assets / "zed.json").is_file()
     element_tree.parse(assets / "wallpaper.svg")
+    lockscreen = assets / "lockscreen.svg"
+    root = element_tree.parse(lockscreen).getroot()
+    assert root.get("viewBox") == "0 0 3840 2160"
+    ns = {"svg": "http://www.w3.org/2000/svg"}
+    assert root.find(".//svg:g[@id='helix-emblem']", ns) is not None
+    assert not root.findall(".//svg:text", ns)
+    assert not root.findall(".//svg:image", ns)
+    svg = lockscreen.read_text(encoding="utf-8")
+    assert "href=" not in svg and "url(http" not in svg
+    assert json.loads(palettes_json.read_text(encoding="utf-8"))["themes"][name]["accent"] in svg
     schemes = list(assets.glob("*.colors"))
     assert len(schemes) == 1
     parsed = configparser.ConfigParser()
