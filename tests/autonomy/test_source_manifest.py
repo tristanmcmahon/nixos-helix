@@ -57,6 +57,7 @@ class SourceManifestTests(unittest.TestCase):
         self.assertEqual(self.observe()["source_decision"], "DENY")
 
     def test_rename_preserves_both_paths(self):
+        (self.work / "docs").mkdir()
         self.git("mv", "scripts/check.sh", "docs/innocent.md")
         changes = self.observe()["changes"]
         self.assertEqual({c["operation"] for c in changes}, {"add", "delete"})
