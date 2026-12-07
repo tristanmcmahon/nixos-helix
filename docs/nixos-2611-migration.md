@@ -1,6 +1,6 @@
 # Phase 1 — supervised NixOS 26.11 migration
 
-Status: preparation only; no pin, activation or reboot qualified. Base a5cd757f9ec4b90e36b853a9fad826290542c2f2 (Beta 1).
+Status: official 26.11 pin computed in CI and committed; evaluation/build and physical acceptance remain separate. No activation or reboot qualified. Base a5cd757f9ec4b90e36b853a9fad826290542c2f2 (Beta 1).
 NixOS 26.11 released 2026-12-03; 26.05 security updates end after 2026-12-31.
 Upstream: https://nixos.org/blog/announcements/2026/nixos-2611/ and
 https://nixos.org/manual/nixos/stable/release-notes.
@@ -9,11 +9,11 @@ https://nixos.org/manual/nixos/stable/release-notes.
 
 Keep ordinary non-flake NixOS, no Home Manager, stateVersion 26.05, generated hardware module, all sibling-project boundaries, local uncommitted greeter edit, permanent gen82 named profile generation 2 and GC root, staged gen82 and historical gen75 protection. Gen75 is not equivalent unattended fallback. Never restore Helix-owned NAS timer. Do not merge PR #150 into this branch. No golden replacement, GC, automatic upgrades, boot counting enablement, or privilege/policy changes. Phase 1 is not Phase 4.
 
-## P1.1 — Pin and evaluate (owner or local Claude Code)
+## P1.1 — Pin and evaluate (reproduction procedure)
 
-The existing scripts/bump-nixpkgs.sh reads release.nix and calculates the unpacked Nix hash with nix-prefetch-url. Both release.nix and nixpkgs.json must change in one reviewed commit. Do not substitute an archive byte checksum for the unpacked hash. The remote review environment cannot retrieve the channel redirect or calculate that hash. No placeholder pin is committed.
+The existing scripts/bump-nixpkgs.sh reads release.nix and calculates the unpacked Nix hash with nix-prefetch-url. Both release.nix and nixpkgs.json must change in one reviewed commit. Do not substitute an archive byte checksum for the unpacked hash. The exact release pin was computed by GitHub Actions and committed; see docs/nixos-2611-boot-compatibility.md. The procedure below documents how to reproduce or intentionally replace that pin; do not rerun it opportunistically on the migration branch.
 
-From Helix, use a fresh detached worktree, never stash/reset/clean or switch the active checkout. Confirm branch SHA from the draft PR and fetch it. Example (replace EXPECTED_SHA with the reviewed migration head, not the literal):
+For local qualification from Helix, use a fresh detached worktree, never stash/reset/clean or switch the active checkout. The committed release.nix and nixpkgs.json are already paired; omit the printf and bump steps unless intentionally selecting a different release. Confirm branch SHA from the draft PR and fetch it. Example (replace EXPECTED_SHA with the reviewed migration head, not the literal):
 
 ```bash
 set -euo pipefail
@@ -36,7 +36,7 @@ Inspect exact release URL, full revision, hash and selected source. Require .git
 
 ## P1.2 — Source and compatibility review
 
-Inspect exact pinned upstream systemd-boot module and builder: named profiles, EFI entry naming, default selection, configurationLimit, kernel/initrd retention, and bootCounting default. Current Helix system/boot.nix enables systemd-boot with configurationLimit 20; current reporter expects /boot/loader/entries/nixos-helix-golden-generation-2.conf and checks kernel/initrd existence. Verify the new implementation retains all named entries and correct closure init= path; if incompatible, stop and design a reviewed compatibility fix. Do not enable boot counting yet. Check vendor/source provenance, NVIDIA 620.70.06 mkDriver API and kernel compatibility, OpenClaw, CUDA Ollama, Plasma/SDDM, Steam/Proton, hamCade/emulation, Restic, systemd, mounts and network. Fix only demonstrated incompatibilities. Record explicit release-note applicability. Preserve stateVersion.
+Inspect exact pinned upstream systemd-boot module and builder: named profiles, EFI entry naming, default selection, configurationLimit, kernel/initrd retention, and bootCounting default. Current Helix system/boot.nix enables systemd-boot with configurationLimit 20; current reporter expects /boot/loader/entries/nixos-helix-golden-generation-2.conf and checks kernel/initrd existence. Verify the new implementation retains all named entries and correct closure init= path; the source compatibility helper is now implemented and fixture-tested. Physical ESP conversion remains unqualified; see the dedicated compatibility record. If any mismatch remains, stop. Do not enable boot counting yet. Check vendor/source provenance, NVIDIA 620.70.06 mkDriver API and kernel compatibility, OpenClaw, CUDA Ollama, Plasma/SDDM, Steam/Proton, hamCade/emulation, Restic, systemd, mounts and network. Fix only demonstrated incompatibilities. Record explicit release-note applicability. Preserve stateVersion.
 
 ## P1.3 — Build gates (no activation)
 

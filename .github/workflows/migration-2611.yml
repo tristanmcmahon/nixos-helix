@@ -30,3 +30,12 @@ jobs:
           hash=$(nix-prefetch-url --unpack --name source "$base/nixexprs.tar.xz")
           printf 'PIN_RELEASE=%s\nPIN_REVISION=%s\nPIN_UNPACKED_HASH=%s\n' "${base##*/}" "$revision" "$hash"
           jq -e --arg rev "$revision" --arg hash "$hash" --arg url "$base/nixexprs.tar.xz" '.revision == $rev and .sha256 == $hash and .url == $url' nixpkgs.json
+      - name: Instantiate actual production derivation (not reduced, no build or activation)
+        run: |
+          set -euo pipefail
+          unset HELIX_NIXPKGS_PATH
+          source ./scripts/release-environment.sh
+          drv=$(nix-instantiate '<nixpkgs/nixos>' -A system)
+          test -n "$drv"
+          printf 'PRODUCTION_DERIVATION=%s\n' "$drv"
+          nix-store --query --outputs "$drv"
