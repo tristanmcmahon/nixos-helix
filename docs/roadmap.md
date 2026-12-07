@@ -4,6 +4,16 @@ First evaluated at `f065b9e` on 2026-09-30. Re-evaluated on 2026-10-20 after
 Phases 0, 1, 2, 3, 5 and 6 landed (#85–#103) and Hyprland was removed. Phase 4
 (tests and CI) is the only phase still open.
 
+**Beta 1 scope note (7 December 2026):** The physically qualified,
+post-migration generation-82 golden recovery, its current named-profile
+generation-2 boot entry, the successful return to production generation 83,
+and green CI remove the operational recovery blocker. Phase 4's evaluation
+and assertion-consolidation tasks below are engineering backlog, not
+preconditions for the first beta. The exact release commit still requires
+the documented local `check.sh --full` gate and current production
+greeter/Steam smoke checks; see [Beta 1 qualification](beta-1-release.md).
+This is not a claim of independent off-NAS disaster-recovery readiness.
+
 ## Summary
 
 Helix has an explicit ownership model, sibling-project boundaries,

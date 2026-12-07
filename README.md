@@ -1,8 +1,10 @@
 # Helix NixOS configuration
 
-Release history and candidate notes are recorded in the
-[changelog](CHANGELOG.md). Creating a release tag requires the local
-full release gate on Helix; ordinary pull-request CI alone is insufficient.
+The Beta 1 release scope, acceptance evidence, known limitations and
+exact-commit tagging procedure are in [Beta 1 release qualification](docs/beta-1-release.md).
+Release notes are in the [changelog](CHANGELOG.md). Creating a release tag
+requires the **local full release gate on the exact candidate commit**;
+ordinary pull-request CI alone is insufficient.
 
 This is the canonical configuration for Helix, a NixOS 26.05 workstation with
 Plasma 6 and an NVIDIA RTX 5080. It uses
@@ -139,7 +141,9 @@ for disaster recovery and any deliberately planned future reinstall; see
 - [Custom package pins](docs/custom-packages.md)
 - [1Password integration](docs/onepassword.md)
 - [NVIDIA Xid 109 case file](docs/xid109.md)
-- [Golden recovery baseline: generation 75](docs/golden-baseline-gen75.md)
+- [Current golden recovery: generation 82](docs/golden-baseline-gen82.md)
+- [Historical golden baseline: generation 75](docs/golden-baseline-gen75.md)
+- [Beta 1 release qualification](docs/beta-1-release.md)
 - [Generation Independence campaign handoff](docs/generation-independence-handoff.md)
 - [Evaluation and consolidation roadmap](docs/roadmap.md)
 
