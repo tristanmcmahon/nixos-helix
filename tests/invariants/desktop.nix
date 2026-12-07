@@ -86,7 +86,8 @@ assert builtins.all (name: builtins.elem name packageNames) [
 ];
 assert builtins.all (name: builtins.elem name packageNames) [
   "signal-desktop"
-  "pidgin"
+  "gajim"
+  "konversation"
   "ollama"
   "helix-ollama-update-models"
 ];

@@ -8,6 +8,10 @@ on:
       - 'scripts/test-golden-boot-entry.sh'
       - 'nixpkgs.json'
       - 'release.nix'
+      - 'desktop/applications.nix'
+      - 'tests/messaging-packages.nix'
+      - 'tests/invariants/desktop.nix'
+      - 'scripts/checks/applications.sh'
 permissions:
   contents: read
 jobs:
@@ -63,3 +67,18 @@ jobs:
             " || failed=1
           done
           exit "$failed"
+  messaging-packages:
+    if: github.head_ref == 'migration/nixos-26.11'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+      - name: Build and inspect IRC and XMPP clients (no login)
+        run: |
+          set -euo pipefail
+          unset HELIX_NIXPKGS_PATH
+          source ./scripts/release-environment.sh
+          nix-build --no-out-link tests/messaging-packages.nix
