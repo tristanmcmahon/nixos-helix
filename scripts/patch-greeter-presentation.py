@@ -49,11 +49,24 @@ POWER_LOGIN = """            enabled: footer.enabled
 def patch(source: str, surface: str) -> str:
     if surface not in ("lock", "login"):
         raise ValueError(f"unknown greeter surface: {surface}")
+    # Plasma 6.8 replaced the lockscreen's local suspend/keyboard APIs.
+    # Recognize only the reviewed upstream anchors; an unknown version fails.
+    modern_lock = surface == "lock" and "Keyboards.KWinVirtualKeyboard.visible)" in source
+    modern_login = surface == "login" and "inputPanel.keyboardVisible || config.type" in source
+    lock_power = POWER_LOCK
+    if modern_lock:
+        for old, new in (
+            ("root.suspendToRamSupported", "sessionManagement.canSuspend"),
+            ("root.suspendToDiskSupported", "sessionManagement.canHibernate"),
+            ("root.suspendToRam()", "sessionManagement.suspend()"),
+            ("root.suspendToDisk()", "sessionManagement.hibernate()"),
+        ):
+            lock_power = replace_once(lock_power, old, new)
     source = replace_once(source, "        WallpaperFader {", "        HelixWallpaperFader {")
     source = replace_once(
         source,
         POWER_ANCHOR,
-        POWER_COMMON + (POWER_LOCK if surface == "lock" else POWER_LOGIN) + "        }\n\n" + POWER_ANCHOR,
+        POWER_COMMON + (lock_power if surface == "lock" else POWER_LOGIN) + "        }\n\n" + POWER_ANCHOR,
     )
     source = replace_once(
         source,
@@ -62,26 +75,36 @@ def patch(source: str, surface: str) -> str:
         "                leftMargin: helixPowerButton.width + Kirigami.Units.smallSpacing * 3",
     )
     if surface == "lock":
+        keyboard = "Keyboards.KWinVirtualKeyboard.visible" if modern_lock else "inputPanel.keyboardActive"
+        condition = f"containsMouse && (mainStack.depth > 1 || mainBlock.mainPasswordBox.text.length > 0 || {keyboard})"
         source = replace_once(
             source,
-            "property bool blockUI: containsMouse && (mainStack.depth > 1 || mainBlock.mainPasswordBox.text.length > 0 || inputPanel.keyboardActive)",
-            "property bool blockUI: helixPowerButton.menuOpen || (containsMouse && (mainStack.depth > 1 || mainBlock.mainPasswordBox.text.length > 0 || inputPanel.keyboardActive))",
+            f"property bool blockUI: {condition}",
+            f"property bool blockUI: helixPowerButton.menuOpen || ({condition})",
         )
         source = replace_once(
             source,
             "                showUserList: userList.y + mainStack.y > 0",
             "                showUserList: false\n                actionItemsVisible: false",
         )
-        source = replace_once(
-            source,
-            "            uiVisible = false;\n        }\n        Keys.onEscapePressed:",
-            "            if (!helixPowerButton.menuOpen) uiVisible = false;\n        }\n        Keys.onEscapePressed:",
-        )
+        if modern_lock:
+            # Preserve 6.8's active-screen monitor and Escape/password clearing.
+            # Never keep an inactive screen active merely to retain a popup.
+            if source.count("ScreenLocker.ActiveScreenMonitor {") != 1:
+                raise ValueError("expected one reviewed active-screen monitor")
+        else:
+            source = replace_once(
+                source,
+                "            uiVisible = false;\n        }\n        Keys.onEscapePressed:",
+                "            if (!helixPowerButton.menuOpen) uiVisible = false;\n        }\n        Keys.onEscapePressed:",
+            )
     else:
+        keyboard = "inputPanel.keyboardVisible" if modern_login else "inputPanel.keyboardActive"
+        condition = f'mainStack.depth > 1 || userListComponent.mainPasswordBox.text.length > 0 || {keyboard} || config.type !== "image"'
         source = replace_once(
             source,
-            "property bool blockUI: mainStack.depth > 1 || userListComponent.mainPasswordBox.text.length > 0 || inputPanel.keyboardActive || config.type !== \"image\"",
-            "property bool blockUI: helixPowerButton.menuOpen || mainStack.depth > 1 || userListComponent.mainPasswordBox.text.length > 0 || inputPanel.keyboardActive || config.type !== \"image\"",
+            f"property bool blockUI: {condition}",
+            f"property bool blockUI: helixPowerButton.menuOpen || {condition}",
         )
         # Hide the single-user avatar visually without changing showUserList:
         # Login.qml uses that property to decide how to obtain the username.
@@ -100,7 +123,7 @@ def patch(source: str, surface: str) -> str:
         # Keep the native alternate-user screen and its List Users action.
         source = replace_once(
             source,
-            "                actionItemsVisible: !inputPanel.keyboardActive\n                actionItems: [\n                    ActionButton {\n                        icon.name: \"system-hibernate\"",
+            f"                actionItemsVisible: !{keyboard}\n                actionItems: [\n                    ActionButton {{\n                        icon.name: \"system-hibernate\"",
             "                actionItemsVisible: false\n                actionItems: [\n                    ActionButton {\n                        icon.name: \"system-hibernate\"",
         )
         # Native Other... is an account-selection action, not a power action.

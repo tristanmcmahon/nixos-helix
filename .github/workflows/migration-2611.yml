@@ -39,3 +39,27 @@ jobs:
           test -n "$drv"
           printf 'PRODUCTION_DERIVATION=%s\n' "$drv"
           nix-store --query --outputs "$drv"
+      - name: Diagnose exact failing invariant assertions (no relaxation)
+        if: always()
+        run: |
+          set -euo pipefail
+          unset HELIX_NIXPKGS_PATH
+          source ./scripts/release-environment.sh
+          failed=0
+          for group in core desktop emulation; do
+            echo "=== $group ==="
+            nix-instantiate --eval --strict --show-trace --expr "
+              let
+                system = import <nixpkgs/nixos> { configuration = ./configuration.nix; };
+                inherit (system) config;
+                context = {
+                  inherit system config;
+                  lib = system.pkgs.lib;
+                  release = import ./release.nix;
+                  packageNames = map (p: p.pname or p.name or \"\") config.environment.systemPackages;
+                  themePalette = (import ./config/theme/palettes.nix).base;
+                };
+              in import ./tests/invariants/$group.nix context
+            " || failed=1
+          done
+          exit "$failed"

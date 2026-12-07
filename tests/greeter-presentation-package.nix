@@ -15,7 +15,15 @@ pkgs.runCommand "helix-greeter-presentation-check" { } ''
   done
   grep -Fq 'showUserList: false' "$shell/LockScreenUi.qml"
   grep -Fq 'onPasswordResult: password => {' "$shell/LockScreenUi.qml"
-  grep -Fq 'onSleepRequested: root.suspendToRam()' "$shell/LockScreenUi.qml"
+  if grep -Fq 'Keyboards.KWinVirtualKeyboard.visible)' "$shell/LockScreenUi.qml"; then
+    grep -Fq 'onSleepRequested: sessionManagement.suspend()' "$shell/LockScreenUi.qml"
+    grep -Fq 'onHibernateRequested: sessionManagement.hibernate()' "$shell/LockScreenUi.qml"
+    grep -Fq 'sleepAvailable: sessionManagement.canSuspend' "$shell/LockScreenUi.qml"
+    grep -Fq 'ScreenLocker.ActiveScreenMonitor {' "$shell/LockScreenUi.qml"
+    grep -Fq 'root.clearPassword();' "$shell/LockScreenUi.qml"
+  else
+    grep -Fq 'onSleepRequested: root.suspendToRam()' "$shell/LockScreenUi.qml"
+  fi
   grep -Fq 'restartAvailable: sessionManagement.canReboot' "$shell/LockScreenUi.qml"
   grep -Fq 'shutdownAvailable: sessionManagement.canShutdown' "$shell/LockScreenUi.qml"
   grep -Fq 'onRestartRequested: sessionManagement.requestReboot(SessionManagement.Skip)' "$shell/LockScreenUi.qml"
