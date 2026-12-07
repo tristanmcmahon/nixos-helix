@@ -2,20 +2,64 @@
 
 Release notes for Helix. Operating guides live in `docs/`.
 
+## v0.3.0-beta.1
+
+Release target: `v0.3.0-beta.1`. This is a **beta release candidate**
+until the exact release commit passes Helix's local
+`scripts/check.sh --full` gate and the post-deployment desktop smoke check.
+See [the release qualification record](docs/beta-1-release.md).
+
+### What makes this beta
+
+- **Generation-independent recovery is physically qualified.** The
+  post-NAS-migration generation-82 closure (`ln8f9sb...`) was first booted
+  through the separate `helix-golden-next` entry, then promoted to
+  `helix-golden` named-profile generation **2** and booted again using
+  `nixos-helix-golden-generation-2.conf`. Both boots returned successfully
+  to normal production. The permanently pinned GC root, boot entry,
+  kernel/initrd, store closure and profile passed
+  `helix-golden-recovery-status --verify-boot-entry`.
+- **Production advances independently of recovery.** Normal production
+  generation **83** (`xjcam46...`) passed post-reboot
+  `helix-health --check`; booted, running and selected closure paths
+  agreed after the final golden return. Recovery stays at the separate
+  known-good gen82 closure. Historical gen75 GC protection and source
+  tag remain available; no old protections were deleted.
+- **Backup ownership was corrected.** The physically tested recovery
+  system reports the retired Helix-owned `hamology-backup.timer`
+  `not-found`. Infernalnexus independently owns NAS backup scheduling,
+  while Helix's separate encrypted Restic timer remains enabled.
+- **Deployments are gated.** `helix-deploy-isolated` validates reviewed
+  `origin/main`, builds and test-activates, checks runtime health,
+  records a protected known-good closure, then switches with an attempted
+  rollback on failure. Repository CI covers static checks and evaluation;
+  a full local gate and real-machine checks are separate release evidence.
+- **Daily-driver acceptance is grounded in actual use.** Prior production
+  qualification exercised Plasma, the RTX 5080, audio, DualSense,
+  Steam, playable Noita, Tekken 7 and Space Marine 2. Current-beta
+  greeter/locker and Steam/Noita smoke results must be recorded against
+  the beta candidate; earlier testing must not silently stand in for them.
+
+### Known limits accepted for Beta 1
+
+- A total-NAS-loss recovery and independent off-NAS decryption/restore
+  drill remain **unqualified**. The golden NixOS boot path is not a
+  substitute for separately recoverable data and credentials.
+- NVIDIA 620.70.06 is specifically qualified locally but the upstream
+  Xid 109 incident remains monitored. Future Nixpkgs/driver updates
+  need their own evaluation and hardware acceptance; the pending
+  Nixpkgs bump PR #150 is excluded from this release.
+- Passive MangoHud logging is qualified for Vulkan/Proton titles.
+  OpenGL/Noita automatic instrumentation remains intentionally off;
+  Noita itself is expected to launch normally.
+- A greeter/locker QML binding-loop warning was observed during
+  pre-beta development of the newer overlay. Recheck real login,
+  lock/unlock, restart and shutdown behaviour before tagging;
+  do not claim the warning fixed without evidence.
+- Phase 4 validation-suite consolidation and full disaster-recovery
+  drills remain future work, not evidence already delivered.
+
 ## v0.3.0-alpha.8
-
-Golden recovery designation update (7 December 2026): generation 82
-(`ln8f9sb...`) is the post-NAS-migration candidate selected to succeed
-protected generation 75. It successfully booted through the independent
-`helix-golden-next` EFI entry; both system pointers matched, the retired
-Helix-owned NAS backup units were absent, Restic stayed enabled, and
-`helix-health --check` reported PASS with an RTX 5080 present and no
-failed system units. A return to production was reported. This commit
-updates the *declared* golden closure and GC root; the separately attended
-final named-profile repointing and boot-entry verification must still be
-recorded on the physical machine. Generation 75's old GC root and Git tag
-are intentionally retained for historical recovery until explicitly retired.
-
 
 Release target: `v0.3.0-alpha.8`
 
