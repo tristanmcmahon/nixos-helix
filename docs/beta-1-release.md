@@ -66,9 +66,10 @@ Nixpkgs bump PR #150 unmerged for Beta 1.
    system-closure check; it is not a substitute for the owner's
    actual production use.
 3. On the already deployed production generation, verify
-   `helix-health --check`, confirm a normal Plasma login, real
-   lock/unlock and restart/shutdown actions in the supported greeter
-   and locker, and actually launch Steam and **Noita**.
+   `helix-health --check`, confirm a normal Plasma login and a
+   real lock/unlock cycle, inspect that the supported locker exposes
+   native restart and shutdown controls **without invoking them**,
+   and actually launch Steam and **Noita**.
    Report any QML binding-loop warnings honestly. If a functional
    regression occurs, **stop** rather than tagging a broken build.
 4. Before tagging verify the tested commit is still `origin/main`,
