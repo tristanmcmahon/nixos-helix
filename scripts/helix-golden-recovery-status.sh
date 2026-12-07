@@ -90,22 +90,11 @@ if ((verify_boot_entry)); then
   elif [[ -z $profile_generation ]]; then
     fail "Cannot verify boot entry without named profile generation"
   else
-    entry="/boot/loader/entries/nixos-${golden_profile_name}-generation-${profile_generation}.conf"
-    if [[ -r $entry ]]; then
+    if entry=$(golden_find_boot_entry /boot "$golden_profile_name" "$profile_generation" "$golden_closure"); then
       printf '  Boot entry: present (%s)\n' "$entry"
-      if grep -q '^linux /' "$entry" && grep -q '^initrd /' "$entry"; then
-        kernel_rel=$(sed -n 's/^linux \///p' "$entry")
-        initrd_rel=$(sed -n 's/^initrd \///p' "$entry")
-        if [[ -r "/boot/$kernel_rel" && -r "/boot/$initrd_rel" ]]; then
-          printf '  Boot artifacts: present on the ESP\n'
-        else
-          fail "Boot entry references missing ESP files ($kernel_rel / $initrd_rel)"
-        fi
-      else
-        fail "Boot entry is missing linux/initrd lines: $entry"
-      fi
+      printf '  Boot artifacts: present on the ESP; init target matches golden closure\n'
     else
-      fail "Boot entry is missing: $entry"
+      fail "No unique verified permanent boot entry for $golden_profile_name generation $profile_generation"
     fi
   fi
 else

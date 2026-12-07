@@ -1,0 +1,31 @@
+name: 26.11 migration qualification (non-activating)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/migration-2611.yml'
+      - 'scripts/golden-boot-entry.sh'
+      - 'scripts/test-golden-boot-entry.sh'
+      - 'nixpkgs.json'
+      - 'release.nix'
+permissions:
+  contents: read
+jobs:
+  pin-and-fixtures:
+    if: github.head_ref == 'migration/nixos-26.11'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash scripts/test-golden-boot-entry.sh
+      - uses: cachix/install-nix-action@v31
+      - name: Compute unpacked hash of exact official release (no checkout mutation)
+        run: |
+          set -euo pipefail
+          base=https://releases.nixos.org/nixos/26.11/nixos-26.11.743.3fa8acbc070d
+          revision=$(curl -fsSL "$base/git-revision")
+          test "$revision" = 3fa8acbc070dd90e4fca0ddf94ed5d7a891c889b
+          hash=$(nix-prefetch-url --unpack --name source "$base/nixexprs.tar.xz")
+          printf 'PIN_RELEASE=%s\nPIN_REVISION=%s\nPIN_UNPACKED_HASH=%s\n' "${base##*/}" "$revision" "$hash"
