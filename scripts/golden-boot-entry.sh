@@ -1,9 +1,10 @@
+#!/usr/bin/env bash
 # Read-only legacy/content-hash entry verification. Never changes ESP.
 # Usage: golden_find_boot_entry ESP PROFILE GENERATION CLOSURE
 golden_find_boot_entry() {
   local esp=$1 profile=$2 generation=$3 closure=$4
   local entry name hash actual line key value token init_count kernel_count initrd_count valid
-  local found=0 result="" title version rel part
+  local found=0 result="" title version rel
   [[ $profile =~ ^[a-zA-Z0-9_-]+$ && $generation =~ ^[0-9]+$ ]] || return 1
   for entry in "$esp"/loader/entries/nixos-*.conf; do
     [[ -f $entry && ! -L $entry && -r $entry ]] || continue

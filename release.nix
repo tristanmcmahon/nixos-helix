@@ -1,4 +1,4 @@
 {
-  nixosRelease = "26.05";
+  nixosRelease = "26.11";
   stateVersion = "26.05";
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# shellcheck source=scripts/golden-boot-entry.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/golden-boot-entry.sh"
 esp=$(mktemp -d)
 trap 'rm -rf -- "$esp"' EXIT
