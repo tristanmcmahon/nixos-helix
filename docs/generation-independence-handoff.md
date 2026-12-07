@@ -1,5 +1,16 @@
 # Generation Independence campaign — handoff
 
+> **Historical engineering handoff; superseded after completion on
+> 7 December 2026.** Descriptions below of generation 78 as production,
+> generation 75 as the *current* golden, unbooted golden entries and
+> outstanding promotion work reflect an earlier snapshot. Current
+> production is generation 83, and the fully boot-tested permanent
+> `helix-golden` is the separately protected generation-82 closure,
+> named-profile generation 2. See [the current recovery record](golden-baseline-gen82.md)
+> and [closed issue #154](https://github.com/tristanmcmahon/nixos-helix/issues/154).
+> Preserve the earlier investigation below as historical evidence.
+
+
 Status as of 2026-12-07. Written for a fresh LLM/agent with no memory of
 prior sessions — everything below is either a direct, verified observation
 on this machine/repository, or explicitly marked as not yet verified.
