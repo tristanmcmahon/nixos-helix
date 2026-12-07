@@ -1,0 +1,17 @@
+name: Autonomy fixtures (untrusted candidate CI)
+on:
+  pull_request:
+    paths:
+      - 'tests/autonomy/**'
+      - '.github/workflows/autonomy-fixtures.yml'
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests/autonomy -v
