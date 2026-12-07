@@ -87,12 +87,13 @@ in
       address = infernalnexus.host;
     };
 
-    # Generation 75, commit 97ba7c8 — see docs/golden-baseline-gen75.md.
-    # Update this closure only together with gcRoot, the Git tag and that
-    # doc, with explicit owner approval; this value does not advance itself.
+    # Generation 82: physically boot-tested as the independent golden-next
+    # recovery entry on 2026-12-07. See docs/golden-baseline-gen82.md.
+    # Advance only after a new candidate's attended, real boot qualification.
     goldenRecovery = {
       enable = true;
-      closure = "/nix/store/h5axsr0kjd7037s0acn5y9zvsqy9p68i-nixos-system-helix-26.05.12400.da6dc0e7b260";
+      closure = "/nix/store/ln8f9sbkx7hc5wxlbp69waz73173sgfg-nixos-system-helix-26.05.12400.da6dc0e7b260";
+      gcRoot = "/nix/var/nix/gcroots/helix-golden-gen82";
     };
   };
 

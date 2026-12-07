@@ -30,7 +30,7 @@ in
   # (helix-known-good) and from normal 14-day generation GC. Replacing it
   # requires explicit owner authorisation: this module only ever records
   # whichever closure the owner has deliberately designated, never infers
-  # or advances it itself. See docs/golden-baseline-gen75.md for the
+  # or advances it itself. See docs/golden-baseline-gen82.md for the
   # current baseline's full provenance and how to replace it.
   #
   # The mechanism is the systemd-boot-builder's own named sub-profile
@@ -41,7 +41,7 @@ in
   # custom boot-entry scripting. Creating/updating that profile and
   # regenerating the bootloader both need root, so this module only
   # declares the intended state and reports on it; it does not create the
-  # profile itself (see docs/golden-baseline-gen75.md for the commands).
+  # profile itself (see docs/golden-baseline-gen82.md for the commands).
   options.helix.goldenRecovery = {
     enable = lib.mkEnableOption "reporting for Helix's permanently protected golden recovery baseline";
 
@@ -60,13 +60,13 @@ in
       description = ''
         The exact Nix store closure currently designated as the golden
         recovery baseline. Update only together with gcRoot, the Git tag
-        and docs/golden-baseline-gen75.md, with explicit owner approval.
+        and docs/golden-baseline-gen82.md, with explicit owner approval.
       '';
     };
 
     gcRoot = lib.mkOption {
       type = lib.types.str;
-      default = "/nix/var/nix/gcroots/helix-golden-gen75";
+      default = "/nix/var/nix/gcroots/helix-golden-gen82";
       description = "Path of the permanent GC root protecting the current golden closure.";
     };
   };

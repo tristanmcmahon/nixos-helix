@@ -4,6 +4,19 @@ Release notes for Helix. Operating guides live in `docs/`.
 
 ## v0.3.0-alpha.8
 
+Golden recovery designation update (7 December 2026): generation 82
+(`ln8f9sb...`) is the post-NAS-migration candidate selected to succeed
+protected generation 75. It successfully booted through the independent
+`helix-golden-next` EFI entry; both system pointers matched, the retired
+Helix-owned NAS backup units were absent, Restic stayed enabled, and
+`helix-health --check` reported PASS with an RTX 5080 present and no
+failed system units. A return to production was reported. This commit
+updates the *declared* golden closure and GC root; the separately attended
+final named-profile repointing and boot-entry verification must still be
+recorded on the physical machine. Generation 75's old GC root and Git tag
+are intentionally retained for historical recovery until explicitly retired.
+
+
 Release target: `v0.3.0-alpha.8`
 
 Qualified on Helix generation 72 on 2026-11-09: production activation and
