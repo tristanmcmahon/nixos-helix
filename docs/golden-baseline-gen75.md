@@ -1,5 +1,12 @@
 # Golden recovery baseline: generation 75
 
+**Historical recovery baseline.** The post-migration generation 82 has now
+passed an independent staged recovery boot. Its promotion to the current
+`helix-golden` designation is tracked in
+[the generation-82 record](golden-baseline-gen82.md); generation 75 retains
+its existing independent GC protection during cutover. The old closure's
+NAS-timer hazard remains and is not silently repaired by the newer system.
+
 Status: protected and successfully boot-tested on 2026-12-07, but **not yet
 qualified as an unattended recovery environment**. The golden generation
 still declaratively enables the retired Helix-owned NAS backup timer (see
