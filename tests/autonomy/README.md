@@ -1,0 +1,3 @@
+# Phase 0 fixture prototype
+
+Run `python3 -m unittest discover -s tests/autonomy -v` from repository root. Standard library only; no Nix, subprocesses, network or privileges. 37 synthetic cases. The classifier accepts fabricated normalized facts for unit testing; it is not a security boundary. Evidence JSON Schema is a draft shape, not connected to classifier. Signature verification, canonicalization, duplicate-key parsing, freshness calculation, completeness, nonce/replay checks, real diffs and host evidence are not implemented. Never treat output as authorization. Fixture booleans must not survive into production interface. No CI wiring or installation. Owner approval required for independent trust anchor and repository rules.
