@@ -1,73 +1,95 @@
 # Golden recovery baseline: generation 82
 
-## Designation and evidence
+**Status: physically qualified, permanently pinned, fully verified
+7 December 2026.** Recovery campaign [issue #154](https://github.com/tristanmcmahon/nixos-helix/issues/154)
+is closed. The record below describes the deployed machine, not a
+pending cutover.
 
-**Declared successor to generation 75**, selected after an independently
-booted, post-NAS-migration recovery round trip on 7 December 2026.
-The final `helix-golden` named-profile cutover and boot verification is an
-**attended machine-side operation** and must be recorded before the new
-permanent profile is considered verified. See
-[the cutover runbook](golden-replacement-runbook.md) and issue #154.
+## Permanent identity
 
-| Property | Value / evidence |
+| Field | Verified value |
 | --- | --- |
-| NixOS closure | `/nix/store/ln8f9sbkx7hc5wxlbp69waz73173sgfg-nixos-system-helix-26.05.12400.da6dc0e7b260` |
-| NixOS system profile | `/nix/var/nix/profiles/system-82-link` at the time of qualification |
-| Current named recovery profile | `/nix/var/nix/profiles/system-profiles/helix-golden` — to be repointed only after verified cutover |
-| New permanent GC root | `/nix/var/nix/gcroots/helix-golden-gen82` — create and verify before repointing |
-| Independently tested staging profile | `/nix/var/nix/profiles/system-profiles/helix-golden-next` |
-| Independently tested staging GC root | `/nix/var/nix/gcroots/helix-golden-next` |
-| NixOS version | `26.05.12400.da6dc0e7b260` |
-| Kernel | `6.18.57` |
-| NVIDIA | GeForce RTX 5080 detected; NVIDIA production pin 620.70.06 |
-| Source Git revision | **Not cryptographically embedded** in this store closure; do not mistake the designation commit or matching Nixpkgs version for proof of the original source commit |
-| Git recovery ref | Create a new `recovery/golden-gen82` tag on the reviewed *designation* commit after merge; keep `recovery/golden-gen75` intact |
-| Historical fallback | Generation 75, `h5axsr0...`, retains its existing independent GC root and source tag during cutover |
+| Protected NixOS closure | `/nix/store/ln8f9sbkx7hc5wxlbp69waz73173sgfg-nixos-system-helix-26.05.12400.da6dc0e7b260` |
+| Permanent named profile | `/nix/var/nix/profiles/system-profiles/helix-golden` |
+| Named-profile generation | **2** |
+| Permanent EFI menu entry | `/boot/loader/entries/nixos-helix-golden-generation-2.conf` |
+| Permanent GC root | `/nix/var/nix/gcroots/helix-golden-gen82` |
+| Kernel / NixOS | Linux 6.18.57 / NixOS 26.05.12400.da6dc0e7b260 |
+| Hardware | NVIDIA RTX 5080 observed by `nvidia-smi -L`; qualified 620.70.06 driver pin |
+| Latest production tested on return | Generation 83, `/nix/store/xjcam46vf9c81d9qx7if04q8mxg5prm7-nixos-system-helix-26.05.12400.da6dc0e7b260` |
+| Annotated protection/designation tag | `recovery/golden-gen82`, targeting reviewed designation commit `0482f4c3246635dabcfad44ae846df915e344ea3` (#158) |
+| Original build-source commit for gen82 | **Not independently established**; the designation tag must not be misrepresented as build-source proof |
+| Historical extra fallback | Generation 75, independent `helix-golden-gen75` GC root and `recovery/golden-gen75` annotated tag remain intact |
+| Staged qualification remains retained | `helix-golden-next` named profile and `helix-golden-next` GC root, independently boot-tested |
 
-## Real hardware evidence: 7 December 2026
+## Physical qualification — 7 December 2026
 
-1. The original `helix-golden` (generation 75) passed boot-entry, GC-root,
-   store-path and ESP-artifact verification before any staging changes.
-2. A separate GC root and named `helix-golden-next` profile were created
-   for the exact generation-82 closure. Both old and new EFI entry files
-   existed and their referenced kernel and initrd files were readable;
-   the default remained `nixos-generation-82.conf`.
-3. The owner booted **via the named staging entry**.
-   `bootctl status` reported
-   `Current Entry: nixos-helix-golden-next-generation-1.conf`.
-   Both `/run/booted-system` and `/run/current-system` resolved to the
-   exact `ln8f9sb...` closure.
-4. The legacy `hamology-backup.timer` was inactive and not found as an
-   enabled unit; its service was also not found. The Helix
-   `restic-backups-helix.timer` remained enabled and scheduled.
-5. `helix-health --check` returned PASS, `nvidia-smi -L` detected the
-   RTX 5080, and systemd listed zero failed system units. The owner
-   subsequently reported a return to production. Capture independent
-   `bootctl`/health output on that return before final profile promotion.
+1. The original generation-75 `helix-golden` boot entry, protected
+   closure, named profile and kernel/initrd artifacts passed preflight.
+   Its old declaratively enabled Helix NAS backup timer was identified
+   as unsafe for unattended recovery (see
+   [historical incident record](golden-baseline-gen75.md)).
+2. The known post-migration production generation-82 closure was
+   pinned to a *separate* staged GC root and `helix-golden-next`
+   named system profile. Both original and staged EFI entries were
+   present with readable kernel and initrd files; normal production
+   remained the boot default.
+3. The owner physically selected the staged entry. Firmware reported
+   `Current Entry: nixos-helix-golden-next-generation-1.conf`;
+   `/run/booted-system` and `/run/current-system` both resolved
+   to the exact gen82 closure. `helix-health --check` passed,
+   NVIDIA RTX 5080 was detected and systemd had zero failed units.
+   Retired `hamology-backup.timer` and service were `not-found`;
+   Helix's `restic-backups-helix.timer` remained enabled.
+4. The owner returned to normal production, created and verified
+   `helix-golden-gen82` as a *separate permanent* GC root without
+   touching the gen75 root, and deployed the reviewed designation
+   commit from #158. The deployed status tool then named gen82
+   as the intended golden baseline.
+5. The owner repointed **only** the `helix-golden` named profile
+   to the tested gen82 closure. Named-profile generation incremented
+   from 1 to **2**. The standard systemd-boot builder regenerated
+   its EFI entry. `helix-golden-recovery-status --verify-boot-entry`
+   reported PASS for exact closure, GC root, named profile, store path,
+   EFI entry and kernel/initrd artifacts. Normal production remained
+   the default.
+6. The owner physically selected the *final permanent* entry,
+   `nixos-helix-golden-generation-2.conf`. Both booted/current
+   paths matched gen82. Runtime health PASS; retired NAS backup
+   timer `not-found`, desktop Restic `enabled`, zero failed
+   system units. This proves the permanent named entry, not merely
+   the staged entry, can boot.
+7. The owner rebooted into production entry
+   `nixos-generation-83.conf`: booted/current/system profile paths
+   all resolved to `xjcam46...`; `helix-health --check` PASS.
+   The final privileged `helix-golden-recovery-status
+   --verify-boot-entry` reported **Golden recovery readiness: PASS**,
+   named-profile generation 2, exact gen82 closure/GC root, valid
+   store path and present EFI artifacts.
+8. The annotated `recovery/golden-gen82` tag was pushed and
+   independently verified on GitHub to point at the reviewed
+   designation commit. Issue #154 was closed as completed.
 
-This evidence proves the candidate is bootable and avoids the old
-NAS-scheduling regression. It does not prove every application or disaster
-recovery scenario was exercised, and the final `helix-golden` entry still
-needs its own verification.
+## Limits and maintenance rules
 
-## Final promotion and retirement discipline
+This is demonstrated **NixOS boot fallback**, not proof of data
+restoration after loss of the NAS. The independent off-NAS data copy,
+encryption and restore drills described by
+[survivability-contract.md](survivability-contract.md) remain distinct
+qualifications.
 
-Follow [the attended cutover runbook](golden-replacement-runbook.md).
-In particular, preserve the generation-75 GC root and historical tag;
-do not accidentally delete a known escape hatch while changing the main
-profile. Repointing a Nix named profile normally advances its generation,
-so the verifier must read the **current named-profile generation** instead
-of hard-coding a generation-1 boot entry.
+A later baseline may be chosen only deliberately, after a separate
+physical boot and successful return to production. The declaration
+(`configuration.nix` and `system/golden-recovery.nix`), named-profile
+target, permanent GC root, EFI entry, reviewed designation record and
+this document must be kept consistent. The reporter derives the
+current named-profile generation rather than assuming generation 1.
 
-A deployment of this declaration alone does not repoint `helix-golden` or
-write bootloader entries. Until the live profile, GC root, checked boot entry
-and this declared closure agree, golden recovery readiness can truthfully
-report FAIL. That temporary reporting failure must not gate ordinary boot,
-but it must be resolved and verified before the cutover is called finished.
+Do **not** run `hamology-backup --install-unattended` from an older
+recovery generation. Do **not** remove generation-75 or staged gen82
+protections as incidental cleanup. Retire any fallback only with
+explicit owner approval; no garbage collection is required for
+Beta 1.
 
-**Outstanding machine-side steps:** confirm return-to-production boot entry
-and health; create and verify permanent gen82 GC root; deploy reviewed
-declaration; repoint named profile; rebuild EFI entries; verify the new
-profile-generation entry and boot artifacts; boot it if different from the
-staging entry; verify another return to production. Then record exact results
-and only separately consider retiring old or staging protection.
+The original [attended replacement runbook](golden-replacement-runbook.md)
+remains available for a future separately qualified replacement.
