@@ -21,6 +21,7 @@ let
       golden_gc_root=${lib.escapeShellArg cfg.gcRoot}
     ''
     + builtins.readFile ../scripts/golden-profile-generation.sh
+    + builtins.readFile ../scripts/golden-boot-entry.sh
     + builtins.readFile ../scripts/helix-golden-recovery-status.sh;
   };
 in
