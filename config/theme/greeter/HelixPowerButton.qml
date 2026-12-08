@@ -92,6 +92,15 @@ QQC2.ToolButton {
 
         parent: QQC2.Overlay.overlay
         popupType: QQC2.Popup.Item
+        // A fixed width, not derived from implicitWidth, is what actually
+        // breaks the loop below: Dialog.width otherwise defaults to
+        // Dialog.implicitWidth, which is itself derived from the content
+        // Label's implicitWidth, so width/availableWidth on the content
+        // would still read back through Dialog.implicitWidth regardless of
+        // what the Label binds its own width to. Fixed at a size wide enough
+        // for both confirmation strings without wrapping awkwardly; does not
+        // touch authentication or power policy.
+        width: Kirigami.Units.gridUnit * 16
         x: Math.round((parent.width - width) / 2)
         y: Math.round((parent.height - height) / 2)
         modal: true
@@ -101,6 +110,7 @@ QQC2.ToolButton {
         closePolicy: QQC2.Popup.CloseOnEscape
 
         contentItem: QQC2.Label {
+            width: confirmation.availableWidth
             text: qsTr("Unsaved work may be lost.")
             wrapMode: Text.WordWrap
         }
