@@ -1,0 +1,26 @@
+name: PowerDevil policy
+on:
+  pull_request:
+    paths:
+      - 'configuration.nix'
+      - 'desktop/power-management.nix'
+      - 'tests/power-management-policy.nix'
+      - 'tests/invariants/desktop.nix'
+      - 'nixpkgs.json'
+      - 'release.nix'
+      - '.github/workflows/power-management-policy.yml'
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+      - run: |
+          unset HELIX_NIXPKGS_PATH
+          source ./scripts/release-environment.sh
+          nix-build --no-out-link tests/power-management-policy.nix
