@@ -5,8 +5,7 @@ in
 assert config.services.desktopManager.plasma6.enable;
 assert builtins.elem "/etc/xdg" config.environment.sessionVariables.XDG_CONFIG_DIRS;
 assert
-  config.environment.etc."xdg/powerdevilrc".text
-  == ''
+  config.environment.etc."xdg/powerdevilrc".text == ''
     [AC][SuspendAndShutdown]
     AutoSuspendAction[$i]=1
     AutoSuspendIdleTimeoutSec[$i]=1800
