@@ -3,7 +3,9 @@ let
   inherit (context) config packageNames themePalette;
 in
 assert config.services.desktopManager.plasma6.enable;
-assert builtins.elem "/etc/xdg" (context.lib.splitString ":" config.environment.sessionVariables.XDG_CONFIG_DIRS);
+assert builtins.elem "/etc/xdg" (
+  context.lib.splitString ":" config.environment.sessionVariables.XDG_CONFIG_DIRS
+);
 assert
   config.environment.etc."xdg/powerdevilrc".text == ''
     [AC][SuspendAndShutdown]
