@@ -32,6 +32,9 @@ testing below does not imply hibernation support.
 - Suspend with `systemctl suspend`, resume, and inspect
   `journalctl -b -p warning..alert` plus `nvidia-smi`. Repeat with monitors on
   each connector. Evaluation alone cannot validate NVIDIA behavior.
+- Independently test automatic AC idle suspend after 30 minutes, then resume
+  and verify kernel journal entry/exit; check an intentional inhibitor remains
+  respected. See [desktop power management](power-management.md).
 
 ## Audio, camera, and radios
 
