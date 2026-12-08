@@ -26,3 +26,29 @@ jobs:
       - run: python3 -m unittest discover -s tests/autonomy -v
         env:
           HELIX_TEST_REAL_NIX: '1'
+  evaluated-effect-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+      - name: Compare production evaluation and deliberate configuration mutation
+        run: |
+          set -euo pipefail
+          unset HELIX_NIXPKGS_PATH
+          source ./scripts/release-environment.sh
+          export HELIX_EFFECT_FIXTURE_DIR="$(mktemp -d)"
+          for name in baseline mutated; do
+            change=false
+            if [[ "$name" == mutated ]]; then change=true; fi
+            args=(--argstr nixpkgsPath "$HELIX_SELECTED_NIXPKGS" --argstr configurationPath "$PWD/configuration.nix" --arg mutated "$change")
+            drv=$(nix-instantiate tests/autonomy/effect-fixture.nix "${args[@]}" --arg projection false)
+            printf '%s\n' "$drv" > "$HELIX_EFFECT_FIXTURE_DIR/$name.drv"
+            nix-store --query --outputs "$drv" > "$HELIX_EFFECT_FIXTURE_DIR/$name.out"
+            nix-instantiate --eval --strict --json tests/autonomy/effect-fixture.nix "${args[@]}" > "$HELIX_EFFECT_FIXTURE_DIR/$name.json"
+          done
+          # Confirm the baseline fixture evaluates to the real production drv.
+          test "$(cat "$HELIX_EFFECT_FIXTURE_DIR/baseline.drv")" = "$(nix-instantiate '<nixpkgs/nixos>' -A system)"
+          python3 -m unittest discover -s tests/autonomy -v
