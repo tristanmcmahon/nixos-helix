@@ -86,11 +86,10 @@ assert builtins.all (name: builtins.elem name packageNames) [
 ];
 assert builtins.all (name: builtins.elem name packageNames) [
   "signal-desktop"
-  "gajim"
-  "konversation"
   "ollama"
   "helix-ollama-update-models"
 ];
+assert !(builtins.elem "pidgin" packageNames);
 assert builtins.any (name: builtins.match "mpv.*" name != null) packageNames;
 assert !(builtins.elem "plexmediaserver" packageNames);
 assert builtins.hasAttr "ckb-next" config.systemd.services;

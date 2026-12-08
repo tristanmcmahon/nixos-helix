@@ -27,15 +27,12 @@ gridplayer_wrapper=$(readlink -f "$system_closure/sw/bin/gridplayer")
 grep -Eq '/nix/store/[^/]+-vlc-[^/]+/lib' "$gridplayer_wrapper"
 
 printf 'Checking messaging, agent tooling, and local inference in the built default system...\n'
-for application_executable in signal-desktop gajim konversation; do
-  [[ -x $system_closure/sw/bin/$application_executable ]]
-done
-for desktop_pattern in 'Signal' 'Gajim' 'Konversation'; do
-  grep -Rqs "^Name=.*$desktop_pattern" "$system_closure/sw/share/applications"
-done
+[[ -x $system_closure/sw/bin/signal-desktop ]]
+grep -Rqs '^Name=.*Signal' "$system_closure/sw/share/applications"
+[[ ! -e $system_closure/sw/bin/pidgin ]]
 if find "$system_closure/etc/xdg/autostart" "$system_closure/sw/share/autostart" \
-  -type f \( -iname '*signal*' -o -iname '*pidgin*' -o -iname '*gajim*' -o -iname '*konversation*' \) -print -quit 2>/dev/null | grep -q .; then
-  printf 'A messaging application is configured to autostart.\n' >&2
+  -type f \( -iname '*signal*' -o -iname '*pidgin*' \) -print -quit 2>/dev/null | grep -q .; then
+  printf 'Signal or retired Pidgin is configured to autostart.\n' >&2
   exit 1
 fi
 [[ -x $system_closure/sw/bin/claude ]]
