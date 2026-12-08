@@ -30,7 +30,9 @@ let
       source = toString entry.source;
     }
   );
-  activation = builtins.mapAttrs (_: entry: hash entry.text);
+  # NixOS also exposes assembled activation scripts as strings. Hash those
+  # as well as structured snippets, retaining dependency and dry-run metadata.
+  activation = builtins.mapAttrs (_: entry: hash entry);
   cfg = config;
 in
 {

@@ -6,11 +6,11 @@
   projection ? true,
 }:
 let
-  system = import (builtins.toPath nixpkgsPath + "/nixos") {
+  system = import (/. + nixpkgsPath + "/nixos") {
     configuration =
       { lib, ... }:
       {
-        imports = [ (builtins.toPath configurationPath) ];
+        imports = [ (/. + configurationPath) ];
         config = lib.mkIf mutated {
           systemd.services.helix-autonomy-fixture.script = "true";
           systemd.user.services.helix-autonomy-fixture.script = "true";

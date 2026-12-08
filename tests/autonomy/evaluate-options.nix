@@ -5,8 +5,8 @@
   configurationPath,
 }:
 let
-  system = import (builtins.toPath nixpkgsPath + "/nixos") {
-    configuration = builtins.toPath configurationPath;
+  system = import (/. + nixpkgsPath + "/nixos") {
+    configuration = /. + configurationPath;
   };
 in
 import ./project-options.nix { inherit (system) config; }
