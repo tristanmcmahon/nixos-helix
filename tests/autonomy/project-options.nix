@@ -8,14 +8,25 @@ let
   units = builtins.mapAttrs (
     _: unit:
     hash {
-      inherit (unit) enable text wantedBy requiredBy;
+      inherit (unit)
+        enable
+        text
+        wantedBy
+        requiredBy
+        ;
       path = toString unit.unit;
     }
   );
   etc = builtins.mapAttrs (
     _: entry:
     hash {
-      inherit (entry) enable target mode user group;
+      inherit (entry)
+        enable
+        target
+        mode
+        user
+        group
+        ;
       source = toString entry.source;
     }
   );
@@ -58,7 +69,12 @@ in
     };
     recovery = {
       golden = hash {
-        inherit (cfg.helix.goldenRecovery) enable profileName closure gcRoot;
+        inherit (cfg.helix.goldenRecovery)
+          enable
+          profileName
+          closure
+          gcRoot
+          ;
       };
       state_version = hash cfg.system.stateVersion;
     };
