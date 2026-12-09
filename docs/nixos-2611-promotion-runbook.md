@@ -88,16 +88,37 @@ this generation's own entry to it exactly as every other promotion would.
 ## Stage 4 — post-activation acceptance (real production, not a throwaway boot)
 
 Everything already checked during the one-shot qualification boot, plus the
-gaps Phase 1 explicitly left open rather than silently calling covered:
+items Phase 1 left genuinely open, plus a cheap re-confirmation of the three
+items the owner physically attested to during Phase 1 (real evidence, but
+worth one more look now that this generation is permanent, not disposable):
 
 - [ ] Booted/current/selected identity match, `helix-health --check` PASS (repeat, now as the persistent default, not one-shot).
-- [ ] **Suspend/resume** — not exercised during Phase 1. Test now, for real, since this generation is no longer disposable.
-- [ ] **DualSense/controller input** — not exercised during Phase 1.
-- [ ] **hamCade/emulation acceptance** — not exercised at all during Phase 1.
+- [ ] Suspend/resume — owner-confirmed working during Phase 1's qualification boot; re-confirm once now it's the persistent default.
+- [ ] DualSense/controller input — owner-confirmed working during Phase 1; re-confirm once.
+- [ ] Audio — owner-confirmed working during Phase 1; re-confirm once.
+- [ ] **hamCade/emulation acceptance — still genuinely untested by anyone, in any form.** Smoke test, read-only, no changes to hamCade's own state:
+      ```bash
+      hamcade --help
+      hamcade audit          # read-only; confirms the audit/library pipeline runs under 26.11
+      hamcade launch         # confirms the frontend (ES-DE) actually starts and displays
+      ```
+      Per `docs/architecture.md`'s sibling-project boundary, this only confirms Helix's thin
+      adapter still works — it is not a hamCade application-policy review, and any
+      hamCade-side defect found belongs to that project, not this migration.
+- [ ] **Ollama model manifests — read-only, privileged inspection**, closing the gap every prior unprivileged attempt hit:
+      ```bash
+      sudo find /mnt/games_nvme/ollama/models -newer /run/booted-system
+      sudo find /mnt/games_nvme/ollama/models/manifests -type f -exec sudo cat {} \; | head -c 2000
+      sudo -u ollama ollama list   # confirms the service account itself still sees every model
+      ```
+      This only inspects; it does not re-pull, re-tag, or rewrite anything. A clean result
+      (no manifest files newer than this boot, `ollama list` unchanged from before) closes
+      the on-disk-format question Phase 1 left open; any actual corruption found here is a
+      new finding, not an assumption to resolve on the spot.
 - [ ] Desktop login/lock/greeter, a real Vulkan title, a real OpenGL title, CUDA inference (already proven, re-confirm once).
 - [ ] Golden (gen82) still independently selectable: physically boot it, confirm, return to the new production.
 
-If any of these fail, this is now a production regression, not a qualification finding — stop promotion-adjacent work and use the recovery procedure below.
+If any of these fail, this is now a production regression, not a qualification finding — stop promotion-adjacent work and use the recovery procedure below. Do not use a failure here as license to patch the underlying application defect (Noita, DOOM, or anything else already classified as pre-existing/out of scope) as part of this promotion — that is separate work with its own review, not a migration-scope change.
 
 ## Recovery if promotion fails at any stage
 
@@ -120,7 +141,7 @@ This is exactly the `helix-known-good` fallback protected before Stage 3 — the
 
 - The re-instantiated closure in Stage 2 doesn't exactly match the qualified one.
 - `switch-to-configuration test` or `helix-health --check` fails in Stage 3.
-- Any Stage 4 acceptance item fails, especially one of the three gaps Phase 1 left untested.
+- Any Stage 4 acceptance item fails, especially hamCade/emulation (never tested by anyone) or the Ollama manifest inspection turning up anything unexpected.
 - Golden (gen82) is not independently selectable after the new production boots.
 - Noita's Xid 31 instability becomes *more* frequent or *less* intermittent than observed during qualification (a qualitative change in the acknowledged risk, not just its continued existence).
 
