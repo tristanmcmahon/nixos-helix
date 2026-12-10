@@ -16,6 +16,14 @@ assert config.hardware.nvidia.open;
 assert config.nix.gc.automatic;
 assert config.nix.gc.options == "--delete-older-than 14d";
 assert config.nix.optimise.automatic;
+# A reverted or forgotten configurationLimit silently regrows the boot menu.
+# Both null AND the literal integer 0 mean unlimited here -- the builder
+# substitutes null to 0 and then takes list[-0:], which Python evaluates as
+# list[0:], the whole list (see docs/boot-menu.md) -- so 0 must be rejected
+# explicitly; it is not a stricter limit than null, it is the same one.
+assert config.boot.loader.systemd-boot.configurationLimit != null;
+assert config.boot.loader.systemd-boot.configurationLimit != 0;
+assert config.boot.loader.systemd-boot.configurationLimit <= 5;
 # Local builds must never starve interactive work.
 assert config.nix.daemonCPUSchedPolicy == "idle";
 assert config.zramSwap.enable;
