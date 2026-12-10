@@ -1,0 +1,40 @@
+{
+  "version": "phase0-draft-1",
+  "mode": "shadow-only",
+  "allow": [
+    "documentation"
+  ],
+  "deny": [
+    "policy",
+    "tests",
+    "governor",
+    "golden",
+    "retired_nas_timer",
+    "cross_owner",
+    "privileged_unit",
+    "unknown"
+  ],
+  "review": [
+    "nixpkgs",
+    "driver",
+    "kernel",
+    "boot",
+    "backup",
+    "firewall",
+    "ssh",
+    "identity",
+    "secrets",
+    "filesystem",
+    "network",
+    "supply_chain",
+    "presentation",
+    "leaf_package"
+  ],
+  "required_probes": [
+    "source",
+    "effects",
+    "production",
+    "user_services",
+    "recovery"
+  ]
+}
