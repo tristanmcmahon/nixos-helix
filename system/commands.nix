@@ -60,6 +60,7 @@ let
       nvd
       shellcheck
       statix
+      systemd
       util-linux
     ];
     text = ''

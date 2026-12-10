@@ -1,0 +1,33 @@
+name: Ghostty Config Writer
+
+on:
+  pull_request:
+    paths:
+      - 'desktop/ghostty.nix'
+      - 'scripts/helix-ghostty-config.sh'
+      - 'scripts/test-helix-ghostty-config.sh'
+      - 'tests/ghostty-config-package.nix'
+      - '.github/workflows/ghostty-config-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghostty-config-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  writer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v31
+      - name: Build the real installed writer command only
+        env:
+          TMPDIR: /tmp
+        run: |
+          ./scripts/dev-shell.sh --run 'nix-build --no-out-link tests/ghostty-config-package.nix'
+      - name: Writer atomicity fixture
+        run: bash scripts/test-helix-ghostty-config.sh

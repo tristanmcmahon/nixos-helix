@@ -5,6 +5,7 @@ on:
     paths:
       - 'scripts/helix-deploy-isolated.sh'
       - 'scripts/test-helix-deploy-isolated.sh'
+      - 'scripts/test-helix-deploy-safety.sh'
       - 'system/commands.nix'
       - 'tests/isolated-deploy-package.nix'
       - '.github/workflows/isolated-deploy-check.yml'
@@ -31,3 +32,5 @@ jobs:
           ./scripts/dev-shell.sh --run 'nix-build --no-out-link tests/isolated-deploy-package.nix'
       - name: Refusal-path fixture
         run: ./scripts/test-helix-deploy-isolated.sh
+      - name: Capacity, rollback, boot-default and journal fixtures
+        run: bash scripts/test-helix-deploy-safety.sh

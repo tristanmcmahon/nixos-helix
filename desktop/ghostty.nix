@@ -209,6 +209,22 @@ let
     '';
   };
 
+  # The deploy writer lives as a plain file (scripts/helix-ghostty-config.sh)
+  # like every other Helix command, so it's directly testable without a full
+  # NixOS evaluation -- see scripts/test-helix-ghostty-config.sh.
+  helixGhosttyConfig = pkgs.writeShellApplication {
+    name = "helix-ghostty-config";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.diffutils
+    ];
+    text = ''
+      HELIX_GHOSTTY_SOURCE=/etc/helix/ghostty/config.ghostty
+      HELIX_GHOSTTY_PROFILES_DIR=/etc/helix/ghostty/profiles
+    ''
+    + builtins.readFile ../scripts/helix-ghostty-config.sh;
+  };
+
   ghosttyProfileLauncher = pkgs.makeDesktopItem {
     name = "ghostty-profile";
     desktopName = "Ghostty Profile";
@@ -241,6 +257,7 @@ in
       ghosttySurfaceProfile
       ghosttySurfaceShell
       ghosttyTheme
+      helixGhosttyConfig
     ];
   };
 
@@ -272,25 +289,7 @@ in
         "HOME=${helix.home}"
         "XDG_CONFIG_HOME=${helix.configHome}"
       ];
+      ExecStart = "${helixGhosttyConfig}/bin/helix-ghostty-config";
     };
-    script = ''
-      destination="$XDG_CONFIG_HOME/ghostty/config.ghostty"
-      profile="$XDG_CONFIG_HOME/ghostty/profile.ghostty"
-      source=/etc/helix/ghostty/config.ghostty
-
-      ${pkgs.coreutils}/bin/mkdir -p "$XDG_CONFIG_HOME/ghostty"
-      if [[ -e "$destination" ]] && ! ${pkgs.diffutils}/bin/cmp -s "$source" "$destination"; then
-        if [[ ! -e "$destination.pre-nixos" ]]; then
-          ${pkgs.coreutils}/bin/cp -p "$destination" "$destination.pre-nixos"
-        fi
-      fi
-
-      ${pkgs.coreutils}/bin/install -m 0644 "$source" "$destination"
-
-      if [[ ! -e "$profile" ]]; then
-        ${pkgs.coreutils}/bin/install -m 0644 \
-          /etc/helix/ghostty/profiles/main.ghostty "$profile"
-      fi
-    '';
   };
 }
