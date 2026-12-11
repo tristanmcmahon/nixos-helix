@@ -1,0 +1,264 @@
+diff --git a/src/dolphinmainwindow.cpp b/src/dolphinmainwindow.cpp
+--- a/src/dolphinmainwindow.cpp
++++ b/src/dolphinmainwindow.cpp
+@@ -80,5 +80,6 @@
+ #include <QClipboard>
+ #include <QCloseEvent>
+-#include <QDesktopServices>
++#include <QDesktopServices>
++#include <QDockWidget>
+ #include <QDialog>
+ #include <QDomDocument>
+@@ -170,5 +171,20 @@
+     setAcceptDrops(true);
+ 
+-    auto *navigatorsWidgetAction = new DolphinNavigatorsWidgetAction(this);
++    // Adopt the requested global defaults once; do not reset per-folder properties.
++    KConfigGroup helixDefaults = KSharedConfig::openConfig()->group(QStringLiteral("Helix"));
++    if (!helixDefaults.readEntry("BelligerentSimplicityDefaults", false)
++        && !KRuntimePlatform::runtimePlatform().contains(QLatin1String("phone"))) {
++        GeneralSettings::setEditableUrl(true);
++        GeneralSettings::setShowStatusBar(GeneralSettings::EnumShowStatusBar::Small);
++        GeneralSettings::self()->save();
++        {
++            ViewProperties globalProperties{QUrl()};
++            globalProperties.setViewMode(DolphinView::DetailsView);
++        }
++        helixDefaults.writeEntry("BelligerentSimplicityDefaults", true);
++        helixDefaults.sync();
++    }
++
++    auto *navigatorsWidgetAction = new DolphinNavigatorsWidgetAction(this);
+     actionCollection()->addAction(QStringLiteral("url_navigators"), navigatorsWidgetAction);
+     m_tabWidget = new DolphinTabWidget(navigatorsWidgetAction, this);
+@@ -267,8 +283,109 @@
+     });
+     connect(GeneralSettings::self(), &GeneralSettings::splitViewChanged, this, &DolphinMainWindow::slotSplitViewChanged);
+-    connect(GeneralSettings::self(), &GeneralSettings::tabBarChanged, this, &DolphinMainWindow::slotTabBarChanged);
+-}
+-
+-DolphinMainWindow::~DolphinMainWindow()
++    connect(GeneralSettings::self(), &GeneralSettings::tabBarChanged, this, &DolphinMainWindow::slotTabBarChanged);
++
++    if (!usePhoneUi) {
++        setHelixExpertMode(false);
++    } else {
++        auto *mode = actionCollection()->action(QStringLiteral("helix_expert_mode"));
++        mode->setVisible(false);
++        mode->setEnabled(false);
++    }
++}
++
++void DolphinMainWindow::setHelixExpertMode(bool expert)
++{
++    if (m_helixModeInitialized && m_helixExpertMode == expert) {
++        return;
++    }
++    const bool first = !m_helixModeInitialized;
++    m_helixModeInitialized = true;
++    m_helixExpertMode = expert;
++
++    // Remove only toolbar membership, not shared QAction visibility or enablement.
++    auto *bar = toolBar();
++    if (expert) {
++        QAction *next = nullptr;
++        for (auto it = m_helixExpertToolbar.crbegin(); it != m_helixExpertToolbar.crend(); ++it) {
++            if (QAction *action = it->data()) {
++                if (!bar->actions().contains(action)) {
++                    bar->insertAction(next, action);
++                }
++                next = action;
++            }
++        }
++        for (const auto &dock : m_helixExpertDocks) {
++            if (dock) {
++                dock->show();
++            }
++        }
++    } else {
++        m_helixExpertToolbar.clear();
++        const QStringList essential = {
++            QStringLiteral("go_back"), QStringLiteral("go_forward"), QStringLiteral("go_up"),
++            QStringLiteral("url_navigators"), QStringLiteral("toggle_search")
++        };
++        for (QAction *action : bar->actions()) {
++            m_helixExpertToolbar.append(QPointer<QAction>(action));
++            if (!essential.contains(action->objectName())) {
++                bar->removeAction(action);
++            }
++        }
++        // Leave the native navigator in its existing host (toolbar or file view).
++        QAction *next = nullptr;
++        for (auto it = essential.crbegin(); it != essential.crend(); ++it) {
++            auto *action = actionCollection()->action(*it);
++            if (!action) {
++                continue;
++            }
++            if (!bar->actions().contains(action)) {
++                if (*it == QStringLiteral("url_navigators")) {
++                    continue;
++                }
++                bar->insertAction(next, action);
++            }
++            next = action;
++        }
++        bar->show();
++
++        m_helixExpertDocks.clear();
++        for (const QString &name : {QStringLiteral("foldersDock"), QStringLiteral("infoDock"), QStringLiteral("terminalDock")}) {
++            auto *dock = findChild<QDockWidget *>(name, Qt::FindDirectChildrenOnly);
++            if (!dock || !dock->widget()) {
++                continue;
++            }
++            // First Expert reveals information and terminal; remember subsequent choices.
++            if (!dock->isHidden() || (first && name != QStringLiteral("foldersDock"))) {
++                m_helixExpertDocks.append(QPointer<QDockWidget>(dock));
++            }
++            dock->hide();
++        }
++
++        auto *places = qobject_cast<QDockWidget *>(m_placesPanel->parentWidget());
++        if (places) {
++            if (places->isFloating()) {
++                places->setFloating(false);
++            }
++            if (dockWidgetArea(places) != Qt::LeftDockWidgetArea) {
++                addDockWidget(Qt::LeftDockWidgetArea, places);
++            }
++            places->show();
++        }
++    }
++
++    auto *menuAction = actionCollection()->action(KStandardAction::name(KStandardAction::ShowMenubar));
++    menuAction->setChecked(expert);
++    menuBar()->setVisible(expert);
++    updateAllowedToolbarAreas();
++    updateNavigatorsBackground();
++    if (m_activeViewContainer) {
++        if (!expert) {
++            m_activeViewContainer->urlNavigator()->setUrlEditable(true);
++        }
++        m_activeViewContainer->view()->setFocus();
++    }
++}
++
++DolphinMainWindow::~DolphinMainWindow()
+ {
+     // This fixes a crash on Wayland when closing the mainwindow while another dialog is open.
+@@ -1684,7 +1801,11 @@
+     connectViewSignals(viewContainer);
+ 
+-    m_actionHandler->setCurrentView(viewContainer->view());
+-
+-    updateHistory();
++    m_actionHandler->setCurrentView(viewContainer->view());
++
++    if (m_helixModeInitialized && !m_helixExpertMode) {
++        viewContainer->urlNavigator()->setUrlEditable(true);
++    }
++
++    updateHistory();
+     updateFileAndEditActions();
+     updatePasteAction();
+@@ -1785,7 +1906,14 @@
+ void DolphinMainWindow::setupActions()
+ {
+-    auto hamburgerMenuAction = KStandardAction::hamburgerMenu(nullptr, nullptr, actionCollection());
+-
+-    // setup 'File' menu
++    auto hamburgerMenuAction = KStandardAction::hamburgerMenu(nullptr, nullptr, actionCollection());
++
++    auto *helixMode = actionCollection()->addAction(QStringLiteral("helix_expert_mode"));
++    helixMode->setText(i18nc("@action:inmenu View", "Expert Mode"));
++    helixMode->setCheckable(true);
++    actionCollection()->setDefaultShortcut(helixMode, Qt::CTRL | Qt::SHIFT | Qt::Key_F12);
++    QWidget::addAction(helixMode); // Keep the shortcut available with the menu hidden.
++    connect(helixMode, &QAction::toggled, this, &DolphinMainWindow::setHelixExpertMode);
++
++    // setup 'File' menu
+     m_newFileMenu = new DolphinNewFileMenu(nullptr, nullptr, this);
+     actionCollection()->addAction(QStringLiteral("new_menu"), m_newFileMenu);
+diff --git a/src/dolphinmainwindow.h b/src/dolphinmainwindow.h
+--- a/src/dolphinmainwindow.h
++++ b/src/dolphinmainwindow.h
+@@ -698,5 +698,7 @@
+      * Sets up the dock widgets and their panels.
+      */
+-    void setupDockWidgets();
++    void setupDockWidgets();
++
++    void setHelixExpertMode(bool expert);
+ 
+     /**
+@@ -777,5 +779,10 @@
+     };
+ 
+-    KNewFileMenu *m_newFileMenu;
++    bool m_helixModeInitialized = false;
++    bool m_helixExpertMode = false;
++    QList<QPointer<QAction>> m_helixExpertToolbar;
++    QList<QPointer<QDockWidget>> m_helixExpertDocks;
++
++    KNewFileMenu *m_newFileMenu;
+     DolphinTabWidget *m_tabWidget;
+     DolphinViewContainer *m_activeViewContainer;
+diff --git a/src/dolphinui.rc b/src/dolphinui.rc
+--- a/src/dolphinui.rc
++++ b/src/dolphinui.rc
+@@ -1,5 +1,5 @@
+ <?xml version="1.0"?>
+ <!DOCTYPE gui SYSTEM "kpartgui.dtd">
+-<gui name="dolphin" version="49">
++<gui name="dolphin" version="50">
+     <MenuBar>
+         <Menu name="file">
+@@ -59,5 +59,6 @@
+             <Action name="stop" />
+             <Separator/>
+-            <Action name="panels" />
++            <Action name="helix_expert_mode" />
++            <Action name="panels" />
+             <Menu name="location_bar" icon="edit-select-text">
+                 <text context="@title:menu">Location Bar</text>
+diff --git a/src/dolphinuiforphones.rc b/src/dolphinuiforphones.rc
+--- a/src/dolphinuiforphones.rc
++++ b/src/dolphinuiforphones.rc
+@@ -1,5 +1,5 @@
+ <?xml version="1.0"?>
+ <!DOCTYPE gui SYSTEM "kpartgui.dtd">
+-<gui name="dolphin" version="6">
++<gui name="dolphin" version="7">
+     <MenuBar>
+         <Menu name="file">
+@@ -59,5 +59,6 @@
+             <Action name="stop" />
+             <Separator/>
+-            <Action name="panels" />
++            <Action name="helix_expert_mode" />
++            <Action name="panels" />
+             <Menu name="location_bar" icon="edit-select-text">
+                 <text context="@title:menu">Location Bar</text>
+diff --git a/src/settings/dolphin_generalsettings.kcfg b/src/settings/dolphin_generalsettings.kcfg
+--- a/src/settings/dolphin_generalsettings.kcfg
++++ b/src/settings/dolphin_generalsettings.kcfg
+@@ -23,7 +23,7 @@
+             <label>Custom Action</label>
+         </entry>
+-        <entry name="EditableUrl" type="Bool">
+-            <label>Should the URL be editable for the user</label>
+-            <default>false</default>
++        <entry name="EditableUrl" type="Bool">
++            <label>Should the URL be editable for the user</label>
++            <default>true</default>
+         </entry>
+         <entry name="UrlCompletionMode" type="Enum">
+diff --git a/src/settings/dolphin_directoryviewpropertysettings.kcfg b/src/settings/dolphin_directoryviewpropertysettings.kcfg
+--- a/src/settings/dolphin_directoryviewpropertysettings.kcfg
++++ b/src/settings/dolphin_directoryviewpropertysettings.kcfg
+@@ -25,5 +25,5 @@
+             <label context="@label">View Mode</label>
+             <whatsthis context="@info:whatsthis">This option controls the style of the view. Currently supported values include icons (0), details (1) and column (2) views.</whatsthis>
+-            <default code="true">DolphinView::IconsView</default>
++            <default code="true">DolphinView::DetailsView</default>
+         </entry>
+ 

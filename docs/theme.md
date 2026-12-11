@@ -157,6 +157,12 @@ actions with unsaved work.
 Retain the previous boot generation and use an attended isolated promotion
 only after these checks. No automatic deployment.
 
+## Belligerent Simplicity — Dolphin
+
+The interface-complexity pass is independent of the seven colour palettes.
+See [Dolphin presentation](dolphin-presentation.md) for mode behavior,
+ownership and qualification.
+
 ## How themes are rendered
 
 `packages/helix-theme-family.nix` passes `palettes.nix` as JSON to
