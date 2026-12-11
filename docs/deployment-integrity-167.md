@@ -215,6 +215,21 @@ happen. Rollback (if one was already warranted) is attempted and verified
 *before* this check, so a journal failure can never suppress a necessary
 rollback or the cleanup that follows it.
 
+**The terminal record's own append can still land even when its `fsync`
+fails** — `journal_write` appends first and only then calls `sync`, so a
+`verified_success`/`verified_rollback` line can genuinely exist in the file
+while its durability is unconfirmed. Left alone, that line would read as a
+perfectly resolved terminal outcome to the *next* invocation, silently
+defeating the "treat this run as unresolved" promise above even though the
+process itself exits nonzero. `on_exit` corrects this with a second,
+best-effort append of the same phase, reusing the existing
+`recovery_required` outcome rather than introducing a new one — not
+depending on its own `fsync` succeeding either, and never looped or
+retried — so the file's last line is never a clean terminal outcome whose
+durability could not be confirmed. See Work Package C's fifth review round
+below for the regression fixture and its own residual limitation (the
+corrective append is itself best-effort, not guaranteed).
+
 ## Work package B — bounded hardening (what changed and why)
 
 ### Capacity preflight, before validation, before build and before activation
@@ -517,7 +532,8 @@ is "running"/"selected" afterward), exit codes and recorded outcomes:
 | The actual generation-84 same-closure collision | `recovery_required`, not a silent pass |
 | Failed rollback verification | `recovery_required`, with the exact attended commands, after both the candidate and the rollback itself fail |
 | Rollback restores identity/health/boot selection/golden cleanly, but consequential configuration cannot be confirmed afterward | `recovery_required`, not a false `verified_rollback` — exercises `verified_rollback_restore`'s new `check_consequential_configuration` call end to end |
-| Journal write failure | Forces a nonzero exit and the CRITICAL message even though the deployment itself would otherwise have succeeded; the journal's last line stays `started`, never gains a false terminal line |
+| Journal write failure (the whole write fails, append included) | Forces a nonzero exit and the CRITICAL message even though the deployment itself would otherwise have succeeded; the journal's last line stays `started`, never gains a false terminal line |
+| Terminal journal append succeeds but its own `fsync` fails | Forces a nonzero exit; the journal's last line is the corrective `recovery_required`, never a false `verified_success`; the *next* invocation refuses to proceed before any fetch; a subsequent normal run (after archiving) still succeeds |
 | Malformed journal | Blocks the next run before any fetch |
 | Interrupted transaction discovery | A real `SIGKILL` (inside an isolated PID namespace, so the signal reliably reaches the whole sandboxed process tree) leaves `started` as the journal's last line; the next invocation refuses to start; archiving the journal and retrying then succeeds normally |
 
@@ -763,6 +779,51 @@ that actually isolates the claimed defect:
   unit-level case (mirroring the existing boot-selection-fails-during-
   rollback case) rather than relying on the slower integration path alone
   to catch a regression here.
+
+### Fifth round (final targeted correction: terminal durability semantics)
+
+A final, deliberately narrow review found one more real defect in exactly
+the mechanism the fourth round had just hardened: `journal_write` appends
+the terminal line *before* calling `sync`, so if the append succeeds but
+the subsequent `fsync` fails, a `verified_success`/`verified_rollback` line
+genuinely exists in the file. The fourth round's fix made `on_exit` report
+this as a failure (nonzero exit, a CRITICAL message) but never corrected
+the *file itself* — the next invocation's `journal_is_resolved` check would
+read that already-written, well-formed terminal line and treat the
+transaction as cleanly resolved, silently contradicting the CRITICAL
+message's own "treat this run as unresolved" promise.
+
+Fixed with the smallest change consistent with the existing architecture:
+`on_exit`, on a `journal_write` failure for the terminal record, makes one
+further best-effort append of the *same* record with its outcome field
+overwritten to `recovery_required` — an outcome already in the five-member
+vocabulary, not a new one — and does not depend on this second append's own
+`fsync` succeeding, nor retry it. This is deliberately scoped to the
+terminal ("exit") write only; the pre-mutation "started" write already
+exits before any mutation occurs on its own failure (per the third round)
+and needed no change.
+
+Verified directly: the new integration fixture was confirmed to fail
+against the unfixed code (reverting the corrective append and re-running
+reproduced exactly `journal's last line looks like a clean, resolved
+outcome despite the unconfirmed terminal sync`), then to pass once restored.
+It also demonstrates, in the same scenario, that: the deployment itself
+still exits nonzero; the *next* invocation refuses to proceed before any
+fetch; and a subsequent normal run (after the owner archives the
+unresolved journal) still succeeds cleanly — the fix only engages for a
+genuine durability failure, not every run.
+
+**Residual limitation, stated plainly**: the corrective second append is
+itself best-effort and uses the same underlying storage that just failed
+to confirm durability for the first append. In the narrow case where even
+this second append cannot land at all (not merely fail to `fsync`, but
+fail to write anything), the original terminal line would remain
+uncorrected. This is not fixed, and is not claimed to be fixed — it is the
+same class of residual exposure already acknowledged for `fsync` itself:
+software on top of a sufficiently failed storage layer cannot manufacture
+a guarantee the hardware will not give it. The window this closes is the
+common case (append succeeds, `fsync` specifically fails); it does not
+claim to close every case.
 
 ## Residual limitations, reported honestly
 

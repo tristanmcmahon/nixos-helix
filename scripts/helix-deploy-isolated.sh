@@ -595,6 +595,21 @@ main() {
         printf '  sudo bootctl status | sed -n "/Default Boot Loader Entry:/,/^$/p"\n' >&2
         printf '  helix-health --check\n' >&2
         code=1
+        # journal_write's own append (not merely its fsync) may already
+        # have succeeded above: the terminal line can be sitting in the
+        # file looking exactly like a confirmed, resolved outcome, even
+        # though its durability was never confirmed. Left alone, the next
+        # invocation's journal_is_resolved check would read that line and
+        # proceed as if this run had cleanly succeeded -- silently
+        # defeating the "treat this run as unresolved" promise above. A
+        # second, best-effort append (not depending on its own fsync
+        # succeeding either, and never looped or retried) reuses the
+        # existing recovery_required outcome rather than introducing a new
+        # one, so the last line the next invocation reads is never a clean
+        # terminal outcome whose durability was unconfirmed.
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+          "$(date --iso-8601=seconds)" "$commit" "$candidate" "$previous" "$previous_profile" \
+          exit recovery_required >> "$journal_file" 2>/dev/null || true
       fi
     fi
     cd -- "$source_checkout" || true

@@ -190,6 +190,24 @@ exit 0
 EOF
   chmod +x "$mock_bin/nvd"
 
+  # Controllable per-call: defaults to always succeeding. $CONTROL/sync-
+  # fail-on-call names which numbered call (1 = the pre-mutation "started"
+  # write, 2 = the terminal "exit" write in a normal run) should fail,
+  # letting a fixture fail the *second* journal_write's fsync specifically
+  # while its append still lands normally.
+  cat > "$mock_bin/sync" <<EOF
+#!/usr/bin/env bash
+count_file="$control/sync-call-count"
+count=\$(( \$(cat "\$count_file" 2>/dev/null || echo 0) + 1 ))
+echo "\$count" > "\$count_file"
+fail_on=\$(cat "$control/sync-fail-on-call" 2>/dev/null || echo 0)
+if [[ "\$count" == "\$fail_on" ]]; then
+  exit 1
+fi
+exit 0
+EOF
+  chmod +x "$mock_bin/sync"
+
   real_readlink=$(command -v readlink)
   cat > "$mock_bin/readlink" <<EOF
 #!/usr/bin/env bash
@@ -593,6 +611,52 @@ grep -Fq "could not durably record this deployment's outcome" "$out" || fail "jo
 [[ $(tail -n1 -- "$journal_path" | cut -f7) == started ]] || \
   fail "the journal unexpectedly gained a terminal line despite the write failure"
 printf 'PASS: journal write failure\n'
+
+###############################################################################
+# Scenario: the terminal journal append succeeds but its own fsync fails --
+# distinct from the whole-write failure above (chmod 400 there blocks the
+# append itself). Required invariant: a failed terminal durability
+# operation must leave the transaction unresolved and must not permit a
+# subsequent unattended deployment to proceed as if it had been.
+###############################################################################
+new_env
+printf 2 > "$control/sync-fail-on-call"
+run_deploy --execute || true
+[[ $code -ne 0 ]] || fail "a terminal sync failure unexpectedly still exited 0"
+journal_path=$(journal_file_path)
+grep -Fq "could not durably record this deployment's outcome" "$out" || \
+  fail "the terminal durability-failure message is missing"
+if [[ $(tail -n1 -- "$journal_path" | cut -f7) == verified_success ]]; then
+  fail "the journal's last line looks like a clean, resolved outcome despite the unconfirmed terminal sync"
+fi
+[[ $(last_journal_outcome) == recovery_required ]] || \
+  fail "expected the corrective recovery_required line to be the journal's last line, got: $(last_journal_outcome)"
+[[ $(cat "$control/running") == "$candidate_sys" ]] || \
+  fail "the running system was unexpectedly not the candidate despite activation having actually succeeded"
+printf 'PASS: a terminal journal sync failure leaves the transaction unresolved\n'
+
+# The next invocation must refuse to proceed before activation, exactly as
+# any other unresolved transaction would -- never silently retried or
+# resumed unattended.
+run_deploy --execute || true
+[[ $code -ne 0 ]] || fail "a deployment following an unresolved terminal sync failure unexpectedly exited 0"
+grep -Fq 'was never resolved' "$out" || \
+  fail "the next invocation did not refuse to proceed after an unresolved terminal sync failure"
+if grep -Fq 'Fetching reviewed main' "$out"; then
+  fail "fetch unexpectedly ran despite an unresolved terminal sync failure"
+fi
+printf 'PASS: a deployment following an unresolved terminal sync failure refuses to proceed\n'
+
+# A normally committed terminal record (sync succeeds) still permits the
+# next deployment to proceed -- the fix above must not make every run
+# unresolved, only a genuinely unconfirmed one.
+mv "$journal_path" "$journal_path.reviewed.0"
+rm -f "$control/sync-fail-on-call" "$control/sync-call-count"
+run_deploy --execute || true
+[[ $code -eq 0 ]] || fail "a normal run after archiving an unresolved journal unexpectedly failed"
+[[ $(last_journal_outcome) == verified_success ]] || \
+  fail "expected verified_success for a normal run with no durability failure"
+printf 'PASS: a normally committed terminal record still permits subsequent deployment\n'
 
 ###############################################################################
 # Scenario: a malformed journal record blocks the next run, never silently
