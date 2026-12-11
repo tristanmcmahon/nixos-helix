@@ -24,6 +24,25 @@ jobs:
       # Nixpkgs comes from the repository pin (nixpkgs.json), so CI evaluates
       # exactly the tree Helix builds.
       - uses: cachix/install-nix-action@v31
+      # scripts/test-helix-deploy-integration.sh (run via check.sh --quick)
+      # sandboxes itself with bwrap --unshare-net, which needs an
+      # unprivileged user+network namespace to configure its own loopback
+      # interface. Ubuntu 23.10+ (the current ubuntu-latest runner image)
+      # restricts unprivileged user namespaces by default via AppArmor.
+      # Rather than disabling that hardening measure runner-wide, Ubuntu
+      # ships a dedicated profile that grants exactly bwrap, and nothing
+      # else, the ability to create user namespaces -- loading it is the
+      # least-privilege fix: it does not touch bwrap's own isolation
+      # (still a real, separate network/PID/mount namespace), the
+      # fixture's insteadOf-based repository routing, or any other
+      # process on the runner.
+      - name: Load the bwrap-userns-restrict AppArmor profile (bwrap sandboxing)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y apparmor-profiles apparmor-utils
+          sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
+            /etc/apparmor.d/bwrap-userns-restrict
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
       - name: Validate and evaluate
         env:
           TMPDIR: /tmp
