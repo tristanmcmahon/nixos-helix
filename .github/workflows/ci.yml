@@ -42,7 +42,8 @@ jobs:
             # Ubuntu 25.04+: the apparmor package ships this profile
             # directly; it may just need loading, not copying.
             echo "Found /etc/apparmor.d/bwrap-userns-restrict already installed."
-          elif sudo apt-get update -qq && sudo apt-get install -y apparmor-profiles apparmor-utils \
+            sudo apt-get update -qq
+          elif sudo apt-get update -qq && sudo apt-get install -y apparmor-profiles apparmor-utils bubblewrap \
             && [ -f /usr/share/apparmor/extra-profiles/bwrap-userns-restrict ]; then
             # Ubuntu 24.04: ships as an opt-in extra profile.
             sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
@@ -52,6 +53,7 @@ jobs:
             dpkg -L apparmor 2>/dev/null | grep -i bwrap || true
             exit 1
           fi
+          sudo apt-get install -y bubblewrap
           sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
       - name: Validate and evaluate
         env:
