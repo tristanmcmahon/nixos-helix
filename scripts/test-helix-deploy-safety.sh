@@ -30,11 +30,19 @@ export PATH="$mock_bin:$PATH"
 reset_mocks() {
   rm -rf -- "$mock_bin"
   mkdir -p "$mock_bin"
+  hash -r
 }
 mock() {
   local name=$1
   cat > "$mock_bin/$name"
   chmod +x "$mock_bin/$name"
+  # If $name was ever resolved before this exact mock existed (the real
+  # binary, used successfully earlier in this same script, e.g. "sync" in
+  # the non-mocked journal-write calls above), bash's command hash table
+  # already points at that real path and will keep using it even though
+  # mock_bin now has a higher-priority entry -- confirmed directly. `hash
+  # -r` forces every future lookup to re-search PATH.
+  hash -r
 }
 expect_fail() {
   local message=$1 marker=$2
@@ -122,27 +130,58 @@ esac
 MOCK
 expect_fail 'Low home bytes on a distinct filesystem unexpectedly passed the capacity preflight.' 'home has' preflight_capacity
 
-# The actual build temporary filesystem (TMPDIR, unset here so it resolves
-# to /tmp) is checked when it is its own mount, not assumed to share root's.
+# The actual Nix builder's filesystem (/nix/var/nix -- not this shell's own
+# TMPDIR, which a daemon-mediated sandboxed build never consults) is
+# checked when it is its own mount, not assumed to share root's.
 reset_mocks
 mock df <<'MOCK'
 #!/usr/bin/env bash
 for a in "$@"; do case $a in --output=avail) out=avail ;; --output=itotal) out=itotal ;; --output=iavail) out=iavail ;; --output=target) out=target ;; esac; done
 path=${*: -1}
 case $out in
-  avail) [[ $path == /tmp ]] && echo 1000 || echo 20000000000 ;;
+  avail) [[ $path == /nix/var/nix ]] && echo 1000 || echo 20000000000 ;;
   itotal) echo 1000000 ;;
   iavail) echo 500000 ;;
   target)
-    if [[ $path == /tmp ]]; then echo /mocked-tmp
+    if [[ $path == /nix/var/nix ]]; then echo /mocked-builds
     elif [[ $path == /boot ]]; then echo /mocked-esp
     else echo /mocked-root
     fi
     ;;
 esac
 MOCK
-expect_fail 'Low build-tmp bytes on a distinct filesystem unexpectedly passed the capacity preflight.' \
-  'the build temporary filesystem has' preflight_capacity
+expect_fail 'Low Nix-builder-filesystem bytes on a distinct mount unexpectedly passed the capacity preflight.' \
+  'the Nix builder filesystem has' preflight_capacity
+
+# Fail closed, not fail open, when identifying $HOME or the Nix builder
+# filesystem's mount itself fails outright (distinct from the "shares
+# root's mount, skip the dedicated check" case: an identification failure
+# must never be silently treated as "nothing extra to check").
+reset_mocks
+mock df <<'MOCK'
+#!/usr/bin/env bash
+for a in "$@"; do case $a in --output=avail) out=avail ;; --output=itotal) out=itotal ;; --output=iavail) out=iavail ;; --output=target) out=target ;; esac; done
+path=${*: -1}
+if [[ $out == target ]]; then
+  # /, the Nix builder filesystem and /boot all resolve fine (the first
+  # two share root's mount, so neither triggers its own dedicated check;
+  # /boot is genuinely distinct, satisfying the independent-ESP-mount
+  # check) -- only $HOME's own identification fails, isolating exactly
+  # what this case tests.
+  case $path in
+    /|/nix/var/nix) echo /mocked-root; exit 0 ;;
+    /boot) echo /mocked-esp; exit 0 ;;
+    *) exit 1 ;;
+  esac
+fi
+case $out in
+  avail) echo 20000000000 ;;
+  itotal) echo 1000000 ;;
+  iavail) echo 500000 ;;
+esac
+MOCK
+expect_fail 'An unidentifiable home-directory mount unexpectedly passed the capacity preflight.' \
+  'could not determine the mount identity of' preflight_capacity
 
 # The ESP must be verified as an actually distinct mount: if /boot resolves
 # to the same filesystem as /, that is refused outright, never silently
@@ -228,12 +267,14 @@ expect_fail 'An unmeasurable filesystem unexpectedly passed the capacity preflig
 ###############################################################################
 
 # A single sudo mock drives cat (for both loader.conf and the entry it
-# names)/bootctl/find for a given default-entry title/init, a (possibly
-# different) EFI-effective init, and override presence, mirroring the real
-# command sequence exactly: loader.conf is read, then its own named entry,
-# then bootctl status, then efivarfs.
+# names)/bootctl/find for a given default-entry title/init, the EFI-
+# effective entry's own ID (not merely its init=, which the actual
+# generation-84 shape shows is not enough), and override presence,
+# mirroring the real command sequence exactly: loader.conf is read, then
+# its own named entry, then bootctl status, then efivarfs (both the
+# persistent and one-shot override variables).
 write_boot_selection_sudo_mock() {
-  local entry_title=$1 entry_init=$2 status_init=$3 override=$4
+  local entry_title=$1 entry_init=$2 status_id=$3 override=$4 oneshot_override=${5:-}
   mock sudo <<MOCK
 #!/usr/bin/env bash
 [[ \$1 == -n ]] && shift
@@ -249,15 +290,23 @@ case "\$1" in
     esac
     ;;
   bootctl)
-    cat <<'EOF'
-Default Boot Loader Entry:
-    title: NixOS
-   source: /boot/loader/entries/nixos-abc.conf
-EOF
-    printf '  options: init=$status_init foo=bar\n'
+    printf 'Default Boot Loader Entry:\n'
+    printf '    title: NixOS\n'
+    printf '   source: /boot/loader/entries/%s\n' '$status_id'
     ;;
   find)
-    [[ -n "$override" ]] && printf '%s\n' "$override"
+    pattern=""
+    for a in "\$@"; do
+      case \$a in
+        LoaderEntryDefault-*) pattern=default ;;
+        LoaderEntryOneShot-*) pattern=oneshot ;;
+      esac
+    done
+    if [[ \$pattern == default && -n "$override" ]]; then
+      printf '%s\n' "$override"
+    elif [[ \$pattern == oneshot && -n "$oneshot_override" ]]; then
+      printf '%s\n' "$oneshot_override"
+    fi
     ;;
   *) "\$@" ;;
 esac
@@ -265,7 +314,7 @@ MOCK
 }
 
 reset_mocks
-write_boot_selection_sudo_mock 'NixOS' /nix/store/cand/init /nix/store/cand/init ''
+write_boot_selection_sudo_mock 'NixOS' /nix/store/cand/init 'nixos-abc.conf' ''
 check_boot_selection /nix/store/cand
 
 # The actual generation-84 incident, reproduced exactly: production and a
@@ -274,7 +323,7 @@ check_boot_selection /nix/store/cand
 # the named profile's own bracketed title, not production's plain one,
 # even though both entries' init= is the same closure.
 reset_mocks
-write_boot_selection_sudo_mock 'NixOS [helix-candidate-2611]' /nix/store/cand/init /nix/store/cand/init ''
+write_boot_selection_sudo_mock 'NixOS [helix-candidate-2611]' /nix/store/cand/init 'nixos-abc.conf' ''
 expect_fail 'The same-closure title collision unexpectedly passed.' 'default-selection collision' \
   check_boot_selection /nix/store/cand
 
@@ -282,24 +331,57 @@ expect_fail 'The same-closure title collision unexpectedly passed.' 'default-sel
 # (the same documented collision, this time via a genuinely different
 # closure rather than just a different title).
 reset_mocks
-write_boot_selection_sudo_mock 'NixOS' /nix/store/other/init /nix/store/cand/init ''
+write_boot_selection_sudo_mock 'NixOS' /nix/store/other/init 'nixos-abc.conf' ''
 expect_fail 'loader.conf default-entry collision unexpectedly passed.' 'default-selection collision' \
   check_boot_selection /nix/store/cand
 
 # loader.conf agrees with the candidate, but the EFI-effective default
-# (bootctl status) disagrees -- a stale override.
+# resolves to a *different entry ID* -- a stale override, caught even
+# though nothing here claims the two entries' closures differ (they are
+# never compared at this step; only identity is).
 reset_mocks
-write_boot_selection_sudo_mock 'NixOS' /nix/store/cand/init /nix/store/other/init ''
-expect_fail 'A stale EFI override unexpectedly passed.' 'stale EFI override' check_boot_selection /nix/store/cand
+write_boot_selection_sudo_mock 'NixOS' /nix/store/cand/init 'nixos-stale.conf' ''
+expect_fail 'A stale EFI override (by entry identity) unexpectedly passed.' 'stale EFI override' \
+  check_boot_selection /nix/store/cand
 
 # Both agree and correctly reference the candidate, but a persistent EFI
 # override is nonetheless present in efivarfs -- detected even though it
 # currently resolves correctly, per the documented forward-looking hazard.
 reset_mocks
-write_boot_selection_sudo_mock 'NixOS' /nix/store/cand/init /nix/store/cand/init \
+write_boot_selection_sudo_mock 'NixOS' /nix/store/cand/init 'nixos-abc.conf' \
   /sys/firmware/efi/efivars/LoaderEntryDefault-1234
 expect_fail 'A persistent-but-currently-correct EFI override unexpectedly passed.' \
   'persistent EFI boot-default override' check_boot_selection /nix/store/cand
+
+# A one-shot EFI override is checked independently of the persistent one.
+reset_mocks
+write_boot_selection_sudo_mock 'NixOS' /nix/store/cand/init 'nixos-abc.conf' '' \
+  /sys/firmware/efi/efivars/LoaderEntryOneShot-5678
+expect_fail 'A one-shot EFI override unexpectedly passed.' 'one-shot EFI boot-default override' \
+  check_boot_selection /nix/store/cand
+
+# A failed efivarfs inspection (nonzero find, not merely an empty result)
+# fails closed -- never silently treated as "confirmed no override."
+reset_mocks
+mock sudo <<MOCK
+#!/usr/bin/env bash
+[[ \$1 == -n ]] && shift
+case "\$1" in
+  cat)
+    case "\${*: -1}" in
+      /boot/loader/loader.conf) printf 'default nixos-abc.conf\n' ;;
+      *) printf 'title NixOS\noptions init=/nix/store/cand/init foo=bar\n' ;;
+    esac
+    ;;
+  bootctl)
+    printf 'Default Boot Loader Entry:\n    title: NixOS\n   source: /boot/loader/entries/nixos-abc.conf\n'
+    ;;
+  find) exit 1 ;;
+  *) "\$@" ;;
+esac
+MOCK
+expect_fail 'A failed efivarfs inspection unexpectedly passed as "no override".' \
+  'Could not inspect efivarfs' check_boot_selection /nix/store/cand
 
 # loader.conf itself cannot be read.
 reset_mocks
@@ -449,7 +531,7 @@ case "\$1" in
       *) printf 'title NixOS\noptions init=$scratch/previous/init foo=bar\n' ;;
     esac
     ;;
-  bootctl) printf 'Default Boot Loader Entry:\n  options: init=$scratch/previous/init foo=bar\n' ;;
+  bootctl) printf 'Default Boot Loader Entry:\n    title: NixOS\n   source: /boot/loader/entries/nixos-abc.conf\n' ;;
   find) ;;
   *) "\$@" ;;
 esac
@@ -460,6 +542,25 @@ case "\$*" in
   '-e /run/current-system'|'-e /nix/var/nix/profiles/system') printf '%s\n' '$scratch/previous' ;;
   *) command readlink "\$@" ;;
 esac
+MOCK
+# Rollback now also verifies consequential configuration, per the same
+# acceptance bar as a fresh deployment.
+mock systemctl <<'MOCK'
+#!/usr/bin/env bash
+case "$*" in
+  '--user show-environment') exit 0 ;;
+  '--user show -p Result --value helix-ghostty-config.service') printf 'success\n' ;;
+  '--user show -p Result --value helix-git-credential-helper.service') printf 'success\n' ;;
+  *) printf 'Unexpected mocked systemctl call: %s\n' "$*" >&2; exit 2 ;;
+esac
+MOCK
+mock cmp <<'MOCK'
+#!/usr/bin/env bash
+exit 0
+MOCK
+mock git <<'MOCK'
+#!/usr/bin/env bash
+printf '!gh auth git-credential\n'
 MOCK
 if ! verified_rollback_restore "$scratch/previous" "$scratch/previous-profile" 2>/tmp/helix-test-rollback-out; then
   printf 'A clean rollback was unexpectedly reported as unverified.\n' >&2
@@ -533,7 +634,7 @@ case "\$1" in
       *) printf 'title NixOS\noptions init=/nix/store/wrong/init foo=bar\n' ;;
     esac
     ;;
-  bootctl) printf 'Default Boot Loader Entry:\n  options: init=/nix/store/wrong/init foo=bar\n' ;;
+  bootctl) printf 'Default Boot Loader Entry:\n    title: NixOS\n   source: /boot/loader/entries/nixos-abc.conf\n' ;;
   find) ;;
   *) "\$@" ;;
 esac
@@ -550,6 +651,67 @@ if verified_rollback_restore "$scratch/previous3" "$scratch/previous3-profile" 2
   exit 1
 fi
 grep -Fq 'effective boot default' /tmp/helix-test-rollback-out
+rm -f /tmp/helix-test-rollback-out
+
+# --- verified rollback: identity/health/boot selection/golden are all
+# fine, but consequential configuration cannot be confirmed afterward --
+# directly exercises verified_rollback_restore's own
+# check_consequential_configuration call, not only the integration
+# fixture's end-to-end version of the same scenario.
+reset_mocks
+mkdir -p "$scratch/previous4/sw/bin" "$scratch/previous4/bin"
+cat > "$scratch/previous4/sw/bin/helix-health" <<'MOCK'
+#!/usr/bin/env bash
+exit 0
+MOCK
+chmod +x "$scratch/previous4/sw/bin/helix-health"
+cat > "$scratch/previous4/sw/bin/helix-golden-recovery-status" <<'MOCK'
+#!/usr/bin/env bash
+exit 0
+MOCK
+chmod +x "$scratch/previous4/sw/bin/helix-golden-recovery-status"
+cat > "$scratch/previous4/bin/switch-to-configuration" <<'MOCK'
+#!/usr/bin/env bash
+exit 0
+MOCK
+chmod +x "$scratch/previous4/bin/switch-to-configuration"
+mock sudo <<MOCK
+#!/usr/bin/env bash
+[[ \$1 == -n ]] && shift
+case "\$1" in
+  nix-env) exit 0 ;;
+  cat)
+    case "\${*: -1}" in
+      /boot/loader/loader.conf) printf 'default nixos-abc.conf\n' ;;
+      *) printf 'title NixOS\noptions init=$scratch/previous4/init foo=bar\n' ;;
+    esac
+    ;;
+  bootctl) printf 'Default Boot Loader Entry:\n    title: NixOS\n   source: /boot/loader/entries/nixos-abc.conf\n' ;;
+  find) ;;
+  *) "\$@" ;;
+esac
+MOCK
+mock readlink <<MOCK
+#!/usr/bin/env bash
+case "\$*" in
+  '-e /run/current-system'|'-e /nix/var/nix/profiles/system') printf '%s\n' '$scratch/previous4' ;;
+  *) command readlink "\$@" ;;
+esac
+MOCK
+mock systemctl <<'MOCK'
+#!/usr/bin/env bash
+case "$*" in
+  '--user show-environment') exit 0 ;;
+  '--user show -p Result --value helix-ghostty-config.service') printf 'failed\n' ;;
+  '--user show -p Result --value helix-git-credential-helper.service') printf 'success\n' ;;
+  *) printf 'Unexpected mocked systemctl call: %s\n' "$*" >&2; exit 2 ;;
+esac
+MOCK
+if verified_rollback_restore "$scratch/previous4" "$scratch/previous4-profile" 2>/tmp/helix-test-rollback-out; then
+  printf 'A rollback with unconfirmable consequential configuration was unexpectedly verified.\n' >&2
+  exit 1
+fi
+grep -Fq 'consequential generated configuration could not be independently confirmed' /tmp/helix-test-rollback-out
 rm -f /tmp/helix-test-rollback-out
 
 ###############################################################################
@@ -612,6 +774,37 @@ if journal_write "$scratch/no-such-directory/journal" commit123 /nix/store/cand 
   exit 1
 fi
 
+# A durability (fsync) failure specifically -- as opposed to the append
+# itself failing, above -- must also be propagated, never swallowed: the
+# line is already on disk at this point, but an outcome that could not be
+# *confirmed* durable must not be treated as if it were.
+reset_mocks
+mock sync <<'MOCK'
+#!/usr/bin/env bash
+exit 1
+MOCK
+journal_tmp=$(mktemp)
+if journal_write "$journal_tmp" commit123 /nix/store/cand /nix/store/prev /nix/store/prev-profile \
+  exit verified_success 2>/dev/null; then
+  printf 'A journal write whose fsync failed was unexpectedly reported as successful.\n' >&2
+  exit 1
+fi
+rm -f "$journal_tmp"
+reset_mocks
+
+# A well-formed seven-field line whose outcome field is non-empty but not
+# one of the recognised outcomes (as opposed to empty, tested above) must
+# also be rejected as malformed, not passed through as if it were a real,
+# if unresolved, outcome.
+journal_tmp=$(mktemp)
+printf 'ts\tc\tcand\tprev\tprof\texit\tnot-a-real-outcome\n' > "$journal_tmp"
+[[ $(journal_last_outcome "$journal_tmp") == 'malformed' ]]
+if journal_is_resolved "$(journal_last_outcome "$journal_tmp")"; then
+  printf 'A garbage, non-empty outcome field was unexpectedly treated as resolved.\n' >&2
+  exit 1
+fi
+rm -f "$journal_tmp"
+
 ###############################################################################
 # structural guard: journal "started" precedes the first mutating command
 ###############################################################################
@@ -621,18 +814,27 @@ fi
 # EXIT trap never runs) leaves no new journal line at all, and the next
 # invocation would see only the prior run's resolved outcome and proceed as
 # if nothing happened.
-started_line=$(grep -n 'journal_write .* switch started$' "$script" | head -n1 | cut -d: -f1)
+started_line=$(grep -n 'journal_write .* switch started' "$script" | head -n1 | cut -d: -f1)
 test_activate_line=$(grep -n 'switch-to-configuration" test$' "$script" | head -n1 | cut -d: -f1)
 [[ -n $started_line && -n $test_activate_line && $started_line -lt $test_activate_line ]] || {
   printf 'The "switch started" journal entry is missing or not written before test-activation.\n' >&2
   exit 1
 }
-# mutation_began is set alongside rollback_needed=1 and is never cleared
-# again, so a post-switch failure cannot structurally become
-# rejected_before_mutation.
+# rollback_needed must be armed strictly *after* the "started" journal
+# write is confirmed, not before: a failed initial write must not leave
+# rollback (or mutation_began) armed for a step that never actually began.
+rollback_armed_line=$(grep -n '^  rollback_needed=1$' "$script" | head -n1 | cut -d: -f1)
+[[ -n $rollback_armed_line && $started_line -lt $rollback_armed_line ]] || {
+  printf 'rollback_needed is armed before the "started" journal write is confirmed.\n' >&2
+  exit 1
+}
+# mutation_began is set alongside rollback_needed=1 (also after the
+# confirmed write) and is never cleared again, so a post-switch failure
+# cannot structurally become rejected_before_mutation.
 mutation_began_set_line=$(grep -n '^  mutation_began=1$' "$script" | head -n1 | cut -d: -f1)
-[[ -n $mutation_began_set_line && $mutation_began_set_line -lt $test_activate_line ]] || {
-  printf 'mutation_began is not set before test-activation.\n' >&2
+[[ -n $mutation_began_set_line && $started_line -lt $mutation_began_set_line \
+  && $mutation_began_set_line -lt $test_activate_line ]] || {
+  printf 'mutation_began is not set strictly between the confirmed journal write and test-activation.\n' >&2
   exit 1
 }
 # Exactly one initial declaration (0) and one set-to-1 -- anything else

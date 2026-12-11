@@ -295,11 +295,24 @@ case "\$1" in
     ;;
   bootctl)
     printf 'Default Boot Loader Entry:\n'
-    printf '  options: init=%s foo=bar\n' "\$(cat "$control/status-init" 2>/dev/null || cat "$control/running")/init"
+    printf '    title: NixOS\n'
+    printf '   source: /boot/loader/entries/%s\n' "\$(cat "$control/status-id" 2>/dev/null || echo nixos-abc.conf)"
     ;;
   find)
-    if [[ -f "$control/efi-override" ]]; then
+    pattern=""
+    for a in "\$@"; do
+      case \$a in
+        LoaderEntryDefault-*) pattern=default ;;
+        LoaderEntryOneShot-*) pattern=oneshot ;;
+      esac
+    done
+    if [[ -f "$control/efi-inspect-fail" ]]; then
+      exit 1
+    fi
+    if [[ \$pattern == default && -f "$control/efi-override" ]]; then
       cat "$control/efi-override"
+    elif [[ \$pattern == oneshot && -f "$control/efi-oneshot-override" ]]; then
+      cat "$control/efi-oneshot-override"
     fi
     ;;
   *)
@@ -501,7 +514,7 @@ printf 'PASS: configuration output failure\n'
 # Scenario: stale EFI override -> recovery_required, not a rollback
 ###############################################################################
 new_env
-printf '/nix/store/stale/init' > "$control/status-init"
+printf 'nixos-stale.conf' > "$control/status-id"
 run_deploy --execute || true
 [[ $code -ne 0 ]] || fail "a stale EFI override unexpectedly exited 0"
 grep -Fq 'stale EFI override' "$out" || fail "stale-override message missing"
@@ -536,6 +549,25 @@ grep -Fq 'the previous profile is selected but switch-to-configuration failed' "
   fail "rollback-failure message missing"
 [[ $(last_journal_outcome) == recovery_required ]] || fail "expected recovery_required for a failed rollback"
 printf 'PASS: failed rollback verification\n'
+
+###############################################################################
+# Scenario: rollback itself restores identity/health/boot selection/golden
+# cleanly, but consequential configuration cannot be confirmed afterward ->
+# recovery_required, not a false verified_rollback. Directly exercises
+# verified_rollback_restore's new check_consequential_configuration call.
+###############################################################################
+new_env
+printf 1 > "$control/test-exit-candidate"
+touch "$control/ghostty-content-mismatch"
+run_deploy --execute || true
+[[ $code -ne 0 ]] || fail "a rollback with unconfirmable consequential configuration unexpectedly exited 0"
+grep -Fq 'consequential generated configuration could not be independently confirmed' "$out" || \
+  fail "rollback consequential-configuration message missing"
+[[ $(last_journal_outcome) == recovery_required ]] || \
+  fail "expected recovery_required, not verified_rollback, when rollback's own consequential configuration is unconfirmed"
+[[ $(cat "$control/running") == "$previous_sys" ]] || \
+  fail "the running system was not actually restored to previous despite the unconfirmed configuration"
+printf 'PASS: rollback with unconfirmable consequential configuration\n'
 
 ###############################################################################
 # Scenario: journal write failure must not permit verified_success or exit 0

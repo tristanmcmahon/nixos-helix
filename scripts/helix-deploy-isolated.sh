@@ -16,8 +16,9 @@
 #   verified_rollback         activation failed or was unhealthy; the
 #                             previous generation was restored and
 #                             independently confirmed running, selected,
-#                             healthy, correctly boot-selected and with
-#                             golden recovery readiness intact.
+#                             healthy, correctly boot-selected, with golden
+#                             recovery readiness intact and its own
+#                             consequential configuration verified.
 #   recovery_required         the outcome is uncertain: rollback could not
 #                             be fully verified, or mutation began and
 #                             something failed afterward with rollback no
@@ -110,17 +111,31 @@ preflight_capacity() {
   check_capacity /nix/store 8589934592 10000 'the Nix store' || return 1
 
   home_target=$(mount_target "$HOME") || true
-  if [[ -n $home_target && $home_target != "$root_target" ]]; then
+  if [[ -z $home_target ]]; then
+    printf 'Refusing activation: could not determine the mount identity of %s.\n' "$HOME" >&2
+    return 1
+  fi
+  if [[ $home_target != "$root_target" ]]; then
     check_capacity "$HOME" 1073741824 10000 'home' || return 1
   fi
 
-  # The real build sandbox, not assumed to be on the root filesystem: a
-  # tmpfs-backed /tmp can run out of RAM-backed space while / still has
-  # plenty.
-  build_tmp=${TMPDIR:-/tmp}
+  # The actual Nix builder's filesystem, not this shell's own TMPDIR: a
+  # sandboxed build on a daemon-based, multi-user Nix install (the normal
+  # NixOS configuration) runs under the daemon's own build-dir default,
+  # /nix/var/nix/builds -- not under the calling script's TMPDIR, which
+  # the daemon never inherits or consults. Checking $HOME/.cache or a
+  # bare /tmp here would silently measure the wrong filesystem. /nix/var/nix
+  # (rather than the builds/ subdirectory, which may not exist yet) is
+  # checked directly since it is guaranteed to exist and share the same
+  # mount as wherever a build sandbox would actually be created.
+  build_tmp=/nix/var/nix
   build_tmp_target=$(mount_target "$build_tmp") || true
-  if [[ -n $build_tmp_target && $build_tmp_target != "$root_target" ]]; then
-    check_capacity "$build_tmp" 8589934592 10000 'the build temporary filesystem' || return 1
+  if [[ -z $build_tmp_target ]]; then
+    printf 'Refusing activation: could not determine the mount identity of %s.\n' "$build_tmp" >&2
+    return 1
+  fi
+  if [[ $build_tmp_target != "$root_target" ]]; then
+    check_capacity "$build_tmp" 8589934592 10000 'the Nix builder filesystem' || return 1
   fi
 
   # The ESP must actually be its own mount, not silently measuring the root
@@ -155,7 +170,8 @@ preflight_capacity() {
 check_boot_selection() {
   local candidate=$1
   local loader_conf default_id entry_block entry_title entry_options
-  local status_block effective_options efi_override
+  local status_block effective_source effective_id
+  local efi_default_override efi_default_status efi_oneshot_override efi_oneshot_status
 
   loader_conf=$(sudo -n cat /boot/loader/loader.conf 2>/dev/null) || {
     printf 'Could not read /boot/loader/loader.conf to verify the boot default.\n' >&2
@@ -205,12 +221,22 @@ check_boot_selection() {
     printf 'Could not query bootctl status to verify the effective boot default.\n' >&2
     return 1
   }
-  effective_options=$(awk '/^Default Boot Loader Entry:/{f=1} f && /^ *options:/{print; exit}' \
+  # Compare entry identity, not merely closure: two different entries can
+  # share the same init= (the actual generation-84 shape, reproduced
+  # above for loader.conf itself), so confirming the EFI-effective entry
+  # really is loader.conf's own declared default -- by ID, via the
+  # "source:" field's own filename, not by whether its closure happens to
+  # match -- is the only check that cannot be fooled by that shape.
+  effective_source=$(awk '/^Default Boot Loader Entry:/{f=1} f && /^ *source:/{print; exit}' \
     <<<"$status_block")
-  if [[ $effective_options != *"init=$candidate/init"* ]]; then
-    printf "WARNING: the EFI-effective default boot entry does not reference this deployment's\n" >&2
-    printf 'own closure, even though loader.conf agrees.\n' >&2
-    printf '%s\n' "$effective_options" >&2
+  effective_id=${effective_source##*/}
+  if [[ -z $effective_id ]]; then
+    printf 'Could not determine the EFI-effective default boot entry ID from bootctl status.\n' >&2
+    return 1
+  fi
+  if [[ $effective_id != "$default_id" ]]; then
+    printf "WARNING: the EFI-effective default boot entry (%s) is not loader.conf's own\n" "$effective_id" >&2
+    printf "declared default entry (%s), by identity -- not merely by closure.\n" "$default_id" >&2
     printf "This is a stale EFI override (docs/boot-menu.md): the firmware's live selection\n" >&2
     printf 'disagrees with loader.conf.\n' >&2
     printf 'Attended check and fix, never automatic:\n' >&2
@@ -220,16 +246,43 @@ check_boot_selection() {
   fi
 
   # The authoritative signal for override presence is efivarfs itself, not
-  # an inference from bootctl's prose.
-  efi_override=$(sudo -n find /sys/firmware/efi/efivars -maxdepth 1 \
-    -name 'LoaderEntryDefault-*' -print -quit 2>/dev/null) || true
-  if [[ -n $efi_override ]]; then
-    printf 'WARNING: a persistent EFI boot-default override is set (%s).\n' "$efi_override" >&2
+  # an inference from bootctl's prose -- both the persistent default and
+  # the one-shot override (consumed by firmware after the next boot, but
+  # still a sign the *next* physical boot may not follow loader.conf
+  # either). A failed inspection (nonzero find, distinct from "ran fine
+  # and found nothing") fails closed: it is never treated as "confirmed
+  # absent."
+  efi_default_override=$(sudo -n find /sys/firmware/efi/efivars -maxdepth 1 \
+    -name 'LoaderEntryDefault-*' -print -quit 2>&1)
+  efi_default_status=$?
+  if ((efi_default_status != 0)); then
+    printf 'Could not inspect efivarfs for a persistent EFI boot-default override: %s\n' \
+      "$efi_default_override" >&2
+    return 1
+  fi
+  efi_oneshot_override=$(sudo -n find /sys/firmware/efi/efivars -maxdepth 1 \
+    -name 'LoaderEntryOneShot-*' -print -quit 2>&1)
+  efi_oneshot_status=$?
+  if ((efi_oneshot_status != 0)); then
+    printf 'Could not inspect efivarfs for a one-shot EFI boot-default override: %s\n' \
+      "$efi_oneshot_override" >&2
+    return 1
+  fi
+  if [[ -n $efi_default_override ]]; then
+    printf 'WARNING: a persistent EFI boot-default override is set (%s).\n' "$efi_default_override" >&2
     printf "It currently resolves to this deployment's own closure, but per loader.conf(5)\n" >&2
     printf "and docs/boot-menu.md it does not expire and will silently override every\n" >&2
     printf "future deployment's own loader.conf default until cleared.\n" >&2
     printf 'Attended fix, never automatic:\n' >&2
     printf '  sudo bootctl set-default ""\n' >&2
+    return 1
+  fi
+  if [[ -n $efi_oneshot_override ]]; then
+    printf 'WARNING: a one-shot EFI boot-default override is set (%s).\n' "$efi_oneshot_override" >&2
+    printf 'It is consumed by firmware after the next boot, but its presence now means the\n' >&2
+    printf "next physical boot may not follow loader.conf's own default either.\n" >&2
+    printf 'Attended fix, never automatic:\n' >&2
+    printf '  sudo bootctl set-oneshot ""\n' >&2
     return 1
   fi
 }
@@ -308,12 +361,14 @@ journal_write() {
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "$(date --iso-8601=seconds)" "$commit" "$candidate" "$previous" "$previous_profile" \
     "$phase" "$result" >> "$file" || return 1
-  # Best-effort durability: fsync the file so a line that matters for crash
-  # discoverability is not left sitting in a page-cache buffer. This does
-  # not, and cannot, guarantee survival of a genuine power loss on storage
-  # whose own write cache lacks power-loss protection -- a residual risk
-  # documented in docs/deployment-integrity-167.md, not assumed away.
-  sync -- "$file" 2>/dev/null || true
+  # fsync the file so a line that matters for crash discoverability is not
+  # left sitting in a page-cache buffer. A failure here is propagated, not
+  # swallowed: an outcome that could not be durably recorded must never be
+  # treated as verified by the caller, the same way a failed append above
+  # is not. This still cannot guarantee survival of a genuine power loss on
+  # storage whose own write cache lacks power-loss protection -- a residual
+  # risk documented in docs/deployment-integrity-167.md, not assumed away.
+  sync -- "$file" || return 1
 }
 # Distinguishes a genuinely absent journal (fine -- nothing has ever run,
 # or the owner archived it) from one that exists but is unreadable, empty
@@ -333,7 +388,20 @@ journal_last_outcome() {
     printf 'malformed'
     return 0
   fi
-  cut -f7 <<<"$last_line"
+  # A well-formed seven-field line with an empty or unrecognised outcome is
+  # not the same thing as a genuinely absent journal (empty string, above)
+  # -- validate against the finite outcome vocabulary explicitly, rather
+  # than returning the field's raw value, so the two can never collide.
+  local outcome
+  outcome=$(cut -f7 <<<"$last_line")
+  case $outcome in
+    started|verified_success|verified_rollback|rejected_before_mutation|recovery_required)
+      printf '%s' "$outcome"
+      ;;
+    *)
+      printf 'malformed'
+      ;;
+  esac
 }
 # Safe-to-proceed outcomes: either nothing happened, or the system is
 # independently confirmed in a known-good state. Anything else -- an
@@ -354,10 +422,12 @@ journal_is_resolved() {
 # partial switch must stop here, never loop or retry. Each failure mode
 # prints its own specific attended recovery commands. Verification covers
 # running/selected identity and runtime health, and -- per the same
-# acceptance bar as a fresh deployment -- effective boot selection and
-# golden recovery readiness: a rollback that restores a healthy running
-# system but leaves the boot default pointing at the failed candidate, or
-# leaves golden degraded, is not fully verified either.
+# acceptance bar as a fresh deployment -- effective boot selection, golden
+# recovery readiness and consequential generated configuration: a rollback
+# that restores a healthy running system but leaves the boot default
+# pointing at the failed candidate, leaves golden degraded, or leaves a
+# stale Ghostty/credential-helper writer result, is not fully verified
+# either.
 verified_rollback_restore() {
   local previous=$1 previous_profile=$2
   printf '\nDeployment failed; attempting restoration of the prior boot profile and runtime.\n' >&2
@@ -394,6 +464,10 @@ verified_rollback_restore() {
   fi
   if ! check_golden_recovery "$previous"; then
     printf 'CRITICAL: rollback could not be verified: golden recovery readiness could not be independently confirmed.\n' >&2
+    return 1
+  fi
+  if ! check_consequential_configuration; then
+    printf 'CRITICAL: rollback could not be verified: consequential generated configuration could not be independently confirmed.\n' >&2
     return 1
   fi
   printf 'Rollback verified: running system restored to %s.\n' "$previous" >&2
@@ -610,13 +684,23 @@ main() {
   printf 'Checking storage capacity again before activating...\n'
   preflight_capacity
 
+  # The durable "started" record must exist and be confirmed written
+  # *before* rollback is armed or any mutating command runs -- not after.
+  # A failed initial write stops here, with nothing yet mutated and no
+  # rollback attempted for a step that never began; rollback_needed and
+  # mutation_began stay 0, so on_exit correctly reports
+  # rejected_before_mutation, not a needless rollback of an untouched
+  # system. This is also the line the next invocation sees if this process
+  # is killed outright (SIGKILL, power loss) during or after activation:
+  # the EXIT trap never runs and no "exit" line follows, so "started"
+  # itself correctly blocks the next run until a human looks.
+  if ! journal_write "$journal_file" "$commit" "$candidate" "$previous" "$previous_profile" switch started; then
+    printf 'CRITICAL: could not durably record the start of this deployment in the journal.\n' >&2
+    printf 'Refusing to proceed with activation.\n' >&2
+    exit 1
+  fi
   rollback_needed=1
   mutation_began=1
-  # Written before the first mutating activation step, not just at exit: if
-  # this process is killed outright (SIGKILL, power loss) the EXIT trap
-  # never runs and no "exit" line follows, so this is the last line the next
-  # invocation sees -- correctly refusing to start until a human looks.
-  journal_write "$journal_file" "$commit" "$candidate" "$previous" "$previous_profile" switch started
   printf 'Test-activating isolated candidate...\n'
   sudo -n "$candidate/bin/switch-to-configuration" test
   printf 'Checking candidate runtime health...\n'

@@ -156,24 +156,32 @@ from `on_exit`.
 
 Its purpose is **discoverability of an interrupted transaction**, not
 automation: nothing in this script ever reads the journal to decide what to
-do next. The `switch started` line exists specifically because a run killed
-outright (`SIGKILL`, power loss) during or after that point never reaches
-its own `EXIT` trap — so that non-terminal line, not a stale success from a
-previous run, is what the next invocation finds. The *next* invocation of
-`--execute` checks the last line's outcome before doing anything else, and
-now distinguishes several unsafe conditions rather than only "resolved" vs.
-"not resolved":
+do next. The `switch started` line is written and its write is **confirmed
+successful before `rollback_needed`/`mutation_began` are armed or any
+mutating command runs** — not after — so a failed initial write stops the
+run there, with nothing yet mutated and no needless rollback attempted for
+a step that never began. Once armed, a run killed outright (`SIGKILL`,
+power loss) during or after that point never reaches its own `EXIT` trap —
+so that non-terminal line, not a stale success from a previous run, is what
+the next invocation finds. The *next* invocation of `--execute` checks the
+last line's outcome before doing anything else, and distinguishes several
+unsafe conditions rather than only "resolved" vs. "not resolved":
 
 - **Genuinely absent** (no file, or the owner archived it) — safe, treated
-  as resolved.
+  as resolved. This is the *only* condition that counts as "no previous
+  transaction": an existing seven-field record with an empty or otherwise
+  unrecognised outcome field is explicitly distinguished from this case
+  and validated against the finite outcome vocabulary, not passed through
+  as raw text — the two can never collide.
 - **Unreadable** (permission denied, or the read itself failed) — blocks.
 - **Empty** (the file exists but has no content, or its last line is blank)
   — blocks; this could itself be the symptom of a write interrupted at the
   worst possible moment.
 - **Malformed** (the last line does not have exactly seven tab-separated
-  fields) — blocks.
-- **A real but non-terminal or unrecognised outcome** (`started`,
-  `recovery_required`, or garbage) — blocks.
+  fields, or its seventh field is empty or not one of the five recognised
+  outcome strings) — blocks.
+- **A real but non-terminal outcome** (`started`, `recovery_required`) —
+  blocks.
 - **A real, resolved terminal outcome** (`verified_success`,
   `verified_rollback`, `rejected_before_mutation`) — safe.
 
@@ -187,12 +195,17 @@ filesystem changes."
 **Write durability and its limits.** `journal_write` `fsync`s the journal
 file after every append (`sync -- "$file"`), so a line that matters for
 crash discoverability is not left sitting in a page-cache buffer under an
-ordinary process kill. This does **not**, and cannot, guarantee survival of
-a genuine physical power loss: storage whose own write cache lacks
-power-loss protection can still lose a write after `fsync` returns success,
-and a crash in the narrow window between the `printf` and the `sync` call
-is not covered either. The `fsync` narrows the exposure; it does not close
-it. **A failed terminal journal write is itself treated as consequential**:
+ordinary process kill. **A failed `sync` is propagated as a failed write,
+not swallowed**: `journal_write` returns nonzero exactly as it would for a
+failed append, since the line is on disk either way but not *confirmed*
+durable, and a caller must never treat an outcome that could not be
+confirmed durable as if it were. This does **not**, and cannot, guarantee
+survival of a genuine physical power loss: storage whose own write cache
+lacks power-loss protection can still lose a write after `fsync` returns
+success, and a crash in the narrow window between the `printf` and the
+`sync` call is not covered either. The `fsync` narrows the exposure; it
+does not close it. **A failed terminal journal write is itself treated as
+consequential**:
 `on_exit` checks `journal_write`'s own exit status, and if it fails (for
 example, the exact disk exhaustion this PR hardens against, now striking the
 journal itself), the script prints a CRITICAL message naming the outcome it
@@ -208,12 +221,29 @@ rollback or the cleanup that follows it.
 
 `check_capacity`/`preflight_capacity` check available bytes (always) and
 inodes (where the filesystem reports them) on `/`, `/nix/store`, `$HOME`,
-the actual build temporary filesystem (`${TMPDIR:-/tmp}`), and `/boot`.
-`$HOME` and the build-tmp filesystem are skipped only when they share a
-mountpoint with `/` (avoiding a redundant duplicate check); `/boot` is
-different — **it must resolve to a genuinely distinct mountpoint from `/`,
+the actual Nix builder filesystem, and `/boot`. **Identifying each
+mountpoint fails closed, not open**: if `mount_target` cannot determine a
+path's mountpoint at all (a `df` error, not merely "it matched root"), the
+preflight refuses outright rather than silently treating the identification
+failure as "shares root's mount, nothing extra to check" — those are
+different conditions and were previously conflated for `$HOME` and the
+build filesystem (fixed; `/` and `/boot` already failed closed correctly).
+`$HOME` and the Nix builder filesystem are *skipped* only once positively
+identified as sharing a mountpoint with `/`; `/boot` is held to a stricter
+bar still — **it must resolve to a genuinely distinct mountpoint from `/`,
 or the preflight refuses outright**, rather than silently measuring root's
 free space under the ESP's name because the ESP happened not to be mounted.
+
+The build check targets `/nix/var/nix` (not `${TMPDIR:-/tmp}`, the first
+draft's choice): on a daemon-based, multi-user Nix install — the normal
+NixOS configuration — a sandboxed build runs under the daemon's own
+`build-dir` default, `/nix/var/nix/builds`, which the daemon never inherits
+or consults from the calling script's own `TMPDIR`. The first draft was
+checking a filesystem the actual builder does not use. `/nix/var/nix`
+itself (rather than the `builds/` subdirectory, which may not exist yet) is
+checked directly since it is guaranteed to exist and shares the same mount
+as wherever a build sandbox would actually be created.
+
 Floors are fixed, conservative numbers, not a figure computed from the
 specific build:
 
@@ -275,19 +305,33 @@ simplified stand-in:
    bracketed title as the documented collision regardless of whether the
    closure happens to match — reproduced exactly in
    `scripts/test-helix-deploy-safety.sh`.
-2. **The EFI-effective default, independent of loader.conf.** `sudo
-   bootctl status`'s "Default Boot Loader Entry" stanza is parsed
-   separately and compared against the same candidate; a disagreement
-   between this and loader.conf is a stale EFI override.
-3. **Whether a persistent override exists at all, even one that currently
-   resolves correctly.** The authoritative signal is `efivarfs` itself
-   (`find /sys/firmware/efi/efivars -name 'LoaderEntryDefault-*'`), not an
-   inference from `bootctl`'s prose. Per `loader.conf(5)`, such an override
-   "does not expire" and silently outlives this deployment, exactly as
-   documented in `docs/boot-menu.md`'s own account of the Zokor incident —
-   so it is flagged even when it is not currently causing any visible
-   problem, because claiming full success while a known, documented hazard
-   remains outstanding would overstate the evidence.
+2. **The EFI-effective default, independent of loader.conf — compared by
+   entry identity, not merely by closure.** `sudo bootctl status`'s
+   "Default Boot Loader Entry" stanza is parsed separately; its `source:`
+   field's filename (the effective entry's own ID) is compared directly
+   against loader.conf's own `default_id` from step 1. Comparing `init=`
+   alone (the first draft's approach) is **not enough**, for exactly the
+   same reason step 1 cannot stop at `init=`: two different entries can
+   share a closure, so an EFI override that silently re-points the
+   firmware at a *different* entry sharing the candidate's own closure
+   would pass an `init=`-only check while still being the exact documented
+   hazard. Comparing entry IDs cannot be fooled by that shape.
+3. **Whether a persistent *or* one-shot override exists at all, even one
+   that currently resolves correctly.** The authoritative signal is
+   `efivarfs` itself — both `LoaderEntryDefault-*` (persistent) and
+   `LoaderEntryOneShot-*` (consumed by firmware after the next boot, but
+   still a sign the *next* physical boot may not follow loader.conf
+   either) — not an inference from `bootctl`'s prose. Per `loader.conf(5)`,
+   the persistent variant "does not expire" and silently outlives this
+   deployment, exactly as documented in `docs/boot-menu.md`'s own account
+   of the Zokor incident — so it is flagged even when it is not currently
+   causing any visible problem, because claiming full success while a
+   known, documented hazard remains outstanding would overstate the
+   evidence. **Inspection failure itself fails closed**: a nonzero `find`
+   (efivarfs genuinely could not be inspected) is distinguished from a
+   zero-exit, empty-output `find` (inspected, confirmed absent) and is
+   never treated as the latter — the first draft's `|| true` conflated the
+   two, silently treating "could not check" as "confirmed clean."
 
 All three failure modes print the exact attended `bootctl` commands and
 **never modify an EFI variable themselves** — the attended-only correction
@@ -362,16 +406,18 @@ when no user session is available, mirroring `helix-health.sh`'s own
 **independently confirms each step** rather than trusting its exit code:
 the profile set, the switch, then re-reading both `/run/current-system`
 *and* `/nix/var/nix/profiles/system` against the protected previous
-closure, then that generation's own `helix-health --check`, then (new in
-this revision) `check_boot_selection` and `check_golden_recovery` against
-the restored previous generation. Only once all of these pass is the
-outcome `verified_rollback`. Each failure mode prints its own specific
-attended recovery commands rather than one generic message. An expired
-`sudo -n` credential fails immediately (never prompts) and is caught by the
-first step. **Any unverified recovery condition — including boot selection
-or golden recovery, not only identity and health — yields
-`recovery_required`**, with no retry loop, no broadened privilege, no
-autonomous reboot.
+closure, then that generation's own `helix-health --check`, then
+`check_boot_selection`, `check_golden_recovery` and (new in this revision)
+`check_consequential_configuration` against the restored previous
+generation — the same full acceptance bar a fresh deployment is held to,
+not a reduced one. Only once all of these pass is the outcome
+`verified_rollback`. Each failure mode prints its own specific attended
+recovery commands rather than one generic message. An expired `sudo -n`
+credential fails immediately (never prompts) and is caught by the first
+step. **Any unverified recovery condition — including boot selection,
+golden recovery or consequential configuration, not only identity and
+health — yields `recovery_required`**, with no retry loop, no broadened
+privilege, no autonomous reboot.
 
 ### Testability refactor
 
@@ -399,19 +445,21 @@ C.
 | Low bytes/inodes before validation, build or activation | Mocked `df` |
 | The ESP reports no inode accounting (FAT32) | Mocked `df` reporting `itotal=0` |
 | The ESP is not an independently mounted filesystem | Mocked `df --output=target` reporting the same target as `/` |
-| The build temporary filesystem is checked when distinct from `/` | Mocked `df` |
+| `$HOME`/the Nix builder filesystem are checked when distinct from `/`, and fail closed (not open) when their mount identity itself cannot be determined | Mocked `df` |
 | Unmeasurable mount identity or capacity (fails closed) | Mocked `df` exiting nonzero |
-| Boot default matches the candidate | Mocked `sudo cat`/`bootctl`/`find` |
+| Boot default matches the candidate, by entry identity | Mocked `sudo cat`/`bootctl`/`find` |
 | The actual generation-84 same-closure, bracketed-title collision | Mocked `sudo cat` returning a bracketed named-profile title with a *matching* `init=` |
 | A genuinely different closure selected (the simpler collision variant) | Mocked `sudo cat` returning a mismatched `init=` |
-| Stale EFI override (loader.conf and `bootctl status` disagree) | Mocked `sudo cat`/`bootctl` |
+| Stale EFI override by entry identity (loader.conf and the effective `source:` disagree, even with no claim their closures differ) | Mocked `sudo cat`/`bootctl` |
 | Persistent EFI override present but currently correct | Mocked `sudo find` returning a `LoaderEntryDefault-*` path |
+| One-shot EFI override present, checked independently of the persistent one | Mocked `sudo find` returning a `LoaderEntryOneShot-*` path |
+| A failed efivarfs inspection (nonzero `find`) fails closed, never treated as "confirmed no override" | Mocked `sudo find` exiting nonzero |
 | `bootctl`/loader.conf unavailable | Mocked `sudo` exiting nonzero |
 | Golden recovery pass/fail/missing tool | Stub `helix-golden-recovery-status` |
 | Consequential configuration: unit success+content match, no user session, unit failure, unit success+stale content, credential helper mismatch | Mocked `systemctl`, real disposable files, mocked `cmp` |
-| Verified rollback (clean, including boot selection and golden recovery) | Mocked `sudo`, stub `switch-to-configuration`/`helix-health`/`helix-golden-recovery-status` |
+| Verified rollback (clean, including boot selection, golden recovery and consequential configuration) | Mocked `sudo`/`systemctl`/`cmp`/`git`, stub `switch-to-configuration`/`helix-health`/`helix-golden-recovery-status` |
 | Rollback's own `switch-to-configuration` fails; expired sudo credential; identity/health fine but boot selection is not | Stub exit codes |
-| Journal: absent, non-terminal, unreadable, empty, malformed; write failure to a nonexistent directory | Direct journal-file manipulation |
+| Journal: absent, non-terminal, unreadable, empty, malformed (including a well-formed line with an empty or garbage outcome field, distinct from genuine absence), a durability (`sync`) failure distinct from an append failure; write failure to a nonexistent directory | Direct journal-file manipulation, mocked `sync` |
 | Structural guard: the `switch started` journal line precedes the first mutating command; `mutation_began` is set once and never cleared | Source inspection of the real file (a narrow, explicit exception to "not source-grep assertions" — used only to pin an ordering invariant, never as a substitute for the integration fixtures below) |
 | Zero-byte/partial writer output never corrupts the live file; symlink destinations are replaced, not followed; directory destinations are refused; orphaned temp files are cleaned up | `scripts/test-helix-ghostty-config.sh`, mocked `cp` |
 | Origin allow-list refusal before any fetch/worktree/sudo | `scripts/test-helix-deploy-isolated.sh` (pre-existing, unchanged) |
@@ -468,6 +516,7 @@ is "running"/"selected" afterward), exit codes and recorded outcomes:
 | Stale EFI override | `recovery_required`, not a rollback |
 | The actual generation-84 same-closure collision | `recovery_required`, not a silent pass |
 | Failed rollback verification | `recovery_required`, with the exact attended commands, after both the candidate and the rollback itself fail |
+| Rollback restores identity/health/boot selection/golden cleanly, but consequential configuration cannot be confirmed afterward | `recovery_required`, not a false `verified_rollback` — exercises `verified_rollback_restore`'s new `check_consequential_configuration` call end to end |
 | Journal write failure | Forces a nonzero exit and the CRITICAL message even though the deployment itself would otherwise have succeeded; the journal's last line stays `started`, never gains a false terminal line |
 | Malformed journal | Blocks the next run before any fetch |
 | Interrupted transaction discovery | A real `SIGKILL` (inside an isolated PID namespace, so the signal reliably reaches the whole sandboxed process tree) leaves `started` as the journal's last line; the next invocation refuses to start; archiving the journal and retrying then succeeds normally |
@@ -615,6 +664,105 @@ whole document opens with: the bug was never about the *feature* (capacity
 and identity checks) being wrong, only about whether a failure inside them
 could silently discard the diagnostic they existed to produce — exactly the
 gap between "usually works" and "cannot overstate its own evidence."
+
+### Fourth round (independent review restricted to six concrete defects)
+
+A further independent review, deliberately scoped to concrete defects in
+the existing contract rather than new architecture, found six real issues,
+all fixed:
+
+- `journal_write`'s `sync -- "$file" 2>/dev/null || true` swallowed a
+  durability failure outright. Fixed to `sync -- "$file" || return 1`, so a
+  failed `fsync` is propagated exactly like a failed append — a durability
+  operation failing can no longer leave an outcome silently accepted as
+  verified.
+- `journal_last_outcome` returned a seven-field line's raw seventh field
+  unvalidated. A line with an *empty* seventh field collided with the
+  bare-empty-string sentinel used for "genuinely absent" journal, meaning a
+  malformed record could be silently treated as if no previous transaction
+  had ever run. Fixed by validating the field against the five-member
+  finite outcome vocabulary explicitly (`started`, `verified_success`,
+  `verified_rollback`, `rejected_before_mutation`, `recovery_required`),
+  returning `malformed` for anything else, including empty and
+  unrecognised-but-nonempty text.
+- The `switch started` journal write happened *after* `rollback_needed`/
+  `mutation_began` were already set to `1`. A failed initial write would
+  still leave rollback armed for an activation that had not actually
+  begun, needlessly attempting to roll back an untouched system. Fixed by
+  confirming the write succeeds first, and arming rollback/mutation
+  tracking only afterward; a failed initial write now stops with
+  `rejected_before_mutation` and no rollback attempt.
+- `check_boot_selection`'s efivarfs inspection (`|| true` on a failing
+  `find`) silently treated an inspection *failure* the same as a confirmed
+  absence, and checked only the persistent override, never the one-shot
+  variant. Fixed to capture `find`'s real exit status and fail closed on a
+  nonzero one, and to check `LoaderEntryOneShot-*` independently of
+  `LoaderEntryDefault-*`. Separately, the EFI-effective comparison itself
+  was still `init=`-based, which (as the generation-84 collision already
+  established for loader.conf) cannot distinguish two different entries
+  sharing one closure — fixed to compare the effective entry's own ID
+  (`source:`'s filename) against loader.conf's declared default by
+  identity.
+- `preflight_capacity`'s `$HOME` and build-filesystem checks were fail
+  *open*: `[[ -n $home_target && $home_target != "$root_target" ]]`
+  silently skipped the dedicated check whenever `mount_target` failed to
+  identify the mountpoint at all (empty string), exactly the same as when
+  it was identified as sharing root's mount — two different conditions
+  collapsed into one. Fixed to fail closed on an unidentifiable mount,
+  matching `/` and `/boot`'s existing (correct) behavior. Separately, the
+  build check targeted `${TMPDIR:-/tmp}`, which a daemon-mediated sandboxed
+  build never actually uses — fixed to check `/nix/var/nix`, the real
+  builder's own filesystem on a standard multi-user NixOS install.
+- `verified_rollback_restore` verified identity, health, boot selection and
+  golden recovery, but not consequential configuration — meaning a
+  rollback could be reported `verified_rollback` while a stale
+  Ghostty/credential-helper writer result went unchecked, a smaller
+  version of the same gap the success path already closed. Fixed by
+  adding the same `check_consequential_configuration` call used in the
+  success path.
+
+Building the new regression fixtures for these surfaced two further,
+independent bugs, caught the same way the integration harness's own bugs
+were in the third round — by actually running the code rather than
+reasoning about it:
+
+- A unit fixture for the `sync`-failure case above initially failed to
+  catch anything: `sync` had already been resolved once earlier in the
+  same test script (via an earlier, unmocked `journal_write` call), and
+  bash's command hash table does not re-search `PATH` for a name it has
+  already resolved, even once a higher-priority mock later appears —
+  confirmed directly. The shared `mock`/`reset_mocks` helpers now call
+  `hash -r` after creating or clearing mocks, closing this for every
+  mocked command in the file, not only `sync`.
+- The existing collision/stale-override unit fixtures still encoded the
+  *previous* `init=`-based comparison shape (a single shared `bootctl`
+  mock line per scenario); updating them to the ID-based comparison also
+  required separating the mocked loader.conf entry's own content from the
+  mocked `bootctl status` "Default Boot Loader Entry" source, since the
+  two are no longer expected to be read the same way.
+
+Every one of the six fixtures above was confirmed, individually, by
+reverting its corresponding production fix, watching the fixture fail,
+then restoring the fix and watching it pass again — the same discipline
+used in the third round, applied to all six this time rather than a
+subset. Two of those revert passes caught additional problems with the
+*fixture itself*, not the production code, before landing on a fixture
+that actually isolates the claimed defect:
+
+- The initial `$HOME`-mount-identity-failure fixture passed even against
+  the deliberately reverted (buggy) production code, because its mock
+  made `/boot` *and* the Nix builder filesystem fail identification too —
+  the still-correct, unreverted fail-closed checks for those two paths
+  caught the overall run first, for the wrong reason, masking whether the
+  `$HOME`-specific revert was ever actually exercised. Fixed by making the
+  mock resolve every path except `$HOME` successfully, isolating the one
+  condition this fixture claims to test.
+- The consequential-configuration-in-rollback defect was only caught by
+  the integration fixture at first; the corresponding unit fixture in
+  `scripts/test-helix-deploy-safety.sh` did not exist yet. Added a direct
+  unit-level case (mirroring the existing boot-selection-fails-during-
+  rollback case) rather than relying on the slower integration path alone
+  to catch a regression here.
 
 ## Residual limitations, reported honestly
 
