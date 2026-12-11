@@ -18,16 +18,31 @@ mkdir -p "$config_dir"
 # through -- the destination was truncated before the failure was even
 # detected. Writing to a temporary name first means a failed or interrupted
 # write never touches the file Ghostty actually reads.
+#
+# A `set -e`-triggered abort from inside this function does not run a RETURN
+# trap (confirmed directly: an ERR trap fires in that case, a RETURN trap
+# does not), so cleanup is explicit at each step rather than trap-based.
+# `mv -f` onto an existing destination replaces it via rename(2) even when
+# the destination is a symlink -- it replaces the symlink itself, never
+# follows it to write through to the link's target. A destination that is
+# unexpectedly a directory is refused outright: `mv` would otherwise move
+# the temp file *into* that directory instead of replacing it, silently.
 atomic_install() {
   local src=$1 dst=$2 tmp
+  if [[ -d $dst ]]; then
+    printf 'Refusing to replace a directory with a file: %s\n' "$dst" >&2
+    return 1
+  fi
   tmp=$(mktemp "$(dirname -- "$dst")/.$(basename -- "$dst").XXXXXXXX")
-  cp "$src" "$tmp"
-  cmp -s "$src" "$tmp"
-  chmod 0644 "$tmp"
-  mv -f -- "$tmp" "$dst"
+  cp "$src" "$tmp" || { rm -f -- "$tmp"; return 1; }
+  cmp -s "$src" "$tmp" || { rm -f -- "$tmp"; return 1; }
+  chmod 0644 "$tmp" || { rm -f -- "$tmp"; return 1; }
+  mv -f -- "$tmp" "$dst" || { rm -f -- "$tmp"; return 1; }
 }
 
-if [[ -e $destination ]] && ! cmp -s "$source" "$destination"; then
+# A directory at the destination is never backed up as though it were a
+# prior config; atomic_install's own guard below reports it clearly instead.
+if [[ -e $destination && ! -d $destination ]] && ! cmp -s "$source" "$destination"; then
   if [[ ! -e "$destination.pre-nixos" ]]; then
     atomic_install "$destination" "$destination.pre-nixos"
   fi

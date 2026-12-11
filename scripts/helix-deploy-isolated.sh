@@ -4,22 +4,41 @@
 #
 # Outcome contract (recorded in the deployment journal below): every
 # --execute run ends in exactly one of four outcomes --
-#   verified_success         candidate is running, selected and healthy.
+#   verified_success         candidate is running, selected and healthy,
+#                             the effective boot default independently
+#                             confirms it with no stale/persistent EFI
+#                             override, golden recovery readiness is
+#                             independently confirmed, and the Helix-owned
+#                             generated-configuration writers it depends on
+#                             actually produced their expected effect.
 #   rejected_before_mutation stopped by validation before any system
 #                             mutation; nothing to recover.
-#   verified_rollback        activation failed or was unhealthy; the
+#   verified_rollback         activation failed or was unhealthy; the
 #                             previous generation was restored and
-#                             independently confirmed running and healthy.
-#   recovery_required        the outcome is uncertain (rollback could not
-#                             be verified, or activation succeeded but the
-#                             effective boot default is ambiguous). Always
-#                             stops; never loops or retries on its own.
+#                             independently confirmed running, selected,
+#                             healthy, correctly boot-selected and with
+#                             golden recovery readiness intact.
+#   recovery_required         the outcome is uncertain: rollback could not
+#                             be fully verified, or mutation began and
+#                             something failed afterward with rollback no
+#                             longer appropriate. Always stops; never loops
+#                             or retries on its own.
 # --check performs no mutation and does not touch the journal.
+#
+# Whether production mutation has begun is tracked by its own variable
+# (mutation_began), independently of rollback_needed, which legitimately
+# gets cleared once a good switch makes rolling back inappropriate. This
+# means on_exit's own structure, not a remembered special case at each call
+# site, guarantees that no failure after mutation begins can be reported as
+# rejected_before_mutation.
 #
 # The functions below this comment and above main() are pure and
 # parameterised so scripts/test-helix-deploy-safety.sh can exercise them
 # directly, with mocked commands on PATH, without a real git remote, build
-# or activation. main() runs only when this file is executed, not sourced.
+# or activation. scripts/test-helix-deploy-integration.sh additionally
+# drives main() itself, with its own exit traps, inside a fully mocked,
+# isolated environment. main() runs only when this file is executed, not
+# sourced.
 set -euo pipefail
 
 usage() {
@@ -37,11 +56,12 @@ EOF
 }
 
 # Fixed, conservative floors rather than a figure computed from this build:
-# 8 GiB on root/store reuses the exact floor scripts/reinstall/preflight.sh
-# already treats as unsafe for a build, instead of maintaining two numbers;
-# 1 GiB on home generously covers the small home-generated-configuration
-# writers Helix owns (a few kilobytes each); 256 MiB on the ESP covers one
-# more kernel+initrd pair alongside configurationLimit=2 (system/boot.nix).
+# 8 GiB on root/store/build-tmp reuses the exact floor
+# scripts/reinstall/preflight.sh already treats as unsafe for a build,
+# instead of maintaining several different numbers; 1 GiB on home
+# generously covers the small home-generated-configuration writers Helix
+# owns (a few kilobytes each); 256 MiB on the ESP covers one more
+# kernel+initrd pair alongside configurationLimit=2 (system/boot.nix).
 # Inode floors are far below a healthy ext4's free-inode count but catch
 # real exhaustion; FAT32 (the ESP) has no inode accounting, so a reported
 # itotal of 0 there skips the inode check rather than failing it.
@@ -76,66 +96,250 @@ check_capacity() {
     return 1
   fi
 }
+mount_target() {
+  df --output=target "$1" 2>/dev/null | tail -n1 | tr -d ' '
+}
 preflight_capacity() {
-  local home_target root_target
-  home_target=$(df --output=target "$HOME" 2>/dev/null | tail -n1 | tr -d ' ')
-  root_target=$(df --output=target / 2>/dev/null | tail -n1 | tr -d ' ')
+  local home_target root_target boot_target build_tmp build_tmp_target
+  root_target=$(mount_target /) || true
+  if [[ -z $root_target ]]; then
+    printf 'Refusing activation: could not determine the mount identity of /.\n' >&2
+    return 1
+  fi
   check_capacity / 8589934592 10000 'root' || return 1
   check_capacity /nix/store 8589934592 10000 'the Nix store' || return 1
+
+  home_target=$(mount_target "$HOME") || true
   if [[ -n $home_target && $home_target != "$root_target" ]]; then
     check_capacity "$HOME" 1073741824 10000 'home' || return 1
+  fi
+
+  # The real build sandbox, not assumed to be on the root filesystem: a
+  # tmpfs-backed /tmp can run out of RAM-backed space while / still has
+  # plenty.
+  build_tmp=${TMPDIR:-/tmp}
+  build_tmp_target=$(mount_target "$build_tmp") || true
+  if [[ -n $build_tmp_target && $build_tmp_target != "$root_target" ]]; then
+    check_capacity "$build_tmp" 8589934592 10000 'the build temporary filesystem' || return 1
+  fi
+
+  # The ESP must actually be its own mount, not silently measuring the root
+  # filesystem's free space because /boot isn't mounted -- a false sense of
+  # safety is worse than an explicit refusal.
+  boot_target=$(mount_target /boot) || true
+  if [[ -z $boot_target ]]; then
+    printf 'Refusing activation: could not determine the mount identity of /boot.\n' >&2
+    return 1
+  fi
+  if [[ $boot_target == "$root_target" ]]; then
+    printf 'Refusing activation: /boot is not an independently mounted filesystem (the ESP may not be mounted).\n' >&2
+    return 1
   fi
   check_capacity /boot 268435456 0 'the ESP' || return 1
 }
 
-# A non-rollback-triggering, candidate-specific check: by the time this
-# runs, the running system is already confirmed correct and healthy, so an
-# ambiguous boot default does not warrant discarding a good switch. It is
-# its own attended finding instead -- see docs/boot-menu.md's
-# default-selection collision, reproduced there against the real builder.
-check_effective_default() {
+# Independently verifies boot selection at three levels, since a persistent
+# EFI override takes priority over loader.conf (loader.conf(5)) and can
+# silently survive a later change -- exactly the documented incident in
+# docs/boot-menu.md: (1) loader.conf's own declared default, read directly
+# rather than inferred from bootctl's interpretation of it; (2) the
+# EFI-effective default bootctl actually reports, which an override can
+# make disagree with (1); (3) whether a persistent override exists at all
+# in efivarfs, even one that currently happens to agree with (1) and (2) --
+# it is a forward-looking hazard either way, since per loader.conf(5) it
+# "does not expire" and will silently outlive this deployment. A
+# non-rollback-triggering, candidate-specific check: by the time this runs
+# in the success path, the running system is already confirmed correct and
+# healthy, so a boot-selection finding does not warrant discarding a good
+# switch. It is its own attended finding instead, never auto-corrected.
+check_boot_selection() {
   local candidate=$1
-  local block options
-  block=$(sudo -n bootctl status 2>/dev/null) || {
-    printf 'Could not query bootctl status to verify the effective boot default.\n' >&2
+  local loader_conf default_id entry_block entry_title entry_options
+  local status_block effective_options efi_override
+
+  loader_conf=$(sudo -n cat /boot/loader/loader.conf 2>/dev/null) || {
+    printf 'Could not read /boot/loader/loader.conf to verify the boot default.\n' >&2
     return 1
   }
-  options=$(printf '%s\n' "$block" |
-    awk '/^Default Boot Loader Entry:/{f=1} f && /^ *options:/{print; exit}')
-  if [[ $options != *"init=$candidate/init"* ]]; then
-    printf 'WARNING: the effective default boot entry does not reference this deployment'\''s own closure.\n' >&2
-    printf '%s\n' "$options" >&2
+  default_id=$(awk '$1 == "default" { print $2; exit }' <<<"$loader_conf")
+  if [[ -z $default_id ]]; then
+    printf 'loader.conf declares no default entry.\n' >&2
+    return 1
+  fi
+  entry_block=$(sudo -n cat "/boot/loader/entries/$default_id" 2>/dev/null) || {
+    printf "Could not read loader.conf's own default entry: %s\n" "$default_id" >&2
+    return 1
+  }
+  entry_title=$(awk '$1 == "title" { $1 = ""; print; exit }' <<<"$entry_block")
+  entry_options=$(awk '$1 == "options" { $1 = ""; print; exit }' <<<"$entry_block")
+  # The actual generation-84 incident: production and a named profile can
+  # reference the *identical* closure, so checking init= alone is not
+  # enough -- loader.conf resolved to the named profile's own bracketed
+  # title ("NixOS [helix-candidate-2611]"), not production's plain "NixOS"
+  # entry, even though both pointed at the same init. Reproduced exactly in
+  # scripts/test-helix-deploy-safety.sh against this same function.
+  if [[ $entry_title == *\[*\]* ]]; then
+    printf "WARNING: loader.conf's own default entry (%s) is a named-profile entry (title:%s),\n" \
+      "$default_id" "$entry_title" >&2
+    printf "not production's own plain entry, even if it happens to reference the same closure.\n" >&2
     printf 'This matches the documented default-selection collision in docs/boot-menu.md\n' >&2
-    printf '(a closure shared with a named profile) or a stale EFI override. The running\n' >&2
-    printf 'system itself is confirmed healthy; only the boot pointer needs attention.\n' >&2
+    printf '(a closure shared with a named profile).\n' >&2
     printf 'Attended check and fix, never automatic:\n' >&2
-    printf '  sudo bootctl status | grep -A6 "Default Boot Loader Entry"\n' >&2
     printf '  sudo bootctl list | grep -B1 -A6 nixos\n' >&2
     printf '  sudo bootctl set-default <this generation'"'"'s own content-hash entry>.conf\n' >&2
     return 1
   fi
+  if [[ $entry_options != *"init=$candidate/init"* ]]; then
+    printf "WARNING: loader.conf's own default entry (%s) does not reference this deployment's own closure.\n" \
+      "$default_id" >&2
+    printf 'options:%s\n' "$entry_options" >&2
+    printf 'This matches the documented default-selection collision in docs/boot-menu.md\n' >&2
+    printf '(a closure shared with a named profile).\n' >&2
+    printf 'Attended check and fix, never automatic:\n' >&2
+    printf '  sudo bootctl list | grep -B1 -A6 nixos\n' >&2
+    printf '  sudo bootctl set-default <this generation'"'"'s own content-hash entry>.conf\n' >&2
+    return 1
+  fi
+
+  status_block=$(sudo -n bootctl status 2>/dev/null) || {
+    printf 'Could not query bootctl status to verify the effective boot default.\n' >&2
+    return 1
+  }
+  effective_options=$(awk '/^Default Boot Loader Entry:/{f=1} f && /^ *options:/{print; exit}' \
+    <<<"$status_block")
+  if [[ $effective_options != *"init=$candidate/init"* ]]; then
+    printf "WARNING: the EFI-effective default boot entry does not reference this deployment's\n" >&2
+    printf 'own closure, even though loader.conf agrees.\n' >&2
+    printf '%s\n' "$effective_options" >&2
+    printf "This is a stale EFI override (docs/boot-menu.md): the firmware's live selection\n" >&2
+    printf 'disagrees with loader.conf.\n' >&2
+    printf 'Attended check and fix, never automatic:\n' >&2
+    printf '  sudo bootctl status | sed -n "/Default Boot Loader Entry:/,/^$/p"\n' >&2
+    printf '  sudo bootctl set-default ""   # hand control back to loader.conf\n' >&2
+    return 1
+  fi
+
+  # The authoritative signal for override presence is efivarfs itself, not
+  # an inference from bootctl's prose.
+  efi_override=$(sudo -n find /sys/firmware/efi/efivars -maxdepth 1 \
+    -name 'LoaderEntryDefault-*' -print -quit 2>/dev/null) || true
+  if [[ -n $efi_override ]]; then
+    printf 'WARNING: a persistent EFI boot-default override is set (%s).\n' "$efi_override" >&2
+    printf "It currently resolves to this deployment's own closure, but per loader.conf(5)\n" >&2
+    printf "and docs/boot-menu.md it does not expire and will silently override every\n" >&2
+    printf "future deployment's own loader.conf default until cleared.\n" >&2
+    printf 'Attended fix, never automatic:\n' >&2
+    printf '  sudo bootctl set-default ""\n' >&2
+    return 1
+  fi
+}
+
+# A deployment-acceptance check, deliberately separate from the
+# NAS-independent runtime health gate (docs/survivability-contract.md: the
+# runtime gate and recovery-readiness are different planes, and a degraded
+# golden baseline must never gate ordinary boot or promotion). Golden being
+# degraded does not mean the candidate or restored previous generation is
+# itself unhealthy, so this is non-rollback-triggering, like
+# check_boot_selection.
+check_golden_recovery() {
+  local system=$1
+  if [[ ! -x "$system/sw/bin/helix-golden-recovery-status" ]]; then
+    printf 'This generation has no golden-recovery reporting tool installed.\n' >&2
+    return 1
+  fi
+  if ! sudo -n "$system/sw/bin/helix-golden-recovery-status" --verify-boot-entry; then
+    printf 'Golden recovery readiness could not be independently verified.\n' >&2
+    return 1
+  fi
+}
+
+# A deployment-level check for the actual effect of Helix-owned
+# generated-configuration writers, not folded into helix-health's
+# general-purpose runtime gate (which deliberately does not enumerate every
+# feature-specific oneshot writer -- see system/commands.nix's own
+# criticalUserUnits list). Checks the writer's own recorded systemd Result
+# (the correct signal for a oneshot unit, whose is-active state is
+# "inactive" after a successful run, not "active") and the file it was
+# actually supposed to produce, which is the stronger of the two: a unit
+# can report success without the deployed content actually matching if
+# something unexpected intervenes. Non-rollback-triggering, like the other
+# post-switch attended findings: a stale terminal theme does not warrant
+# discarding an otherwise-good switch.
+# Paths default to the real locations; arguments exist so
+# scripts/test-helix-deploy-safety.sh can point at disposable files instead.
+check_consequential_configuration() {
+  local ghostty_source=${1:-/etc/helix/ghostty/config.ghostty}
+  local ghostty_destination=${2:-${XDG_CONFIG_HOME:-$HOME/.config}/ghostty/config.ghostty}
+  local gitconfig=${3:-$HOME/.gitconfig}
+  if ! systemctl --user show-environment >/dev/null 2>&1; then
+    printf 'No user session is available; consequential configuration could not be checked.\n' >&2
+    return 1
+  fi
+  local failed=0 result
+  result=$(systemctl --user show -p Result --value helix-ghostty-config.service 2>/dev/null) || result=""
+  if [[ $result != success ]]; then
+    printf 'helix-ghostty-config.service did not report success (result: %s).\n' "${result:-unknown}" >&2
+    failed=1
+  elif ! cmp -s "$ghostty_source" "$ghostty_destination" 2>/dev/null; then
+    printf 'The deployed Ghostty configuration does not match the generated source.\n' >&2
+    failed=1
+  fi
+  result=$(systemctl --user show -p Result --value helix-git-credential-helper.service 2>/dev/null) || result=""
+  if [[ $result != success ]]; then
+    printf 'helix-git-credential-helper.service did not report success (result: %s).\n' "${result:-unknown}" >&2
+    failed=1
+  else
+    local helper
+    helper=$(git config --file "$gitconfig" --get-all \
+      credential.https://github.com.helper 2>/dev/null | tail -n1) || helper=""
+    if [[ $helper != '!gh auth git-credential' ]]; then
+      printf 'The GitHub credential helper is not configured as expected (found: %s).\n' "${helper:-none}" >&2
+      failed=1
+    fi
+  fi
+  ((failed == 0))
 }
 
 # A small, append-only, private journal: one line per terminal outcome,
 # never containing secrets. Its purpose is discoverability, not automation
-# -- a run killed outright (SIGKILL, power loss) leaves no terminal line at
-# all; the next invocation refuses to start until a human has looked and
-# archived it. Nothing here ever reads the journal to decide what to do.
+# -- nothing here ever reads the journal to decide what to do next.
 journal_write() {
   local file=$1 commit=$2 candidate=$3 previous=$4 previous_profile=$5 phase=$6 result=$7
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "$(date --iso-8601=seconds)" "$commit" "$candidate" "$previous" "$previous_profile" \
-    "$phase" "$result" >> "$file"
+    "$phase" "$result" >> "$file" || return 1
+  # Best-effort durability: fsync the file so a line that matters for crash
+  # discoverability is not left sitting in a page-cache buffer. This does
+  # not, and cannot, guarantee survival of a genuine power loss on storage
+  # whose own write cache lacks power-loss protection -- a residual risk
+  # documented in docs/deployment-integrity-167.md, not assumed away.
+  sync -- "$file" 2>/dev/null || true
 }
+# Distinguishes a genuinely absent journal (fine -- nothing has ever run,
+# or the owner archived it) from one that exists but is unreadable, empty
+# or malformed (all treated as unsafe to proceed past: each could itself be
+# the symptom of an interrupted or partially written record).
 journal_last_outcome() {
   local file=$1
-  [[ -s $file ]] || return 0
-  tail -n1 -- "$file" | cut -f7
+  [[ -e $file ]] || { printf ''; return 0; }
+  [[ -r $file ]] || { printf 'unreadable'; return 0; }
+  local last_line
+  last_line=$(tail -n1 -- "$file" 2>/dev/null) || { printf 'unreadable'; return 0; }
+  if [[ -z $last_line ]]; then
+    printf 'empty'
+    return 0
+  fi
+  if [[ $(awk -F'\t' '{print NF}' <<<"$last_line") != 7 ]]; then
+    printf 'malformed'
+    return 0
+  fi
+  cut -f7 <<<"$last_line"
 }
 # Safe-to-proceed outcomes: either nothing happened, or the system is
-# independently confirmed in a known-good state. Anything else -- including
-# an unresolved recovery_required, or a dangling non-terminal line left by a
-# run that never reached its own exit trap -- blocks a new run.
+# independently confirmed in a known-good state. Anything else -- an
+# unresolved recovery_required, a dangling non-terminal line left by a run
+# that never reached its own exit trap, or one of journal_last_outcome's
+# own unreadable/empty/malformed sentinels -- blocks a new run.
 journal_is_resolved() {
   case $1 in
     # An empty outcome means no journal entry exists yet (the first run
@@ -148,7 +352,12 @@ journal_is_resolved() {
 # Issues the rollback, then verifies each step independently rather than
 # trusting the commands' own exit status -- expired sudo credentials or a
 # partial switch must stop here, never loop or retry. Each failure mode
-# prints its own specific attended recovery commands.
+# prints its own specific attended recovery commands. Verification covers
+# running/selected identity and runtime health, and -- per the same
+# acceptance bar as a fresh deployment -- effective boot selection and
+# golden recovery readiness: a rollback that restores a healthy running
+# system but leaves the boot default pointing at the failed candidate, or
+# leaves golden degraded, is not fully verified either.
 verified_rollback_restore() {
   local previous=$1 previous_profile=$2
   printf '\nDeployment failed; attempting restoration of the prior boot profile and runtime.\n' >&2
@@ -177,6 +386,14 @@ verified_rollback_restore() {
   if ! "$previous/sw/bin/helix-health" --check >/dev/null 2>&1; then
     printf 'CRITICAL: rollback could not be verified: the previous generation is running and selected but unhealthy. Use the boot menu, or:\n' >&2
     printf '  sudo bootctl status ; helix-health --check\n' >&2
+    return 1
+  fi
+  if ! check_boot_selection "$previous"; then
+    printf 'CRITICAL: rollback could not be verified: the effective boot default does not independently confirm the restored closure.\n' >&2
+    return 1
+  fi
+  if ! check_golden_recovery "$previous"; then
+    printf 'CRITICAL: rollback could not be verified: golden recovery readiness could not be independently confirmed.\n' >&2
     return 1
   fi
   printf 'Rollback verified: running system restored to %s.\n' "$previous" >&2
@@ -238,11 +455,27 @@ main() {
   outcome=""
   # --check never mutates anything, so it neither reads nor writes the
   # journal: only an --execute transaction needs to be discoverable.
-  if [[ $mode == --execute ]] && ! journal_is_resolved "$(journal_last_outcome "$journal_file")"; then
-    printf 'Refusing to start: the previous deployment journal entry was never resolved.\n' >&2
+  last_outcome=$(journal_last_outcome "$journal_file")
+  if [[ $mode == --execute ]] && ! journal_is_resolved "$last_outcome"; then
+    case $last_outcome in
+      unreadable)
+        printf 'Refusing to start: the deployment journal exists but could not be read.\n' >&2
+        ;;
+      empty)
+        printf "Refusing to start: the deployment journal exists but its last record is blank\n" >&2
+        printf -- '-- a prior write may have been interrupted.\n' >&2
+        ;;
+      malformed)
+        printf "Refusing to start: the deployment journal's last record is malformed.\n" >&2
+        ;;
+      *)
+        printf 'Refusing to start: the previous deployment journal entry (%s) was never resolved.\n' \
+          "$last_outcome" >&2
+        ;;
+    esac
     printf 'Inspect the actual system before doing anything else:\n' >&2
     printf '  readlink -e /run/current-system /nix/var/nix/profiles/system\n' >&2
-    printf '  sudo bootctl status | grep -A6 "Default Boot Loader Entry"\n' >&2
+    printf '  sudo bootctl status | sed -n "/Default Boot Loader Entry:/,/^$/p"\n' >&2
     printf '  helix-health --check\n' >&2
     printf 'Once reviewed, archive the journal to acknowledge it and continue:\n' >&2
     printf '  mv %s %s.reviewed.%s\n' "$journal_file" "$journal_file" "$(date +%s)" >&2
@@ -253,15 +486,24 @@ main() {
   staged=
   registered=0
   rollback_needed=0
+  mutation_began=0
   on_exit() {
     local code=$?
     trap - EXIT INT TERM
     if [[ $mode == --execute ]]; then
       if [[ -z $outcome ]]; then
-        if ((rollback_needed && code != 0)); then
-          if verified_rollback_restore "$previous" "$previous_profile"; then
-            outcome=verified_rollback
+        if ((mutation_began)); then
+          if ((rollback_needed)); then
+            if verified_rollback_restore "$previous" "$previous_profile"; then
+              outcome=verified_rollback
+            else
+              outcome=recovery_required
+            fi
           else
+            # Mutation happened and rollback is no longer appropriate (the
+            # running system was already independently confirmed correct
+            # and healthy), yet something failed afterward. Structurally,
+            # this can never be reported as "nothing happened."
             outcome=recovery_required
           fi
         elif ((code != 0)); then
@@ -270,10 +512,16 @@ main() {
           outcome=verified_success
         fi
       fi
-      # Best-effort: a journal write that fails (e.g. the exact disk
-      # exhaustion this PR hardens against) must not stop the worktree and
-      # scratch-directory cleanup below.
-      journal_write "$journal_file" "$commit" "$candidate" "$previous" "$previous_profile" exit "$outcome" || true
+      if ! journal_write "$journal_file" "$commit" "$candidate" "$previous" "$previous_profile" exit "$outcome"; then
+        printf "CRITICAL: could not durably record this deployment's outcome (%s) in the journal.\n" \
+          "$outcome" >&2
+        printf 'Treat this run as unresolved. The next invocation will refuse to start until\n' >&2
+        printf 'you inspect the system and archive the journal:\n' >&2
+        printf '  readlink -e /run/current-system /nix/var/nix/profiles/system\n' >&2
+        printf '  sudo bootctl status | sed -n "/Default Boot Loader Entry:/,/^$/p"\n' >&2
+        printf '  helix-health --check\n' >&2
+        code=1
+      fi
     fi
     cd -- "$source_checkout" || true
     if ((registered)); then
@@ -283,7 +531,7 @@ main() {
       fi
     fi
     if [[ -n $scratch ]]; then
-      rm -f -- "$scratch/system"
+      rm -f -- "$scratch/system" || true
       rmdir -- "$scratch" 2>/dev/null || true
     fi
     exit "$code"
@@ -291,6 +539,9 @@ main() {
   trap on_exit EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
+
+  printf 'Checking storage capacity before validation...\n'
+  preflight_capacity
 
   printf 'Fetching reviewed main (active checkout state is not inspected or changed)...\n'
   git_safe fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
@@ -316,9 +567,6 @@ main() {
     printf 'Isolated candidate validation passed. No NixOS activation performed.\n'
     exit 0
   fi
-
-  printf 'Checking storage capacity before building...\n'
-  preflight_capacity
 
   printf 'Building production candidate from isolated worktree...\n'
   if command -v nom >/dev/null 2>&1; then
@@ -363,6 +611,7 @@ main() {
   preflight_capacity
 
   rollback_needed=1
+  mutation_began=1
   # Written before the first mutating activation step, not just at exit: if
   # this process is killed outright (SIGKILL, power loss) the EXIT trap
   # never runs and no "exit" line follows, so this is the last line the next
@@ -378,8 +627,8 @@ main() {
   sudo -n "$candidate/bin/switch-to-configuration" switch
 
   printf 'Verifying the switch actually took effect...\n'
-  current=$(readlink -e /run/current-system)
-  selected=$(readlink -e /nix/var/nix/profiles/system)
+  current=$(readlink -e /run/current-system) || true
+  selected=$(readlink -e /nix/var/nix/profiles/system) || true
   if [[ $current != "$candidate" || $selected != "$candidate" ]]; then
     printf 'CRITICAL: switch-to-configuration reported success but running or selected is not the candidate.\n' >&2
     printf 'running: %s\nselected: %s\nexpected: %s\n' "$current" "$selected" "$candidate" >&2
@@ -392,12 +641,18 @@ main() {
   fi
   # Running system is now confirmed correct and healthy; rolling back from
   # here on would discard a good switch rather than recover from a bad one.
+  # mutation_began stays 1, so on_exit's own structure still reports
+  # recovery_required, never rejected_before_mutation, for anything below.
   rollback_needed=0
 
-  if ! check_effective_default "$candidate"; then
-    outcome=recovery_required
-    exit 1
-  fi
+  printf 'Checking the effective boot default...\n'
+  check_boot_selection "$candidate"
+
+  printf 'Checking golden recovery readiness...\n'
+  check_golden_recovery "$candidate"
+
+  printf 'Checking consequential generated configuration...\n'
+  check_consequential_configuration
 
   outcome=verified_success
   printf 'Successful isolated deployment: %s\n' "$commit"

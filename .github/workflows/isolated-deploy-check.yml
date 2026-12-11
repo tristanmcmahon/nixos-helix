@@ -6,6 +6,8 @@ on:
       - 'scripts/helix-deploy-isolated.sh'
       - 'scripts/test-helix-deploy-isolated.sh'
       - 'scripts/test-helix-deploy-safety.sh'
+      - 'scripts/test-helix-deploy-integration.sh'
+      - 'shell.nix'
       - 'system/commands.nix'
       - 'tests/isolated-deploy-package.nix'
       - '.github/workflows/isolated-deploy-check.yml'
@@ -34,3 +36,5 @@ jobs:
         run: ./scripts/test-helix-deploy-isolated.sh
       - name: Capacity, rollback, boot-default and journal fixtures
         run: bash scripts/test-helix-deploy-safety.sh
+      - name: Real orchestration and exit-trap integration fixtures
+        run: ./scripts/dev-shell.sh --run 'bash scripts/test-helix-deploy-integration.sh'

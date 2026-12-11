@@ -52,6 +52,8 @@ let
     runtimeInputs = with pkgs; [
       coreutils
       deadnix
+      diffutils
+      findutils
       gawk
       git
       nix

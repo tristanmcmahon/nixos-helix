@@ -12,5 +12,9 @@ pkgs.mkShell {
     shellcheck
     deadnix
     statix
+    # The deploy-integration fixture sandboxes real absolute paths
+    # (/etc/helix) without root, the same technique used for the 26.11
+    # bootloader builder qualification.
+    bubblewrap
   ];
 }

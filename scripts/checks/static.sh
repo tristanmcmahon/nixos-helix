@@ -193,6 +193,10 @@ bash scripts/test-helix-deploy-safety.sh
 helix_timing "subphase=fixture-deploy-safety seconds=$((SECONDS - fixture_started))"
 
 fixture_started=$SECONDS
+bash scripts/test-helix-deploy-integration.sh
+helix_timing "subphase=fixture-deploy-integration seconds=$((SECONDS - fixture_started))"
+
+fixture_started=$SECONDS
 bash scripts/test-helix-ghostty-config.sh
 helix_timing "subphase=fixture-ghostty-config seconds=$((SECONDS - fixture_started))"
 

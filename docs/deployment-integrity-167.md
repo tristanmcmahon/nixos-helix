@@ -5,7 +5,15 @@ deployment path produce trustworthy, machine-verifiable outcomes before PR
 #160 (supervised autonomy) progresses beyond policy fixtures. It is a
 prerequisite for that work, not an extension of its privileges. Nothing in
 this PR merges, deploys, changes the boot default, reboots, or touches the
-real ESP/EFI variables/recovery profiles/golden baseline.
+real ESP/EFI variables/recovery profiles/golden baseline. This document was
+substantially revised after an independent review of the first draft
+(commit `c295770`) identified remaining gaps against the issue; both rounds
+are recorded here rather than silently superseded.
+
+**The acceptance criterion this whole document is written against:** the
+deployment command must not knowingly report a stronger outcome than its
+evidence supports. Every section below should be read against that bar, not
+against "does it usually work."
 
 ## Work package A — incident analysis (read before changed, not guessed)
 
@@ -20,7 +28,7 @@ Read in full before any change. Confirmed exactly as the issue describes:
 - The `on_exit` rollback trap issued `nix-env --set` and
   `switch-to-configuration switch` and treated their own exit codes as
   proof of recovery, without independently confirming the restored system's
-  identity or health.
+  identity, health, boot selection or golden recovery readiness.
 
 ### `scripts/helix-health.sh` — confirmed as designed, not a defect
 
@@ -33,10 +41,11 @@ behavior (it separates the runtime gate from recovery readiness per
 relevance to the Zokor incident: `helix-ghostty-config.service` and
 `helix-git-credential-helper.service` are **not** in `criticalUserUnits`
 (see `tests/invariants/core.nix`'s own assertion of that exact list), so
-their failure during Zokor was invisible to `helix-health --check` — not a
-gate bug, but a reason the deployment-level hardening below (capacity
-preflight, same-filesystem atomic writes) matters independently of the
-health gate.
+their failure during Zokor was invisible to `helix-health --check`. That gap
+is not closed by widening the general-purpose health gate (see Work package
+B's "consequential configuration" check below) — deliberately, so the
+ordinary runtime gate used elsewhere stays general-purpose rather than
+growing a feature-specific unit list.
 
 ### The Ghostty configuration writer — confirmed real bug, fixed
 
@@ -54,9 +63,15 @@ Fixed in `scripts/helix-ghostty-config.sh` (now a plain file, read into the
 service via `writeShellApplication`, like every other Helix command, which
 also makes it directly testable — see `scripts/test-helix-ghostty-config.sh`
 and Work Package C below): write to a `mktemp`-named file in the same
-directory, verify the copy with `cmp`, `chmod`, then `mv` into place. A
-failed `cp` now only ever leaves a harmless orphaned temp file; it can
-never truncate or corrupt the file Ghostty actually reads.
+directory, verify the copy with `cmp`, `chmod`, then `mv` into place, with
+explicit cleanup of the temp file on any failed step (a `set -e`-triggered
+abort from inside a function does not run a `RETURN` trap — confirmed
+directly — so cleanup is explicit, not trap-based). The destination's own
+backup copy (`.pre-nixos`) goes through the same atomic helper, closing the
+same hazard for that write too. A destination that is unexpectedly a
+directory is refused outright rather than silently moved into (which is
+what plain `mv` would otherwise do); a destination that is a symlink is
+replaced by rename, never followed and written through.
 
 ### The git credential helper — investigated, confirmed *not* a bug
 
@@ -86,69 +101,126 @@ Both were read in full. `helix-update.sh` runs the same build/diff/test/
 health/register/switch sequence as `helix-deploy-isolated.sh`, with its own
 inline rollback (`sudo "$previous/bin/switch-to-configuration" switch` on a
 failed health check — note this re-runs `test`, not `switch`, a smaller
-pre-existing gap of its own) and no capacity preflight either. This PR
-deliberately does **not** change `helix-update.sh` or `rebuild.sh`: issue
-#167's own evidence section names `helix-deploy-isolated.sh` specifically,
-and duplicating the same hardening into a second script within this PR
-would widen it well past "small, comprehensible changes" for a single
-engagement. `helix-update.sh` carries the same class of gap and is called
-out here as explicit follow-up scope, not silently left unaddressed.
+pre-existing gap of its own) and no capacity preflight, boot-selection
+verification, golden-recovery check or consequential-configuration check
+either. This PR deliberately does **not** change `helix-update.sh` or
+`rebuild.sh`: issue #167's own evidence section names
+`helix-deploy-isolated.sh` specifically, and duplicating all of this
+hardening into a second script within this PR would widen it well past
+"small, comprehensible changes" for a single engagement.
+
+**This is explicit, tracked follow-up, with a consequence for issue #160:**
+`helix-update.sh` and `rebuild.sh` carry the same class of gap as
+`helix-deploy-isolated.sh` did before this PR, and have received none of
+this hardening. Until they are hardened and qualified to the same bar,
+**they must not be added to whatever autonomy execution allow-list issue
+#160 defines.** Supervised autonomy over an unqualified deployment path
+would defeat the purpose of this entire prerequisite.
 
 ## Outcome contract (Work Package A deliverable)
 
 Every `--execute` run of `helix-deploy-isolated.sh` ends in exactly one of
 four outcomes, defined in the script's own header comment and enforced by
-its control flow (not just documented separately):
+its control flow, not just documented separately:
 
 | Outcome | Meaning | Who acts next |
 | --- | --- | --- |
-| `verified_success` | Candidate is running, selected, healthy, and the effective boot default references it. | No one; routine. |
+| `verified_success` | Candidate is running, selected and healthy; the effective boot default independently confirms it with no stale or persistent EFI override; golden recovery readiness is independently confirmed; the Helix-owned generated-configuration writers it depends on actually produced their expected effect. | No one; routine. |
 | `rejected_before_mutation` | Stopped by validation (origin, dirty worktree, quick checks, capacity, pre-existing generation mismatch) before any system mutation. | No one; safe to retry. |
-| `verified_rollback` | Activation failed or was unhealthy; the previous generation was restored and *independently confirmed* running and healthy (not just that the restore commands exited zero). | No one; investigate why the candidate failed, at leisure. |
-| `recovery_required` | The outcome is uncertain: rollback could not be verified, or activation succeeded but the effective boot default is ambiguous. | The owner, immediately, using the printed exact commands. Never looped or retried automatically. |
+| `verified_rollback` | Activation failed or was unhealthy; the previous generation was restored and *independently confirmed* running, selected, healthy, correctly boot-selected and with golden recovery readiness intact. | No one; investigate why the candidate failed, at leisure. |
+| `recovery_required` | The outcome is uncertain: rollback could not be fully verified, or mutation began and something failed afterward with rollback no longer appropriate (boot selection, golden recovery, consequential configuration, or a journal that could not be durably written). | The owner, immediately, using the printed exact commands. Never looped or retried automatically. |
 
 `--check` performs no mutation and never touches the journal; only
 `--execute` has an outcome to track.
 
+**Whether mutation has begun is tracked by its own variable
+(`mutation_began`), independently of `rollback_needed`**, which legitimately
+gets cleared once a good switch makes rolling back inappropriate. This is a
+structural guarantee, not a remembered special case at each call site: once
+`mutation_began=1`, `on_exit`'s own control flow makes
+`rejected_before_mutation` unreachable for the rest of that run, by
+construction — a later check (boot selection, golden recovery, consequential
+configuration) can fail and correctly land on `recovery_required`, without
+every call site needing to remember to set that outcome explicitly.
+
 ### The deployment journal
 
 A small, private (`0700`), append-only, tab-separated file at
-`$HOME/.local/state/helix/isolated-deploy/journal`: one line per terminal
-outcome (timestamp, commit, candidate closure, previous closure, previous
-profile, phase, outcome). It contains store paths and a commit hash —
-no secrets, no tokens, no credentials.
+`$HOME/.local/state/helix/isolated-deploy/journal`: one line per recorded
+phase (timestamp, commit, candidate closure, previous closure, previous
+profile, phase, outcome). It contains store paths and a commit hash — no
+secrets, no tokens, no credentials. **A normal `--execute` run writes two
+lines, not one:** a non-terminal `switch started` line immediately before
+the first mutating activation command, and a terminal `exit <outcome>` line
+from `on_exit`.
 
-Its only purpose is **discoverability of an interrupted transaction**, not
+Its purpose is **discoverability of an interrupted transaction**, not
 automation: nothing in this script ever reads the journal to decide what to
-do next. A non-terminal `switch started` line is written immediately before
-the first mutating activation command (`switch-to-configuration test`), not
-only at exit — a run killed outright (`SIGKILL`, power loss) during or
-after that point never reaches its own `EXIT` trap, so this line, not a
-stale success from a previous run, is what the next invocation finds. The
-*next* invocation of `--execute` checks the last line's
-outcome before doing anything else; if it is not one of
-`verified_success` / `verified_rollback` / `rejected_before_mutation` (which
-includes "no entry at all," correctly treated as resolved), it refuses to
-start and prints the exact commands to inspect the real system state,
-followed by the exact `mv` command to archive the journal once reviewed.
-This is deliberately not a flag or a "resume" mode — acknowledging an
-interrupted transaction is a manual act, matching
+do next. The `switch started` line exists specifically because a run killed
+outright (`SIGKILL`, power loss) during or after that point never reaches
+its own `EXIT` trap — so that non-terminal line, not a stale success from a
+previous run, is what the next invocation finds. The *next* invocation of
+`--execute` checks the last line's outcome before doing anything else, and
+now distinguishes several unsafe conditions rather than only "resolved" vs.
+"not resolved":
+
+- **Genuinely absent** (no file, or the owner archived it) — safe, treated
+  as resolved.
+- **Unreadable** (permission denied, or the read itself failed) — blocks.
+- **Empty** (the file exists but has no content, or its last line is blank)
+  — blocks; this could itself be the symptom of a write interrupted at the
+  worst possible moment.
+- **Malformed** (the last line does not have exactly seven tab-separated
+  fields) — blocks.
+- **A real but non-terminal or unrecognised outcome** (`started`,
+  `recovery_required`, or garbage) — blocks.
+- **A real, resolved terminal outcome** (`verified_success`,
+  `verified_rollback`, `rejected_before_mutation`) — safe.
+
+Each blocking case prints a tailored message, then the exact commands to
+inspect the real system state, then the exact `mv` command to archive the
+journal once reviewed. This is deliberately not a flag or a "resume" mode —
+acknowledging an interrupted transaction is a manual act, matching
 `docs/survivability-contract.md`'s "no autonomous disk, credential or
 filesystem changes."
 
+**Write durability and its limits.** `journal_write` `fsync`s the journal
+file after every append (`sync -- "$file"`), so a line that matters for
+crash discoverability is not left sitting in a page-cache buffer under an
+ordinary process kill. This does **not**, and cannot, guarantee survival of
+a genuine physical power loss: storage whose own write cache lacks
+power-loss protection can still lose a write after `fsync` returns success,
+and a crash in the narrow window between the `printf` and the `sync` call
+is not covered either. The `fsync` narrows the exposure; it does not close
+it. **A failed terminal journal write is itself treated as consequential**:
+`on_exit` checks `journal_write`'s own exit status, and if it fails (for
+example, the exact disk exhaustion this PR hardens against, now striking the
+journal itself), the script prints a CRITICAL message naming the outcome it
+computed but could not record, and forces its own exit code nonzero — it
+never reports success, or exits `0`, on the strength of a write that did not
+happen. Rollback (if one was already warranted) is attempted and verified
+*before* this check, so a journal failure can never suppress a necessary
+rollback or the cleanup that follows it.
+
 ## Work package B — bounded hardening (what changed and why)
 
-### Capacity preflight, before build and again before activation
+### Capacity preflight, before validation, before build and before activation
 
-`check_capacity`/`preflight_capacity` in `scripts/helix-deploy-isolated.sh`
-check available bytes (always) and inodes (where the filesystem reports
-them) on `/`, `/nix/store`, `$HOME` (skipped if it shares a mountpoint with
-`/`, to avoid a redundant duplicate check), and `/boot`. Floors are fixed,
-conservative numbers, not a figure computed from the specific build:
+`check_capacity`/`preflight_capacity` check available bytes (always) and
+inodes (where the filesystem reports them) on `/`, `/nix/store`, `$HOME`,
+the actual build temporary filesystem (`${TMPDIR:-/tmp}`), and `/boot`.
+`$HOME` and the build-tmp filesystem are skipped only when they share a
+mountpoint with `/` (avoiding a redundant duplicate check); `/boot` is
+different — **it must resolve to a genuinely distinct mountpoint from `/`,
+or the preflight refuses outright**, rather than silently measuring root's
+free space under the ESP's name because the ESP happened not to be mounted.
+Floors are fixed, conservative numbers, not a figure computed from the
+specific build:
 
-- 8 GiB on `/` and `/nix/store` reuses the exact floor
-  `scripts/reinstall/preflight.sh` already treats as unsafe for a build,
-  rather than maintaining two different numbers for the same judgment.
+- 8 GiB on `/`, `/nix/store` and the build temporary filesystem reuses the
+  exact floor `scripts/reinstall/preflight.sh` already treats as unsafe for
+  a build, rather than maintaining several different numbers for the same
+  judgment.
 - 1 GiB on `$HOME` generously covers the home-generated-configuration
   writers Helix owns (Ghostty, git credentials), each a few kilobytes.
 - 256 MiB on the ESP covers one more kernel+initrd pair, consistent with
@@ -159,16 +231,18 @@ conservative numbers, not a figure computed from the specific build:
   skipped, never as a failure.
 
 A `df` that cannot be measured (wrong output, missing filesystem) fails
-closed — refuses activation — rather than assuming capacity is fine.
+closed — refuses activation — rather than assuming capacity is fine. The
+preflight now runs three times: before the (potentially expensive)
+validation gate, before the build, and again immediately before activation.
 Honestly reported limitation: these are fixed floors reused from existing
 project precedent, not dynamically derived from the actual candidate's
 closure-size delta; the issue's phrase "measured requirements" is satisfied
 only to the extent that the floors are measured *disk state*, not a
 per-build requirement computed from the diff.
 
-### Post-switch verification, false-green detection, and the boot default
+### Post-switch verification and false-green detection
 
-After `switch-to-configuration switch` returns, the script now:
+After `switch-to-configuration switch` returns, the script:
 
 1. Re-reads `/run/current-system` and the selected profile and confirms
    both equal the candidate — catching a `switch` that exits `0` without
@@ -177,31 +251,110 @@ After `switch-to-configuration switch` returns, the script now:
    "false-green activation" (exit `0`, but the resulting runtime is
    unhealthy) is caught here, independent of `switch-to-configuration`'s
    own exit status.
-3. Only once both pass does `rollback_needed` clear. Rollback protection
-   stays active through the entire window above, exactly as the issue
-   asks; a failure at either step rolls back, verified (see below).
-4. Separately, `check_effective_default` queries `bootctl status` and
-   confirms the default entry's `options:` line references the candidate's
-   own closure (`init=$candidate/init`). **This check does not clear or
-   gate `rollback_needed`.** By the time it runs, the running system is
-   already confirmed correct and healthy (step 2); an ambiguous boot
-   *pointer* does not mean the running *system* is wrong, and
-   `docs/boot-menu.md`'s own prior investigation establishes that the fix
-   for a stale/ambiguous default is always `bootctl set-default`, never a
-   system rollback — rolling back here would discard a good switch to
-   "fix" an unrelated EFI variable. A failure here is reported as
-   `recovery_required` with the exact attended commands, and the script
-   stops; it never corrects the EFI variable itself, per the issue's
-   explicit "no automatic EFI variable correction."
+3. Only once both pass does `rollback_needed` clear (while `mutation_began`
+   stays `1` for the rest of the run). Rollback protection stays active
+   through the entire window above; a failure at either step rolls back,
+   verified (see below).
 
-   Honest note on interpretation: the issue's wording ("keep rollback
-   protection active until final post-switch verification: ... effective
-   boot default and protected recovery readiness as a separate attended
-   deployment check") admits a second reading where the boot-default check
-   is *also* meant to gate rollback. This PR deliberately chose the
-   non-rollback-triggering reading, for the reason above. If the owner
-   intended the other reading, that is a small, easily-revisited change to
-   where `rollback_needed=0` is set relative to `check_effective_default`.
+### Boot selection: three independent checks, never auto-corrected
+
+`check_boot_selection` is the direct response to item 1 of the follow-up
+review, and reproduces the actual generation-84 incident rather than a
+simplified stand-in:
+
+1. **loader.conf's own declared default, read directly.** `sudo cat
+   /boot/loader/loader.conf` and its named entry
+   (`/boot/loader/entries/<id>.conf`) are read without going through
+   `bootctl`'s own interpretation. Checking the entry's `init=` alone is
+   **not enough**: the actual generation-84 incident was production and a
+   named candidate profile referencing the *identical* closure, where
+   loader.conf resolved to the named profile's own bracketed title
+   (`NixOS [helix-candidate-2611]`), not production's plain `NixOS` entry,
+   even though both entries' `init=` pointed at the same closure. The
+   check reads the entry's `title` as well as its `options`, and treats a
+   bracketed title as the documented collision regardless of whether the
+   closure happens to match — reproduced exactly in
+   `scripts/test-helix-deploy-safety.sh`.
+2. **The EFI-effective default, independent of loader.conf.** `sudo
+   bootctl status`'s "Default Boot Loader Entry" stanza is parsed
+   separately and compared against the same candidate; a disagreement
+   between this and loader.conf is a stale EFI override.
+3. **Whether a persistent override exists at all, even one that currently
+   resolves correctly.** The authoritative signal is `efivarfs` itself
+   (`find /sys/firmware/efi/efivars -name 'LoaderEntryDefault-*'`), not an
+   inference from `bootctl`'s prose. Per `loader.conf(5)`, such an override
+   "does not expire" and silently outlives this deployment, exactly as
+   documented in `docs/boot-menu.md`'s own account of the Zokor incident —
+   so it is flagged even when it is not currently causing any visible
+   problem, because claiming full success while a known, documented hazard
+   remains outstanding would overstate the evidence.
+
+All three failure modes print the exact attended `bootctl` commands and
+**never modify an EFI variable themselves** — the attended-only correction
+policy from the original issue is retained exactly. This check is
+non-rollback-triggering in the success path (see "a judgment call," below)
+but **is** part of rollback verification (see next section) — a failure
+here, in either path, yields `recovery_required`/an unverified rollback,
+never a silent pass.
+
+Honest note on interpretation, carried over from the first draft: the
+issue's wording for the success path ("keep rollback protection active
+until final post-switch verification: ... effective boot default ... as a
+separate attended deployment check") admits a reading where the boot
+default also gates rollback there. This PR keeps the non-rollback-triggering
+design for the *success* path specifically: by the time it runs, the running
+system is already confirmed correct and healthy, and `docs/boot-menu.md`'s
+own prior investigation establishes that the fix for a stale default is
+always `bootctl set-default`, never a system rollback — rolling back a
+healthy candidate would not fix an unrelated EFI variable. For *rollback*
+verification, the review's instruction is unambiguous ("verify effective
+boot selection as well as running/selected identity and runtime health"),
+and this PR implements that directly: an unverifiable boot default after a
+restore now produces `recovery_required`, not a false `verified_rollback`.
+
+### Golden recovery readiness: a deployment-acceptance check, not a runtime one
+
+`check_golden_recovery` runs
+`helix-golden-recovery-status --verify-boot-entry` (already a separate,
+read-only, privileged reporting tool — see `system/golden-recovery.nix`'s
+own comment: "deliberately not part of `helix-health --check`") against the
+candidate (success path) or the restored previous generation (rollback
+path). This is new in this PR and answers the review directly:
+golden being degraded does not mean the candidate or restored system is
+itself unhealthy, so it stays out of the NAS-independent runtime gate,
+exactly as `docs/survivability-contract.md`'s recovery-readiness plane
+requires — but it **is** now a deployment-acceptance requirement: a
+degraded golden baseline can no longer be silently carried forward as part
+of an otherwise "successful" deployment or a "verified" rollback.
+
+### Consequential configuration: the actual effect, not just a unit result
+
+`check_consequential_configuration` is the direct response to item 4. It
+checks, for `helix-ghostty-config.service` and
+`helix-git-credential-helper.service`:
+
+- The unit's own recorded `systemctl ... show -p Result` (the correct
+  signal for a `Type=oneshot` unit, whose `is-active` state is `inactive`
+  after a successful run, not `active` — using `is-active` here would be a
+  silent false negative).
+- The **actual file the writer was supposed to produce**, compared against
+  its generated source with `cmp`. This is the stronger of the two checks:
+  a unit can report success while the deployed content does not actually
+  match if something unexpected intervenes, and a writer that fails while
+  *preserving an older valid file* (exactly what the Ghostty atomic-write
+  fix now guarantees never silently corrupts) must still be caught here,
+  because the old content no longer matches the new generated source. This
+  is exercised directly in `scripts/test-helix-deploy-safety.sh`: a
+  "successful" unit result with stale deployed content still fails the
+  check.
+
+This check is deliberately **not** folded into `helix-health.sh`'s
+`criticalUserUnits`: the ordinary runtime gate stays general-purpose and
+feature-agnostic (any feature's health already drops out when its module is
+disabled, per that file's own comment), rather than growing a hardcoded list
+of deployment-specific writer units. It is gracefully skipped (not failed)
+when no user session is available, mirroring `helix-health.sh`'s own
+`systemctl --user show-environment` fallback.
 
 ### Verified rollback
 
@@ -209,139 +362,305 @@ After `switch-to-configuration switch` returns, the script now:
 **independently confirms each step** rather than trusting its exit code:
 the profile set, the switch, then re-reading both `/run/current-system`
 *and* `/nix/var/nix/profiles/system` against the protected previous
-closure (not just one of the two — a profile pointer and a running system
-can diverge independently), then re-running that generation's own
-`helix-health --check`. Only once all of these pass is the outcome
-`verified_rollback`. Each failure mode (profile set failed, switch failed,
-selected/running mismatch, unhealthy) prints its own specific attended
-recovery commands rather than one generic message, so the operator knows
-which step actually needs attention. An expired `sudo -n` credential fails
-immediately (never prompts) and is caught by the first step. Any failure
-yields `recovery_required`, with no retry loop, no broadened privilege, no
+closure, then that generation's own `helix-health --check`, then (new in
+this revision) `check_boot_selection` and `check_golden_recovery` against
+the restored previous generation. Only once all of these pass is the
+outcome `verified_rollback`. Each failure mode prints its own specific
+attended recovery commands rather than one generic message. An expired
+`sudo -n` credential fails immediately (never prompts) and is caught by the
+first step. **Any unverified recovery condition — including boot selection
+or golden recovery, not only identity and health — yields
+`recovery_required`**, with no retry loop, no broadened privilege, no
 autonomous reboot.
 
 ### Testability refactor
 
 All of the above is implemented as pure, parameterised functions
-(`check_capacity`, `preflight_capacity`, `check_effective_default`,
+(`check_capacity`, `preflight_capacity`, `check_boot_selection`,
+`check_golden_recovery`, `check_consequential_configuration`,
 `journal_write`, `journal_last_outcome`, `journal_is_resolved`,
 `verified_rollback_restore`) defined before `main()`. The script's
 imperative body (argument parsing, the real origin allow-list check, the
-real fetch, build and activation) now lives inside `main()`, called only
-when the file is executed directly (`[[ ${BASH_SOURCE[0]} == "$0" ]]`), not
-when sourced. This lets `scripts/test-helix-deploy-safety.sh` source the
-real file and call the real functions with mocked `df`/`sudo`/`bootctl` on
-`PATH`, without needing a real git remote (the origin allow-list is
-intentionally not weakened for testability), a real build, or real `sudo`.
+real fetch, build and activation) lives inside `main()`, called only when
+the file is executed directly (`[[ ${BASH_SOURCE[0]} == "$0" ]]`), not when
+sourced. This lets `scripts/test-helix-deploy-safety.sh` source the real
+file and call the real functions with mocked `df`/`sudo`/`bootctl`/
+`systemctl`/`cmp` on `PATH`, without needing a real git remote, a real
+build, or real `sudo`. `scripts/test-helix-deploy-integration.sh`, new in
+this revision, goes further and drives `main()` itself — see Work Package
+C.
 
 ## Work package C — adversarial qualification
 
-| Scenario | Fixture | Mechanism |
-| --- | --- | --- |
-| Low bytes before build/activation | `test-helix-deploy-safety.sh` | Mocked `df` |
-| Low inodes | same | Mocked `df` |
-| Filesystem with no inode accounting (ESP) | same | Mocked `df` reporting `itotal=0` |
-| Unmeasurable filesystem (fails closed) | same | Mocked `df` exiting nonzero |
-| Boot default matches candidate | same | Mocked `sudo bootctl status` |
-| Documented default-selection collision | same | Mocked `sudo bootctl status` returning a bracketed named-profile title |
-| `bootctl` unavailable | same | Mocked `sudo` exiting nonzero |
-| Verified rollback (clean) | same | Mocked `sudo`, a real stub `switch-to-configuration`/`helix-health` tree |
-| Rollback's own `switch-to-configuration` fails | same | Stub exits nonzero |
-| Expired sudo credential during rollback | same | Mocked `sudo -n` exits nonzero outright |
-| Interrupted/non-terminal transaction is discoverable | same | Direct journal-file manipulation |
-| Zero-byte/partial writer output never corrupts the live file | `test-helix-ghostty-config.sh` | Mocked `cp` truncates its target then fails, proving the target was always the temp file |
-| Writer success path, repeated runs, local edits preserved, backup-once semantics | same | Real `coreutils` against disposable directories |
-| Origin allow-list refusal before any fetch/worktree/sudo | `test-helix-deploy-isolated.sh` (pre-existing, unchanged) | Real git, untrusted remote |
-| Real package builds (catches Nix-level packaging mistakes) | `tests/isolated-deploy-package.nix`, `tests/ghostty-config-package.nix` | `nix-build` of just the small wrapper, not the full system |
+### Unit-level fixtures (`scripts/test-helix-deploy-safety.sh`)
 
-All of the above run as part of `scripts/check.sh --quick` (added to
-`scripts/checks/static.sh`'s fixture list) and therefore on every push/PR
-via `.github/workflows/ci.yml`, plus their own targeted, path-filtered
-workflows (`isolated-deploy-check.yml`, extended; the new
-`ghostty-config-check.yml`) that additionally build the real installed
-commands. None of these fixtures touch a real filesystem at capacity, a
-real ESP, or real `sudo` — they mock exactly the boundary that would
-otherwise require inducing real ENOSPC or activation failure on the host,
-per the issue's explicit prohibition on doing that for real.
+| Scenario | Mechanism |
+| --- | --- |
+| Low bytes/inodes before validation, build or activation | Mocked `df` |
+| The ESP reports no inode accounting (FAT32) | Mocked `df` reporting `itotal=0` |
+| The ESP is not an independently mounted filesystem | Mocked `df --output=target` reporting the same target as `/` |
+| The build temporary filesystem is checked when distinct from `/` | Mocked `df` |
+| Unmeasurable mount identity or capacity (fails closed) | Mocked `df` exiting nonzero |
+| Boot default matches the candidate | Mocked `sudo cat`/`bootctl`/`find` |
+| The actual generation-84 same-closure, bracketed-title collision | Mocked `sudo cat` returning a bracketed named-profile title with a *matching* `init=` |
+| A genuinely different closure selected (the simpler collision variant) | Mocked `sudo cat` returning a mismatched `init=` |
+| Stale EFI override (loader.conf and `bootctl status` disagree) | Mocked `sudo cat`/`bootctl` |
+| Persistent EFI override present but currently correct | Mocked `sudo find` returning a `LoaderEntryDefault-*` path |
+| `bootctl`/loader.conf unavailable | Mocked `sudo` exiting nonzero |
+| Golden recovery pass/fail/missing tool | Stub `helix-golden-recovery-status` |
+| Consequential configuration: unit success+content match, no user session, unit failure, unit success+stale content, credential helper mismatch | Mocked `systemctl`, real disposable files, mocked `cmp` |
+| Verified rollback (clean, including boot selection and golden recovery) | Mocked `sudo`, stub `switch-to-configuration`/`helix-health`/`helix-golden-recovery-status` |
+| Rollback's own `switch-to-configuration` fails; expired sudo credential; identity/health fine but boot selection is not | Stub exit codes |
+| Journal: absent, non-terminal, unreadable, empty, malformed; write failure to a nonexistent directory | Direct journal-file manipulation |
+| Structural guard: the `switch started` journal line precedes the first mutating command; `mutation_began` is set once and never cleared | Source inspection of the real file (a narrow, explicit exception to "not source-grep assertions" — used only to pin an ordering invariant, never as a substitute for the integration fixtures below) |
+| Zero-byte/partial writer output never corrupts the live file; symlink destinations are replaced, not followed; directory destinations are refused; orphaned temp files are cleaned up | `scripts/test-helix-ghostty-config.sh`, mocked `cp` |
+| Origin allow-list refusal before any fetch/worktree/sudo | `scripts/test-helix-deploy-isolated.sh` (pre-existing, unchanged) |
+| Real package builds (catches Nix-level packaging mistakes) | `tests/isolated-deploy-package.nix`, `tests/ghostty-config-package.nix` |
 
-**What these fixtures do not and cannot prove:** a simulated interruption
-(a mocked command returning nonzero, or a manually truncated journal) is
-not proof of behavior under a real power loss or `SIGKILL` at an arbitrary
-instruction boundary. The fixtures prove the *logic* is correct given the
-failure modes they inject; they do not prove, and do not claim to prove,
-that a real interruption always lands on one of those exact boundaries.
+### Integration fixtures (`scripts/test-helix-deploy-integration.sh`)
+
+The review's strongest correction: unit fixtures exercise helper functions
+in isolation, not `main()`'s real control flow and real `EXIT`/`INT`/`TERM`
+traps. This new fixture drives the actual script, as a real subprocess,
+inside a fully isolated, mocked environment:
+
+- **The origin allow-list is never touched or weakened.** Every fixture
+  checkout really has `origin=https://github.com/tristanmcmahon/nixos-helix.git`,
+  exactly as the allow-list requires. The fetch itself is redirected to a
+  disposable local bare repository using git's own `url.<base>.insteadOf`
+  mechanism (a standard git feature, configured only in a scratch, isolated
+  `HOME`'s `.gitconfig` — the production script has no awareness this
+  redirection exists). `git remote get-url` deliberately *expands*
+  `insteadOf` when displaying a URL (documented in `git-remote(1)`), which
+  would otherwise leak the redirect into the exact string the allow-list
+  compares against; a narrow wrapper intercepts only that one subcommand
+  (rewriting it to the equivalent `config --get`, which does not expand),
+  leaving every other git operation, including the real fetch, untouched.
+- `sudo`, `nix-build`, `nvd`, `systemctl`, `cmp` and `df` are mocked on
+  `PATH`; `/run/current-system` / `/nix/var/nix/profiles/system` identity
+  is mocked via `readlink` (the script only ever resolves these paths and
+  passes the result elsewhere — it never writes to them directly). No real
+  root, build, ESP or EFI variable is used or required anywhere.
+- `/etc/helix/ghostty/config.ghostty` is the one real, root-owned absolute
+  path `check_consequential_configuration` reads by default on an actual
+  Helix host — not something a non-root test can write, and not a reason to
+  add a test-only override to the production script. `bwrap` (already this
+  project's established technique for exercising real absolute paths
+  without root or real mutation — see the 26.11 bootloader builder
+  qualification) binds fixture content over just that one path; everything
+  else is a real, read-only view of the host, with the fixture's own
+  scratch directory re-exposed read-write on top of it. `shell.nix` now
+  includes `bubblewrap` for this.
+
+Scenarios covered, each asserting command ordering (via line-position in
+the captured transcript), observed effects (journal content, which system
+is "running"/"selected" afterward), exit codes and recorded outcomes:
+
+| Scenario | What it proves |
+| --- | --- |
+| Successful deployment | Full build→activate→verify sequence in the right order; exactly two journal lines; `verified_success` |
+| Capacity gate before validation | Refuses before any fetch; `rejected_before_mutation` |
+| Capacity gate immediately before activation | Refuses after the build but before test-activation; `rejected_before_mutation` |
+| Failed test activation | Triggers verified rollback; running system restored |
+| Failed registration | Triggers verified rollback after test-activation already passed |
+| False-green final switch | `switch-to-configuration` exits `0` without actually moving selection; caught by the post-switch identity check, not trusted from the exit code; verified rollback |
+| Configuration output failure | `recovery_required`, not a rollback — the running system is otherwise fine |
+| Stale EFI override | `recovery_required`, not a rollback |
+| The actual generation-84 same-closure collision | `recovery_required`, not a silent pass |
+| Failed rollback verification | `recovery_required`, with the exact attended commands, after both the candidate and the rollback itself fail |
+| Journal write failure | Forces a nonzero exit and the CRITICAL message even though the deployment itself would otherwise have succeeded; the journal's last line stays `started`, never gains a false terminal line |
+| Malformed journal | Blocks the next run before any fetch |
+| Interrupted transaction discovery | A real `SIGKILL` (inside an isolated PID namespace, so the signal reliably reaches the whole sandboxed process tree) leaves `started` as the journal's last line; the next invocation refuses to start; archiving the journal and retrying then succeeds normally |
+
+All of the above (unit and integration) run as part of
+`scripts/check.sh --quick` (added to `scripts/checks/static.sh`'s fixture
+list) and therefore on every push/PR via `.github/workflows/ci.yml`, plus
+their own targeted, path-filtered workflows (`isolated-deploy-check.yml`,
+extended; `ghostty-config-check.yml`) that additionally build the real
+installed commands.
+
+**What these fixtures do not and cannot prove:** a mocked command returning
+nonzero, a manually truncated journal, or even a real `SIGKILL` of the test
+subprocess is not proof of behavior under a real power loss at an arbitrary
+hardware instruction boundary. These are three different things, kept
+distinct on purpose:
+
+- **Catchable interruption** (`Ctrl-C`/`SIGINT`) still runs the `EXIT` trap
+  normally (`trap 'exit 130' INT` calls `exit`, which always runs the
+  `EXIT` trap) — it is *not* a test of the interrupted-transaction
+  discovery mechanism at all, since a terminal journal line still gets
+  written. An earlier draft of this document incorrectly suggested using
+  `Ctrl-C` for that purpose; corrected below.
+- **Uncatchable termination** (`SIGKILL`, what the integration fixture
+  actually exercises) genuinely bypasses the `EXIT` trap and is the right
+  tool for testing discovery of a non-terminal journal line.
+- **Real physical power loss** is neither of the above: it can also lose
+  writes that already returned success from `fsync`, depending on the
+  storage's own write-cache behavior. Nothing in this engagement claims to
+  have tested this, and nothing short of an actual, attended power-loss
+  drill on real hardware could.
 
 ## Self-review (adversarial, before handoff)
 
-A high-effort adversarial review of this diff found and fixed, in order of
-severity:
+### First round (before the follow-up review)
 
-- The journal never wrote a non-terminal entry before mutation began, so a
-  `SIGKILL`/power-loss during activation would leave the *previous* run's
-  already-resolved line as the last one — the opposite of "discoverable."
-  Fixed by writing `switch started` immediately before the first mutating
-  command; guarded by a structural test asserting that ordering.
-- `verified_rollback_restore` checked only `/run/current-system`, not the
-  selected profile, so a rollback could be reported verified while the
-  *next* boot would still select the wrong generation. Fixed to check both,
-  and to give each failing step its own specific diagnostic.
-- `on_exit`'s own journal write was unguarded under the script's `set -e`;
-  a journal write failing under disk exhaustion (the exact incident class
-  this PR hardens against) would have skipped worktree/scratch cleanup.
-  Fixed with an explicit `|| true`.
-- The two new GitHub Actions workflows invoked the new test scripts as
-  `./scripts/....sh`, but those files are intentionally non-executable
-  (matching `scripts/test-helix-health.sh`'s convention) and are run via
-  `bash scripts/...sh` everywhere else, including `check.sh`. The `./`
-  invocation would have failed with "Permission denied" in CI specifically,
-  while passing locally. Fixed to use `bash` consistently.
-- The Ghostty writer's `.pre-nixos` backup copy still wrote directly onto
-  its destination (`cp -p`) two lines below the `atomic_install` helper
-  written specifically to close that exact hazard. Fixed to use the same
-  helper.
-- Reviewed and dismissed as not a real issue: a claim that
-  `check_effective_default`'s `[[ $options == *"init=$candidate/init"* ]]`
-  treats glob metacharacters in `$candidate` as wildcards. Verified
-  directly (`bash`'s own documented behavior: quoting part of a `[[ ]]`
-  pattern forces that part to match literally) — the quoting already in
-  place is correct, and Nix store paths cannot contain glob metacharacters
-  regardless.
+A high-effort adversarial review of the first draft found and fixed, in
+order of severity: the journal not writing a non-terminal entry before
+mutation began (fixed by the `switch started` line, now guarded by a
+structural test); `verified_rollback_restore` checking only
+`/run/current-system`, not the selected profile (fixed to check both, with
+per-step diagnostics); `on_exit`'s own journal write being unguarded under
+`set -e` (fixed, later superseded by the stronger handling described
+above); the two CI workflows invoking non-executable test scripts with `./`
+instead of `bash` (fixed); the Ghostty writer's backup copy still being
+non-atomic two lines below the fix for the same hazard (fixed). One claim
+(a glob-metacharacter concern in a `[[ ]]` pattern match) was checked
+directly and dismissed — bash's documented behavior already makes the
+quoted portion literal.
+
+### Second round (implementing this follow-up review)
+
+Building the integration fixture surfaced three additional, real bugs,
+caught by running the real script rather than its helper functions in
+isolation:
+
+- An early `readlink` mock's fallback branch called `command readlink
+  "$@"` to reach the real tool — but `command` only bypasses shell
+  functions/aliases, not another external file of the same name earlier on
+  `PATH`, so it called itself, forever (`bash: warning: shell level (1000)
+  too high` was the symptom). Fixed by capturing the real tool's absolute
+  path before the mock directory was added to `PATH`, exactly as the `git`
+  and `cmp` mocks already did correctly.
+- The real `nix-output-monitor`, if present on the ambient `PATH`, expects
+  `nix-build`'s actual JSON progress protocol on stdin; feeding it this
+  fixture's plain mock output produced the same runaway symptom. Mocked
+  `nom` as a plain passthrough.
+- A single `nix-env` mock control file affected both the registration call
+  (targeting the candidate) and the rollback's own profile-restore call
+  (targeting the previous profile), so a fixture meant to fail only
+  registration also made its own rollback fail. Made the control file
+  path-specific.
+- Backgrounding `run_deploy` (for the journal-write-failure and
+  interrupted-transaction fixtures) runs the function in a subshell; its
+  internal `code=`/`out=` assignments never reach the parent shell, and the
+  function's own final command (`set -e`) always exits `0`, so `wait`
+  could not recover the real exit status. Fixed with an explicit
+  `return "$code"` and by computing `out` in the parent before
+  backgrounding.
+- `kill -KILL` on the backgrounded subshell did not reliably terminate the
+  `bwrap`-sandboxed process tree beneath it (no PID namespace meant the
+  kernel had no "kill everyone in this namespace" trigger). Fixed by adding
+  `--unshare-pid` to the sandbox.
+
+Also corrected directly from the review's own list, beyond new code:
+`check_boot_selection` (renamed from `check_effective_default`) now checks
+the boot entry's `title` as well as its `init=`, specifically to catch the
+same-closure/bracketed-title collision that an `init=`-only check would
+silently pass (see Work Package B); the runbook below was restructured for
+the catchable/uncatchable/power-loss distinction and the journal-line-count
+correction, and the risky exercises it previously bundled in are now a
+separate, explicitly owner-approved section.
 
 Not fixed, left as nits: `check_capacity`'s three `df`-field-measurement
 blocks (avail/itotal/iavail) repeat the same parse-and-validate shape; a
 shared helper would be marginally shorter but was judged not worth the
-churn this late in the change. `check_effective_default` parsing
-`bootctl status` prose instead of structured output was already an
-acknowledged, documented limitation (see below), not a new finding.
+churn. `check_boot_selection` parsing `bootctl status` prose instead of
+structured (`--json`) output remains a deliberate choice to avoid adding a
+`jq` runtime dependency; it is an acknowledged, documented limitation (see
+below), not a new finding.
+
+### Third round (independent review of the completed follow-up)
+
+A fresh independent review of the finished diff, run after the integration
+fixture was already green, found one real bug class across three call
+sites, all genuine but caught before this document's own verification
+claims were finalised:
+
+- `preflight_capacity`'s four `mount_target` calls
+  (`root_target=$(mount_target /)`, and the equivalent for `$HOME`, the
+  build-tmp filesystem and `/boot`) and the post-switch
+  `current=$(readlink -e /run/current-system)` /
+  `selected=$(readlink -e ...)` pair were unguarded command substitutions.
+  Under `set -e`, a failing substitution in a bare assignment statement
+  aborts immediately, before the function's own crafted diagnostic
+  (`'Refusing activation: could not determine the mount identity...'`,
+  `'CRITICAL: switch-to-configuration reported success but...'`) ever
+  prints — confirmed by direct reproduction in a clean subshell. **The
+  existing unit fixture for this exact scenario did not catch it**,
+  because it called `preflight_capacity` as the condition of an `if`
+  statement (via the shared `expect_fail` helper) — and bash exempts a
+  function's *entire* body from `set -e` for as long as that function is
+  itself being used as an `if`/`while`/`until` condition, confirmed
+  directly with a minimal repro. Production's own `main()` calls
+  `preflight_capacity` as a bare statement, with no such exemption, so the
+  fixture had been passing for the wrong reason. Fixed by guarding all four
+  `mount_target` calls and both `readlink` calls with `|| true`, matching
+  the pattern `check_capacity` already used correctly elsewhere in this
+  same file, and by adding a dedicated regression fixture that invokes
+  `preflight_capacity` **bare, in a real subprocess** rather than through
+  `if` — confirmed to actually catch the bug by deliberately reverting the
+  fix and watching the new fixture fail, then restoring it.
+- `on_exit`'s scratch-directory cleanup (`rm -f -- "$scratch/system"`) was
+  also unguarded; a failing `rm` inside the `EXIT` trap itself would abort
+  `on_exit` before its own final `exit "$code"`, silently replacing the
+  deployment's carefully computed outcome code with whatever `rm` happened
+  to return. This specific line predates this PR, but now sits inside the
+  heavily rewritten `on_exit` whose entire purpose is reliably classifying
+  and reporting the outcome, so it was fixed here rather than left as
+  someone else's problem. Guarded with `|| true`, consistent with the
+  adjacent `rmdir` line, which was already guarded this way.
+
+This round is a useful, concrete illustration of the acceptance bar this
+whole document opens with: the bug was never about the *feature* (capacity
+and identity checks) being wrong, only about whether a failure inside them
+could silently discard the diagnostic they existed to produce — exactly the
+gap between "usually works" and "cannot overstate its own evidence."
 
 ## Residual limitations, reported honestly
 
-- `helix-update.sh`/`rebuild.sh` carry the same class of gap (no capacity
-  preflight, less rigorous rollback verification) and were not hardened in
-  this PR — explicit follow-up scope, not a silent omission.
+- `helix-update.sh`/`rebuild.sh` carry the same class of gap and were not
+  hardened in this PR — explicit follow-up scope, and (see Work Package A)
+  a hard blocker for including them in any future autonomy allow-list under
+  issue #160 until they are.
 - Capacity floors are fixed and reused from existing precedent, not
   computed from the specific candidate's closure-size delta.
-- `check_effective_default`'s parsing of `bootctl status`'s
-  `Default Boot Loader Entry:` / `options:` stanza is based on the format
-  already documented and used in `docs/boot-menu.md`, but has only been
-  exercised against mocked output in this engagement, not the real
-  command on Helix — physical qualification below must confirm the real
-  field layout matches.
-- The boot-default check's non-rollback-triggering design is a judgment
-  call on ambiguous wording in the issue; see Work Package B above.
+- `check_boot_selection`'s parsing of `loader.conf`/`bootctl status` text
+  is based on the format already documented and used in
+  `docs/boot-menu.md`, but has only been exercised against mocked output in
+  this engagement, not the real commands on Helix — physical qualification
+  below must confirm the real field layout matches.
+- The boot-selection check's non-rollback-triggering design *for the
+  success path* is a judgment call on ambiguous wording in the issue; see
+  Work Package B. Rollback verification itself now unambiguously includes
+  boot selection and golden recovery, per the follow-up review.
 - Steam's SIGSEGV during Zokor remains unreproduced; its relationship to
   the disk exhaustion is plausible, not proven.
-- The journal proves a transaction is discoverable; it does not and cannot
-  prove anything about the system state at the exact moment of a real,
-  physical interruption, only that the next run will refuse to proceed
-  silently past one.
+- The journal, even with its added durability and validity checks, proves
+  a transaction is discoverable; it cannot prove anything about system
+  state at the exact moment of a real, physical power loss — see the
+  catchable/uncatchable/power-loss distinction above.
+- The integration fixture's `bwrap`/PID-namespace/background-process
+  machinery is itself nontrivial; it was validated by deliberately
+  reproducing and fixing three real bugs during its own construction (see
+  Self-review, second round), but it is new infrastructure in this PR, not
+  a long-proven one.
 
 ## Attended physical qualification runbook (owner-only; not performed here)
 
 Nothing in this engagement activates, reboots, or touches the real ESP/EFI
 variables. The following must be performed on Helix itself, attended, once
-this PR is reviewed — this is the acceptance milestone the issue
-distinguishes from implementation:
+this PR is reviewed and **merged** — this is the acceptance milestone the
+issue distinguishes from implementation. Run the automated gates first,
+exactly as this PR's own verification did:
+
+```bash
+./scripts/dev-shell.sh --run './scripts/check.sh'         # quick gate, includes both fixture suites above
+./scripts/dev-shell.sh --run './scripts/check.sh --full'  # release gate, builds the system closure
+./scripts/dev-shell.sh --run 'nix-build --no-out-link tests/isolated-deploy-package.nix'
+./scripts/dev-shell.sh --run 'nix-build --no-out-link tests/ghostty-config-package.nix'
+```
+
+### Part 1 — ordinary attended qualification
 
 1. **Confirm starting state.**
    ```bash
@@ -355,47 +674,98 @@ distinguishes from implementation:
    helix-deploy-isolated --check
    ls -la "$HOME/.local/state/helix/isolated-deploy/journal" 2>&1 || true
    ```
-3. **Run a real `--execute`** on a reviewed, merged candidate from this
-   branch (after it is actually merged — not from this draft):
+3. **Run a real `--execute`** on a reviewed, merged candidate (not from
+   this draft):
    ```bash
    helix-deploy-isolated --execute
    ```
-   Confirm the capacity preflight messages appear twice (before build,
-   before activation), confirm `Rollback protection stays active...`-class
-   messaging reads sensibly, and confirm the run ends with
-   "Successful isolated deployment" or a clearly printed `recovery_required`
-   with exact next steps — never a silent, ambiguous exit.
-4. **Inspect the journal** and confirm exactly one new line was appended
-   with `outcome=verified_success` (or the correct alternative):
+   Confirm the capacity preflight messages appear three times (before
+   validation, before build, before activation), and confirm the run ends
+   with "Successful isolated deployment" or a clearly printed
+   `recovery_required`/rollback with exact next steps — never a silent,
+   ambiguous exit.
+4. **Inspect the journal and confirm the record count.** A single
+   `--execute` run writes exactly **two** lines, not one: the pre-mutation
+   `started` line, then the terminal outcome line.
    ```bash
-   tail -n1 "$HOME/.local/state/helix/isolated-deploy/journal"
+   tail -n2 "$HOME/.local/state/helix/isolated-deploy/journal"
    ```
-5. **Confirm the effective boot default independently**, matching what
-   the script itself checked:
+5. **Confirm the effective boot default independently**, matching what the
+   script itself checked, and capture the *complete* stanza rather than a
+   fixed line count that might truncate it:
    ```bash
-   sudo bootctl status | grep -A6 'Default Boot Loader Entry'
+   sudo bootctl status | sed -n '/Default Boot Loader Entry:/,/^$/p'
+   sudo cat /boot/loader/loader.conf
+   ls /sys/firmware/efi/efivars/ | grep LoaderEntryDefault || echo 'no persistent override'
    ```
-6. **Exercise the interrupted-transaction gate for real**, once, in a
-   disposable way: start `helix-deploy-isolated --execute`, interrupt it
-   with `Ctrl-C` during the `test-activate` step (before `rollback_needed`
-   would be cleared), then run `helix-deploy-isolated --execute` again
-   immediately and confirm it refuses to start and prints the archive
-   instructions, rather than silently proceeding.
-7. **Exercise a real rollback once**, deliberately, on a candidate chosen
-   to fail its own candidate health check (for example, temporarily point
-   `criticalUnits` at a unit that cannot be active), and confirm the
-   printed "Rollback verified" message, then confirm manually:
+6. **Confirm golden recovery readiness independently:**
    ```bash
-   readlink -e /run/current-system   # must be the previous, protected closure
-   helix-health --check
+   sudo helix-golden-recovery-status --verify-boot-entry
    ```
-8. **Confirm Ghostty's writer behaves identically on the real host** after
+7. **Confirm Ghostty's writer behaves identically on the real host** after
    a normal login (no special action needed — it is a `oneshot` user
-   service): `systemctl --user status helix-ghostty-config.service`, and
-   confirm `~/.config/ghostty/config.ghostty` is present and matches
-   `/etc/helix/ghostty/config.ghostty`.
+   service):
+   ```bash
+   systemctl --user show -p Result --value helix-ghostty-config.service
+   cmp /etc/helix/ghostty/config.ghostty ~/.config/ghostty/config.ghostty
+   ```
 
-Record what actually happened for each step, including negative results,
-in a follow-up to this PR or a new doc — per `docs/survivability-contract.md`,
-a completed build or an agent's interpretation is not itself permission to
-call this deployed or qualified.
+### Part 2 — the interrupted-transaction mechanism, correctly distinguished
+
+Exercising genuine discovery needs an **uncatchable** termination, not
+`Ctrl-C` (which still runs the `EXIT` trap normally and writes a terminal
+journal line — it does not test this mechanism at all, despite an earlier
+draft of this document suggesting otherwise):
+
+```bash
+helix-deploy-isolated --execute &
+pid=$!
+sleep 2   # give it time to reach test-activation and write the "started" line
+tail -n1 "$HOME/.local/state/helix/isolated-deploy/journal"   # confirm it reads "started"
+kill -KILL "$pid"
+helix-deploy-isolated --execute   # must refuse immediately and print archive instructions
+```
+
+Then review the real system state by hand (the commands the refusal message
+itself prints), and only once satisfied, archive and retry:
+
+```bash
+mv "$HOME/.local/state/helix/isolated-deploy/journal" \
+   "$HOME/.local/state/helix/isolated-deploy/journal.reviewed.$(date +%s)"
+helix-deploy-isolated --execute
+```
+
+This proves discovery of an uncatchable termination. It does not, and
+cannot, prove behavior under a real physical power loss (see the residual
+limitations above) — no step in this runbook claims to.
+
+### Part 3 — risky exercises: a separate, explicitly owner-approved plan
+
+**Do not perform the following as part of routine qualification.** Each one
+deliberately degrades or interrupts a real activation on production
+hardware, and each needs its own explicit go-ahead at the time, not a
+standing blanket authorization from this document:
+
+- Deliberately inducing real disk exhaustion to watch the capacity
+  preflight refuse for real (the automated fixtures already prove the logic
+  with mocked `df`; doing this for real risks exactly the cascading
+  failures — Ghostty, git-credential, Steam — this whole PR responds to).
+- Killing a genuinely live activation (mid `switch-to-configuration
+  switch`, not the test-activation step) to observe real rollback — this
+  is a materially different risk than killing during `test`, since `switch`
+  is the step that actually changes the persistent boot selection.
+- Deploying a deliberately unhealthy candidate to exercise a real,
+  non-simulated rollback end to end (the automated fixtures already prove
+  the rollback *logic*; this would be the first time it runs against a
+  real previous generation on real hardware).
+
+If the owner decides any of these is worth doing for real, scope it as its
+own small, explicit plan first: which exact failure, which exact recovery
+commands are ready in advance, and which known-good generation is the
+actual fallback if the automation's own recovery path turns out to be wrong
+— the thing a physical drill is for.
+
+Record what actually happened for every step above, including negative
+results, in a follow-up to this PR or a new doc — per
+`docs/survivability-contract.md`, a completed build or an agent's
+interpretation is not itself permission to call this deployed or qualified.

@@ -73,6 +73,46 @@ fi
   printf 'A failed write corrupted the live configuration: %s\n' "$dest" >&2
   exit 1
 }
+# The orphaned temp file from the failed write must be cleaned up, not left
+# behind in the live config directory.
+shopt -s nullglob dotglob
+leftover=("$(dirname -- "$dest")"/.config.ghostty.*)
+shopt -u nullglob dotglob
+[[ ${#leftover[@]} -eq 0 ]] || {
+  printf 'A failed write left an orphaned temp file behind: %s\n' "${leftover[*]}" >&2
+  exit 1
+}
 rm -rf -- "$mock_bin"
+
+# A destination that is a symlink must be replaced itself (via rename), not
+# followed and written through to whatever it points at.
+elsewhere="$scratch/elsewhere.ghostty"
+printf 'should never be touched\n' > "$elsewhere"
+ln -sf -- "$elsewhere" "$dest"
+printf 'theme = tide\n' > "$scratch/etc/config.ghostty"
+run_writer
+[[ ! -L $dest ]] || { printf 'The symlink destination was not replaced.\n' >&2; exit 1; }
+cmp -s "$scratch/etc/config.ghostty" "$dest"
+[[ $(<"$elsewhere") == 'should never be touched' ]] || {
+  printf 'The writer followed the destination symlink and wrote through it.\n' >&2
+  exit 1
+}
+rm -f -- "$elsewhere"
+
+# A destination that is unexpectedly a directory must be refused outright,
+# never silently moved into (mv's own behaviour for a directory target).
+rm -f -- "$dest"
+mkdir -- "$dest"
+if run_writer 2>/tmp/helix-test-ghostty-err; then
+  printf 'The writer unexpectedly succeeded with a directory at the destination.\n' >&2
+  exit 1
+fi
+grep -Fq 'Refusing to replace a directory' /tmp/helix-test-ghostty-err
+[[ -d $dest && -z $(ls -A "$dest") ]] || {
+  printf 'A directory destination was not left untouched.\n' >&2
+  exit 1
+}
+rm -f /tmp/helix-test-ghostty-err
+rmdir -- "$dest"
 
 printf 'Ghostty configuration writer fixtures passed.\n'
