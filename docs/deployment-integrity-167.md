@@ -877,29 +877,51 @@ exactly as this PR's own verification did:
    helix-health --check
    df -h / /nix/store /boot
    ```
-2. **Dry-run the new gate with `--check`** (no activation, confirms the
+2. **Bootstrap the actual reviewed script — not whatever is currently
+   installed.** The installed `helix-deploy-isolated` reflects whatever
+   commit was last activated on the system, not this PR's own changes,
+   until a full `nixos-rebuild switch` has picked them up — which has not
+   happened and is not authorised by this issue. Fetch this reviewed
+   branch into a disposable worktree purely to obtain the reviewed script
+   *file*, and run that file directly with `bash`. It still operates on
+   the real, canonical checkout (`$HOME/Projects/nixos-helix` by default,
+   via `helix_checkout`) for its own git fetch, worktree and journal
+   state — only the script file being executed comes from the reviewed
+   branch; everything it fetches and would activate is still reviewed
+   `main`, exactly as the installed command would, which is the point:
+   this qualifies the *script's own new behavior* (capacity, boot
+   selection, journal semantics), not an unmerged deployment.
+   ```bash
+   git -C "$HOME/Projects/nixos-helix" fetch origin deployment-integrity-167
+   git -C "$HOME/Projects/nixos-helix" worktree add /tmp/deployment-integrity-167-review \
+     origin/deployment-integrity-167
+   review=/tmp/deployment-integrity-167-review/scripts/helix-deploy-isolated.sh
+   ```
+   Remove the scratch worktree once qualification is complete:
+   `git -C "$HOME/Projects/nixos-helix" worktree remove /tmp/deployment-integrity-167-review`.
+3. **Dry-run the new gate with `--check`** (no activation, confirms the
    quick validation path and that the journal is untouched):
    ```bash
-   helix-deploy-isolated --check
+   bash "$review" --check
    ls -la "$HOME/.local/state/helix/isolated-deploy/journal" 2>&1 || true
    ```
-3. **Run a real `--execute`** on a reviewed, merged candidate (not from
-   this draft):
+4. **Run a real `--execute`** using the same bootstrapped script:
    ```bash
-   helix-deploy-isolated --execute
+   bash "$review" --execute
    ```
-   Confirm the capacity preflight messages appear three times (before
-   validation, before build, before activation), and confirm the run ends
-   with "Successful isolated deployment" or a clearly printed
-   `recovery_required`/rollback with exact next steps — never a silent,
-   ambiguous exit.
-4. **Inspect the journal and confirm the record count.** A single
+   Confirm the capacity preflight messages appear **twice** (before
+   validation and immediately before activation — there is no separate
+   "before build" message; the validation-time check already covers that
+   window), and confirm the run ends with "Successful isolated deployment"
+   or a clearly printed `recovery_required`/rollback with exact next steps
+   — never a silent, ambiguous exit.
+5. **Inspect the journal and confirm the record count.** A single
    `--execute` run writes exactly **two** lines, not one: the pre-mutation
    `started` line, then the terminal outcome line.
    ```bash
    tail -n2 "$HOME/.local/state/helix/isolated-deploy/journal"
    ```
-5. **Confirm the effective boot default independently**, matching what the
+6. **Confirm the effective boot default independently**, matching what the
    script itself checked, and capture the *complete* stanza rather than a
    fixed line count that might truncate it:
    ```bash
@@ -907,11 +929,11 @@ exactly as this PR's own verification did:
    sudo cat /boot/loader/loader.conf
    ls /sys/firmware/efi/efivars/ | grep LoaderEntryDefault || echo 'no persistent override'
    ```
-6. **Confirm golden recovery readiness independently:**
+7. **Confirm golden recovery readiness independently:**
    ```bash
    sudo helix-golden-recovery-status --verify-boot-entry
    ```
-7. **Confirm Ghostty's writer behaves identically on the real host** after
+8. **Confirm Ghostty's writer behaves identically on the real host** after
    a normal login (no special action needed — it is a `oneshot` user
    service):
    ```bash
@@ -919,34 +941,25 @@ exactly as this PR's own verification did:
    cmp /etc/helix/ghostty/config.ghostty ~/.config/ghostty/config.ghostty
    ```
 
-### Part 2 — the interrupted-transaction mechanism, correctly distinguished
+### Part 2 — the interrupted-transaction mechanism: already safely proven, not a routine production exercise
 
 Exercising genuine discovery needs an **uncatchable** termination, not
 `Ctrl-C` (which still runs the `EXIT` trap normally and writes a terminal
 journal line — it does not test this mechanism at all, despite an earlier
-draft of this document suggesting otherwise):
+draft of this document suggesting otherwise). `scripts/test-helix-deploy-
+integration.sh`'s "interrupted transaction discovery" scenario already
+proves this mechanism with a real `SIGKILL`, safely, inside a disposable
+`bwrap` sandbox with every privileged command mocked — that is what
+qualifies the *logic*, and it already ran as part of the automated gates
+above. Repeating it against a real, unsandboxed invocation on production
+is a different, materially riskier exercise: it still runs a real,
+privileged `sudo switch-to-configuration test` against the live system
+before being killed. That belongs in Part 3 below, under its own explicit
+go-ahead, not here as routine qualification.
 
-```bash
-helix-deploy-isolated --execute &
-pid=$!
-sleep 2   # give it time to reach test-activation and write the "started" line
-tail -n1 "$HOME/.local/state/helix/isolated-deploy/journal"   # confirm it reads "started"
-kill -KILL "$pid"
-helix-deploy-isolated --execute   # must refuse immediately and print archive instructions
-```
-
-Then review the real system state by hand (the commands the refusal message
-itself prints), and only once satisfied, archive and retry:
-
-```bash
-mv "$HOME/.local/state/helix/isolated-deploy/journal" \
-   "$HOME/.local/state/helix/isolated-deploy/journal.reviewed.$(date +%s)"
-helix-deploy-isolated --execute
-```
-
-This proves discovery of an uncatchable termination. It does not, and
-cannot, prove behavior under a real physical power loss (see the residual
-limitations above) — no step in this runbook claims to.
+Either way, this proves discovery of an uncatchable termination; it does
+not, and cannot, prove behavior under a real physical power loss (see the
+residual limitations above) — no step in this runbook claims to.
 
 ### Part 3 — risky exercises: a separate, explicitly owner-approved plan
 
@@ -967,6 +980,26 @@ standing blanket authorization from this document:
   non-simulated rollback end to end (the automated fixtures already prove
   the rollback *logic*; this would be the first time it runs against a
   real previous generation on real hardware).
+- Repeating the interrupted-transaction `SIGKILL` exercise (Part 2) against
+  a real, unsandboxed invocation rather than the integration fixture's
+  disposable sandbox: it still runs a real, privileged
+  `sudo switch-to-configuration test` against the live system before being
+  killed.
+  ```bash
+  bash "$review" --execute &
+  pid=$!
+  sleep 2   # give it time to reach test-activation and write the "started" line
+  tail -n1 "$HOME/.local/state/helix/isolated-deploy/journal"   # confirm it reads "started"
+  kill -KILL "$pid"
+  bash "$review" --execute   # must refuse immediately and print archive instructions
+  ```
+  Then review the real system state by hand (the commands the refusal
+  message itself prints), and only once satisfied, archive and retry:
+  ```bash
+  mv "$HOME/.local/state/helix/isolated-deploy/journal" \
+     "$HOME/.local/state/helix/isolated-deploy/journal.reviewed.$(date +%s)"
+  bash "$review" --execute
+  ```
 
 If the owner decides any of these is worth doing for real, scope it as its
 own small, explicit plan first: which exact failure, which exact recovery
