@@ -77,3 +77,15 @@ civilised palette. Verify the default file manager resolves to the patched
 binary on attended activation. No merge or activation before coordinated
 acceptance. The previous system generation restores the package; one-time
 mutable user defaults are not automatically reverted.
+
+### First-tab startup regression (11 December 2026)
+
+The first compiled candidate crashed in activeViewChanged ->
+KUrlNavigator::setUrlEditable during first-tab insertion. The pinned
+DolphinTabWidget::currentTabChanged emits activeViewChanged before calling
+connectNavigators; urlNavigator() returns the not-yet-connected pointer.
+Remove the added activeViewChanged override entirely and retain native
+EditableUrl initialization and per-tab visual-state restoration. Explicit
+mode transitions only touch a connected navigator. Requalify cold startup,
+opening/switching/closing tabs, split view and repeated mode transitions.
+The portal diagnostics from the private bus were not the crashing frame.

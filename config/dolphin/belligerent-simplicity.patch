@@ -31,7 +31,7 @@ diff --git a/src/dolphinmainwindow.cpp b/src/dolphinmainwindow.cpp
 +    auto *navigatorsWidgetAction = new DolphinNavigatorsWidgetAction(this);
      actionCollection()->addAction(QStringLiteral("url_navigators"), navigatorsWidgetAction);
      m_tabWidget = new DolphinTabWidget(navigatorsWidgetAction, this);
-@@ -267,8 +283,109 @@
+@@ -267,8 +283,111 @@
      });
      connect(GeneralSettings::self(), &GeneralSettings::splitViewChanged, this, &DolphinMainWindow::slotSplitViewChanged);
 -    connect(GeneralSettings::self(), &GeneralSettings::tabBarChanged, this, &DolphinMainWindow::slotTabBarChanged);
@@ -136,7 +136,9 @@ diff --git a/src/dolphinmainwindow.cpp b/src/dolphinmainwindow.cpp
 +    updateNavigatorsBackground();
 +    if (m_activeViewContainer) {
 +        if (!expert) {
-+            m_activeViewContainer->urlNavigator()->setUrlEditable(true);
++            if (auto *navigator = m_activeViewContainer->urlNavigator()) {
++                navigator->setUrlEditable(true);
++            }
 +        }
 +        m_activeViewContainer->view()->setFocus();
 +    }
@@ -145,22 +147,7 @@ diff --git a/src/dolphinmainwindow.cpp b/src/dolphinmainwindow.cpp
 +DolphinMainWindow::~DolphinMainWindow()
  {
      // This fixes a crash on Wayland when closing the mainwindow while another dialog is open.
-@@ -1684,7 +1801,11 @@
-     connectViewSignals(viewContainer);
- 
--    m_actionHandler->setCurrentView(viewContainer->view());
--
--    updateHistory();
-+    m_actionHandler->setCurrentView(viewContainer->view());
-+
-+    if (m_helixModeInitialized && !m_helixExpertMode) {
-+        viewContainer->urlNavigator()->setUrlEditable(true);
-+    }
-+
-+    updateHistory();
-     updateFileAndEditActions();
-     updatePasteAction();
-@@ -1785,7 +1906,14 @@
+@@ -1785,7 +1904,14 @@
  void DolphinMainWindow::setupActions()
  {
 -    auto hamburgerMenuAction = KStandardAction::hamburgerMenu(nullptr, nullptr, actionCollection());
