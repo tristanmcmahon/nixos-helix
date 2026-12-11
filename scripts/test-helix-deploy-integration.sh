@@ -382,6 +382,7 @@ run_deploy() {
     --dev /dev \
     --proc /proc \
     --bind "$env_dir" "$env_dir" \
+    --dir /etc/helix \
     --bind "$etc_helix" /etc/helix \
     --unshare-net \
     --unshare-pid \
