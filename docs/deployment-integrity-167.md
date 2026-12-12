@@ -1011,3 +1011,85 @@ Record what actually happened for every step above, including negative
 results, in a follow-up to this PR or a new doc — per
 `docs/survivability-contract.md`, a completed build or an agent's
 interpretation is not itself permission to call this deployed or qualified.
+
+## Physical qualification record (2026-12-12, attended, on Helix itself)
+
+PR #168 (this work package) was merged, then Part 1 of the runbook above was
+performed attended, exactly as written, with the owner physically present and
+operating `sudo` throughout (no TTY was available to the assisting agent, so
+every privileged step — `--execute` itself, `bootctl status`, EFI efivars,
+`helix-golden-recovery-status` — was run directly by the owner; the agent
+prepared each exact command and independently re-verified every result
+afterward from its own non-privileged checks and the owner's raw command
+output, not a summary of it).
+
+**First attempt** (reviewed revision `5500158`, PR #168's merge): refused
+before any mutation —
+```
+scripts/test-helix-deploy-integration.sh: line 419: bwrap: command not found
+```
+A real gap, found only by this attended run, not by CI: `shell.nix` had
+removed `bubblewrap` on the unverified assumption that Helix already provided
+it system-wide. It did not. Fixed in PR #172 (merged), verified under a PATH
+stripped of the assisting agent's own tool-sandbox `bwrap`, simulating a real
+interactive shell.
+
+**Second attempt** (reviewed revision `5eb9c96`, PR #172's merge): switched
+successfully — `readlink -e /run/current-system` changed to the new
+candidate, `helix-health --check` passed — but `check_boot_selection` reported
+a false "stale EFI override", landing the transaction in `recovery_required`.
+Independently diagnosed against the real `bootctl status` output: its
+`source:` line appends a parenthetical partition note
+(`... (on the EFI System Partition)`) that `effective_id` was retaining
+verbatim, so it could never equal `default_id` even when they genuinely
+agreed. Fixed in PR #175 (merged), with a regression fixture reproducing the
+exact physical-host output, confirmed to fail against the unpatched parser
+and pass once fixed. The `recovery_required` journal entry was left
+untouched — no EFI variables were ever modified — until the owner
+independently re-ran and pasted the raw output of all three privileged checks
+below, confirming the real system was already correct and only this
+verification step's own string handling was wrong:
+```
+Default Boot Loader Entry:
+         type: Boot Loader Specification Type #1 (.conf)
+        title: NixOS (Generation 86 NixOS Zokor 26.11.743.3fa8acbc070d (Linux 6.18.66), built on 2026-12-12)
+           id: nixos-7563f48d65f64c91c8030f8ed70886be78030ceabd427195ca69a0482f9703c5.conf
+       source: /boot//loader/entries/nixos-7563f48d65f64c91c8030f8ed70886be78030ceabd427195ca69a0482f9703c5.conf (on the EFI System Partition)
+      options: init=/nix/store/gs3sqic3vzrlh669sr5v4fgsm49yrdi7-nixos-system-helix-26.11.743.3fa8acbc070d/init ...
+```
+(the `options:` init target matches the running system's own closure path,
+cross-checked independently) and
+```
+Golden recovery baseline
+  ...
+Golden recovery readiness: PASS
+```
+with no `LoaderEntryDefault-*`/`LoaderEntryOneShot-*` efivars present. Only
+then was the journal archived (`mv journal journal.reviewed.<timestamp>`,
+contents preserved, not deleted or rewritten), per the owner's explicit
+authorization and the script's own documented acknowledgement procedure.
+
+**Third attempt** (reviewed revision `14570bc`, PR #175's merge): succeeded
+end to end, independently verified afterward:
+- `readlink -e /run/current-system /nix/var/nix/profiles/system` →
+  `/nix/store/2b9p5n8gd17nfhqdjs83qfx1y24w0jrm-nixos-system-helix-26.11.743.3fa8acbc070d`,
+  matching the run's own reported "Current system" exactly.
+- `helix-health --check` → PASS.
+- Journal: exactly two lines for this transaction —
+  `started` then `exit verified_success`, commit `14570bc3`, candidate
+  matching the now-running closure, previous matching what was running
+  immediately before.
+- `check_boot_selection` passed cleanly (no false positive this time).
+- Golden recovery readiness: PASS (shown directly in the run's own output).
+- Consequential configuration, both independently re-checked after the run:
+  `helix-ghostty-config.service` → `success`, with
+  `/etc/helix/ghostty/config.ghostty` and
+  `~/.config/ghostty/config.ghostty` byte-identical; `helix-git-credential-
+  helper.service` → `success`, with the configured helper exactly
+  `!gh auth git-credential`.
+
+No reboot, GC, deliberate failure injection, manual EFI override or privilege
+expansion occurred at any point in this record. Part 2 (the real,
+unsandboxed `SIGKILL` exercise) and Part 3 (risky exercises) were not
+performed and remain owner-only, under their own explicit go-ahead, per the
+runbook above.
