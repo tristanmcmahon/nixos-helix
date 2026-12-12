@@ -257,6 +257,12 @@ for a in "\$@"; do
   [[ \$a == -* ]] && continue
   files+=("\$a")
 done
+if [[ -n \${HELIX_DEBUG_CMP:-} ]]; then
+  printf 'DEBUG cmp args: %s\n' "\$*" >&2
+  printf 'DEBUG files[0]=%s exists=%s content=%q\n' "\${files[0]}" "\$([[ -f \${files[0]} ]] && echo yes || echo no)" "\$(cat -- "\${files[0]}" 2>&1)" >&2
+  printf 'DEBUG files[1]=%s exists=%s content=%q\n' "\${files[1]}" "\$([[ -f \${files[1]} ]] && echo yes || echo no)" "\$(cat -- "\${files[1]}" 2>&1)" >&2
+  printf 'DEBUG XDG_CONFIG_HOME=%s HOME=%s\n' "\${XDG_CONFIG_HOME:-unset}" "\${HOME:-unset}" >&2
+fi
 a=\$(< "\${files[0]}") 2>/dev/null || exit 1
 b=\$(< "\${files[1]}") 2>/dev/null || exit 1
 [[ \$a == "\$b" ]]
@@ -426,6 +432,7 @@ run_deploy() {
     GIT_CONFIG_NOSYSTEM=1 \
     helix_checkout="$checkout" \
     TMPDIR="$env_dir/tmp-unused" \
+    HELIX_DEBUG_CMP=1 \
     bash "$script" "$1" > "$out" 2>&1
   code=$?
   set -e
