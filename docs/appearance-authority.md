@@ -49,7 +49,8 @@ dark canvas. The six regular palettes are dark. GTK retains Breeze Dark as
 its widget theme, not arbitrary palette recolouring. Do not fight KDE's
 asynchronous settings writer. The live 2026-12-12 qualification of #173
 passed all managed checks for six palettes and found GTK 3/4 preference drift
-for Hot Dog Stand; the corrected implementation requires live retest. The portal is not assumed to force applications to
+for Hot Dog Stand. The corrected implementation (#177) passed the live
+seven-palette retest. The portal is not assumed to force applications to
 consume its accent. Native typography remains inherited, not newly managed.
 
 ## Qualification
@@ -69,10 +70,40 @@ Static fixtures exercise all seven contracts, atomic pointer replacement,
 interruption marker, owned drift detection and override handling. Physical
 rendering and portal notifications remain manual acceptance criteria.
 
+## Qualification record — 2026-12-12
+
+- #173 (837c73c): merged and deployed through the isolated deployer.
+  Candidate and final runtime health, effective boot default, golden recovery
+  readiness and consequential configuration checks passed. The previous
+  generation was protected.
+- Live reapply of Oxide: managed appearance checks passed, with the explicit
+  Ghostty Ember override preserved. All six normal palettes passed the
+  first transition sweep. Hot Dog Stand exposed GTK 3/4 preference drift;
+  its KDE and portal checks passed.
+- #177 (2e58e01): merged and deployed with the native preference correction.
+  CI and Greeter Presentation passed; the attended full validation output
+  showed successful closure build and Appearance Authority artifact checks.
+- The second live sweep passed managed appearance checks for **7/7**:
+  Fern, Petrol, Plum, Oxide, Amber, Rosewood and Hot Dog Stand. GTK 3/4,
+  Zed, Steam CSS, KDE colour keys, published contract and pointer, XDG
+  colour scheme and accent all passed. Ghostty remained on its deliberate
+  Ember override. Hot Dog Stand's portal accent was (255, 0, 0), as expected.
+  The sweep restored Oxide. Hot Dog Stand remains a useful high-contrast
+  opt-in diagnostic palette, excluded from random login selection.
+- Remaining acceptance evidence: live deliberate drift/repair, cold-login
+  status, portal change notifications, and individual application rendering
+  (including Ghostty Main and Steam's separate skin application). Fixtures
+  cover drift and repair logic; these are not claims of physical acceptance.
+  Check the next normal login with `helix-theme --check`; no forced logout
+  or reboot is needed solely to complete this record.
+
+The implemented managed-state foundation is operational. No outstanding
+implementation defect is indicated by the seven-palette retest.
+
 ## Deferred
 
 Desktop Prime ordering requires coordination with its separate PR #171;
-do not merge it into this branch or assume an arbitrary startup delay is a
+keep its changes separate and do not assume an arbitrary startup delay is a
 guarantee. A later change should coordinate via a verified login readiness
 signal, not poll continuously. hamTunes, keyboard RGB and Google Chat CSS
 remain optional independent adapters. No per-app font rewrite or Signal
