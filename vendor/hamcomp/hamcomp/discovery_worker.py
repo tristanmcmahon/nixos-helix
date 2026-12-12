@@ -22,7 +22,7 @@ from .paths import DISCOVERY_MOUNT, DISCOVERY_SOURCE
 from .storage import StorageError, _directory
 from .sources import github
 from .local_advice import advise
-from . import research
+from . import research, research_agent
 
 TOPICS = github.DEFAULT_TOPICS
 REPO = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
@@ -30,7 +30,7 @@ MAX_RESPONSE = 1024 * 1024
 MAX_CANDIDATES = 500
 MAX_STATE = 2 * 1024 * 1024
 MAX_ADVICE = 2
-MAX_RESEARCH = 3
+MAX_RESEARCH = 2
 STATE_FILE = "catalogue.json"
 
 
@@ -48,8 +48,10 @@ def fetch_public(url: str, headers: dict[str, str]) -> bytes:
     if (parsed.scheme != "https" or parsed.netloc != "api.github.com"
             or parsed.fragment or not (
                 parsed.path == "/search/repositories" or
-                (re.fullmatch(r"/repos/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/readme", parsed.path)
-                 and not parsed.query))):
+                (re.fullmatch(r"/repos/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/(?:readme|contents)", parsed.path)
+                 and not parsed.query) or
+                (re.fullmatch(r"/repos/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/releases", parsed.path)
+                 and parsed.query == "per_page=3"))):
         raise WorkerError("unexpected discovery URL")
     # Never inherit tokens, proxies or redirects.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
@@ -104,7 +106,7 @@ def save_state(directory: Path, data: dict) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, now=None) -> dict:
+def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, deep_researcher=None, now=None) -> dict:
     """One bounded tick. Injected fetch/adviser are for offline fixture tests."""
     state = load_state(directory)
     entries = state["candidates"]
@@ -127,6 +129,8 @@ def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, 
         if item.updated_at and existing.get("updated_at") != item.updated_at:
             existing.pop("research", None)
             existing.pop("research_attempts", None)
+            existing.pop("investigation", None)
+            existing.pop("investigation_attempts", None)
         entries[key] = {**existing, "repo": item.repo, "note": note,
                         "url": "https://github.com/" + item.repo, "seen": timestamp,
                         "stars": item.stars, "updated_at": item.updated_at}
@@ -141,6 +145,29 @@ def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, 
             if result is not None:
                 item["advice"] = {"model": result.model, "disposition": result.disposition,
                                   "reason": result.reason}
+    # One deeper agent task per tick, before the inexpensive triage. Prioritize
+    # unresolved identities, then enrich previously identified playable games.
+    if deep_researcher is not None:
+        candidates = [v for v in entries.values() if "investigation" not in v
+                      and v.get("investigation_attempts", 0) < 2
+                      and ((v.get("research") or {}).get("kind") in research.PLAYABLE | {"unknown"}
+                           or v.get("research_attempts", 0) >= 2)]
+        candidates.sort(key=lambda v: ((v.get("research") or {}).get("kind") in research.PLAYABLE,
+                                      v.get("investigation_attempts", 0), -(v.get("stars") or 0),
+                                      v["repo"].lower()))
+        if candidates:
+            item = candidates[0]
+            result = deep_researcher(item["repo"])
+            item["investigation_attempts"] = item.get("investigation_attempts", 0) + 1
+            if result:
+                item["investigation"] = {**result, "researched_at": timestamp}
+                identity = result["identity"]
+                if identity["kind"] != "unknown":
+                    item["research"] = {**identity, "model": result["model"],
+                                        "readme_sha256": result["readme_sha256"],
+                                        "evidence_sha256": result["evidence_sha256"],
+                                        "source": item["url"], "researched_at": timestamp}
+            save_state(directory, state)
     if researcher is not None:
         pending = sorted((v for v in entries.values()
                           if "research" not in v and v.get("research_attempts", 0) < 2),
@@ -189,8 +216,11 @@ def main(argv=None) -> int:
                 return 0
             researcher = None
             if args.hamllm:
-                researcher = lambda repo, source: research.investigate(args.hamllm, repo, source, timeout=60)
-            tick(state, researcher=researcher)
+                researcher = lambda repo, source: research.investigate(args.hamllm, repo, source, timeout=25)
+            deep = None
+            if args.hamllm:
+                deep = lambda repo: research_agent.investigate(repo, fetch_public, seconds=95)
+            tick(state, researcher=researcher, deep_researcher=deep)
         return 0
     except (StorageError, WorkerError, github.DiscoveryError, OSError,
             ValueError, TypeError, KeyError) as exc:

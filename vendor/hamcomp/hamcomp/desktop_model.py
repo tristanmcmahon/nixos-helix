@@ -197,12 +197,18 @@ def snapshot(paths) -> Snapshot:
                 if identity.get("kind") not in research.PLAYABLE:
                     continue
                 if not all(isinstance(identity.get(k), str) and identity[k].strip()
-                           for k in ("title", "platform", "summary", "quote", "readme_sha256")):
+                           for k in ("title", "platform", "summary", "quote")) or not (
+                        identity.get("readme_sha256") or identity.get("evidence_sha256")):
                     pending_research += 1
                     continue
                 if ARCADE.search(identity["platform"] + " " + identity["title"]):
                     continue
                 note = identity["summary"] + "\nEvidence: " + identity["quote"]
+                investigation = raw.get("investigation", {})
+                if isinstance(investigation, dict) and isinstance(investigation.get("findings"), list):
+                    for finding in investigation["findings"][:12]:
+                        if isinstance(finding, dict):
+                            note += "\n" + str(finding.get("topic", "")) + ": " + str(finding.get("claim", ""))[:350]
             title = m.name if m else identity["title"]
             score, review_source = _review(reviews, key)
             stars = _number(raw.get("stars"))
