@@ -56,10 +56,18 @@ def atomic_link(path, target):
 def read_contract(source, selected):
     value = json.loads((source / "palette.json").read_text())
     if (value["schemaVersion"] != 1 or value["id"] != selected
-            or value["appearance"] != "dark" or set(value["colors"]) != ROLES
+            or value["appearance"] not in ("dark", "light") or set(value["colors"]) != ROLES
             or not all(isinstance(v, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", v)
                        for v in value["colors"].values())):
         raise ValueError("invalid palette contract")
+    expected_dark = kde_portal_scheme(value["colors"]["surface"]) == 1
+    if value["appearance"] != ("dark" if expected_dark else "light"):
+        raise ValueError("palette appearance disagrees with native classification")
+    for version in ("3.0", "4.0"):
+        gtk = configparser.ConfigParser(interpolation=None)
+        gtk.read_string((source / f"gtk-{version}-settings.ini").read_text())
+        if gtk.getboolean("Settings", "gtk-application-prefer-dark-theme") != expected_dark:
+            raise ValueError(f"GTK {version} preference disagrees with palette")
     css = (source / "palette.css").read_text()
     for role, value_color in value["colors"].items():
         key = re.sub(r"([A-Z])", lambda m: "-" + m[1].lower(), role)
@@ -114,7 +122,7 @@ def kde_portal_scheme(surface):
     return 1 if (11*r + 16*g + 5*b)//32 < 192 else 2
 
 
-def inspect(config, state, themes, settings, live):
+def inspect(config, state, themes, live):
     rows = []
 
     def record(name, status, detail=""):
@@ -130,7 +138,7 @@ def inspect(config, state, themes, settings, live):
             raise ValueError("unknown selection")
         source = themes / selected
         contract = read_contract(source, selected)
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, configparser.Error) as error:
         record("Palette selection/contract", "FAIL", str(error))
         return rows
 
@@ -143,7 +151,7 @@ def inspect(config, state, themes, settings, live):
     try:
         compare("Published palette pointer", current.resolve(strict=True), source.resolve(strict=True))
         compare("Published palette ID", read_contract(current, selected)["id"], selected)
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, configparser.Error) as error:
         record("Published assets", "FAIL", str(error))
 
     def file_match(name, a, b):
@@ -157,11 +165,15 @@ def inspect(config, state, themes, settings, live):
         try:
             expected = configparser.ConfigParser(interpolation=None)
             actual = configparser.ConfigParser(interpolation=None)
-            expected.read_string((settings / f"gtk-{version}-settings.ini").read_text())
+            expected.read_string((source / f"gtk-{version}-settings.ini").read_text())
             actual.read_string((config / f"gtk-{version}/settings.ini").read_text())
             for section in expected.sections():
                 for key, value in expected[section].items():
-                    if actual.get(section, key, fallback=None) != value:
+                    if key == "gtk-application-prefer-dark-theme":
+                        matches = actual.getboolean(section, key, fallback=None) == expected.getboolean(section, key)
+                    else:
+                        matches = actual.get(section, key, fallback=None) == value
+                    if not matches:
                         raise ValueError(f"{section}.{key} differs")
             record(f"GTK {version}", "PASS", "owned settings on disk")
         except (OSError, ValueError, configparser.Error) as error:
@@ -241,8 +253,7 @@ def main():
     p.add_argument("--config", type=pathlib.Path, required=True)
     p.add_argument("--state", type=pathlib.Path, required=True)
     p.add_argument("--themes", type=pathlib.Path, default=pathlib.Path("/etc/helix/themes"))
-    p.add_argument("--settings", type=pathlib.Path, default=pathlib.Path("/etc/helix/theme"))
-    p.add_argument("action", choices=("status", "check", "begin", "publish", "copy"))
+    p.add_argument("action", choices=("status", "check", "begin", "publish", "copy", "preference"))
     p.add_argument("args", nargs="*")
     a = p.parse_args()
     if a.action == "copy":
@@ -250,12 +261,15 @@ def main():
             p.error("copy requires source and destination")
         atomic_text(pathlib.Path(a.args[1]), pathlib.Path(a.args[0]).read_text())
         return 0
-    if a.action in ("begin", "publish"):
+    if a.action in ("begin", "publish", "preference"):
         if len(a.args) != 1 or a.args[0] not in IDS:
             p.error("expected a palette ID")
         selected = a.args[0]
         source = a.themes / selected
-        read_contract(source, selected)
+        contract = read_contract(source, selected)
+        if a.action == "preference":
+            print("prefer-" + contract["appearance"])
+            return 0
         if a.action == "begin":
             atomic_text(a.state / "theme-pending", selected + "\n", 0o600)
             atomic_text(a.state / "theme", selected + "\n", 0o600)
@@ -267,7 +281,7 @@ def main():
         p.error("unexpected arguments")
     live = bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS") and
                 "KDE" in os.environ.get("XDG_CURRENT_DESKTOP", ""))
-    rows = inspect(a.config, a.state, a.themes, a.settings, live)
+    rows = inspect(a.config, a.state, a.themes, live)
     print("HELIX APPEARANCE AUTHORITY")
     for name, status, detail in rows:
         print(f"{name:29} {status:12} {detail}".rstrip())

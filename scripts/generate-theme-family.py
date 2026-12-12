@@ -65,11 +65,14 @@ for key in PALETTES["order"]:
     for role, value in colors.items():
         if not re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
             raise SystemExit(f"invalid color {role} in {key}")
+    # Match KDE's portal and kde-gtk-config qGray(window background) rule.
+    red, green, blue = map(int, rgb(colors["surface"]))
+    dark = (11 * red + 16 * green + 5 * blue) // 32 < 192
     contract = {
         "schemaVersion": 1,
         "id": key,
         "name": theme["name"],
-        "appearance": "dark",
+        "appearance": "dark" if dark else "light",
         "colors": colors,
     }
     (destination / "palette.json").write_text(
@@ -80,11 +83,20 @@ for key in PALETTES["order"]:
         for role, value in sorted(colors.items())
     ) + "}\n"
     (destination / "palette.css").write_text(css, encoding="utf-8")
+    for filename in ("gtk-3.0-settings.ini", "gtk-4.0-settings.ini"):
+        gtk = (SOURCE / filename).read_text(encoding="utf-8")
+        key = "gtk-application-prefer-dark-theme=true"
+        if gtk.count(key) != 1:
+            raise SystemExit(f"missing canonical GTK preference in {filename}")
+        (destination / filename).write_text(
+            gtk.replace(key, "gtk-application-prefer-dark-theme=" + str(dark).lower()),
+            encoding="utf-8",
+        )
     for template in sorted(TEMPLATES.iterdir()):
         name = template.name.replace("HelixGraphite.", f"{scheme}.")
         text = template.read_text(encoding="utf-8")
         (destination / name).write_text(render(text, theme, scheme), encoding="utf-8")
 
-# GTK stays maintained Breeze-Dark for every member of the family.
+# Retain the legacy dark baseline assets for compatibility.
 for filename in ("gtk-3.0-settings.ini", "gtk-4.0-settings.ini"):
     shutil.copy2(SOURCE / filename, OUTPUT / filename)

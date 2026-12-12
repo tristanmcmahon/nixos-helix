@@ -62,7 +62,8 @@ media controls using the Plasma screen locker appearance settings. The
 upstream authentication controls, accessibility and locking/security policy
 remain intact; see the minimal presentation section below. SDDM uses the same artwork
 in canonical Fern and disables its clock; its native login UI is retained. GTK 3/4 use maintained Breeze-Dark, Breeze Dark icons, and the native
-dark preference; no global GTK or Qt environment override is set.
+appearance preference derived from the active palette (dark for regular themes,
+light for Hot Dog Stand); no global GTK or Qt environment override is set.
 
 Ghostty has eight repository-owned profiles, each a palette and a font: Main
 (JetBrains Mono), Moss (Maple Mono), Slate (Iosevka), Ember, Tide, Dusk, Sand
