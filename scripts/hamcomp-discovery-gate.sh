@@ -79,10 +79,17 @@ if [[ $mode == *inference ]]; then
   listeners=$(ss -Hltn 'sport = :11434' | awk '{print $4}')
   [[ -n $listeners ]] || skip "ollama is not listening"
   ! grep -qv '^127\.0\.0\.1:' <<<"$listeners" || skip "ollama is not loopback only"
-  # The owner's own use of the GPU always wins.
-  IFS=', ' read -r gpu_util gpu_mem < <(nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader,nounits) ||
-    skip "cannot read GPU state"
-  ((gpu_util <= max_gpu_util && gpu_mem <= max_gpu_mem)) || skip "GPU in use"
+  # The owner's own use of the GPU always wins. This unit's cgroup has a
+  # closed device policy (PrivateDevices), which applies even to this
+  # privileged command and stops nvidia-smi opening /dev/nvidia*, so the query
+  # runs in its own transient unit. Its output is validated before any
+  # arithmetic: an error message must never be evaluated as a variable name.
+  gpu=$(systemd-run --quiet --wait --pipe --collect nvidia-smi \
+    --query-gpu=utilization.gpu,memory.used --format=csv,noheader,nounits 2>&1 | head -n 1) || true
+  [[ $gpu =~ ^([0-9]{1,3}),\ ([0-9]+)$ ]] || skip "cannot read GPU state (${gpu:-no output})"
+  gpu_util=${BASH_REMATCH[1]}
+  gpu_mem=${BASH_REMATCH[2]}
+  ((gpu_util <= max_gpu_util && gpu_mem <= max_gpu_mem)) || skip "GPU in use (${gpu_util}% / ${gpu_mem} MiB)"
 fi
 
 exit 0
