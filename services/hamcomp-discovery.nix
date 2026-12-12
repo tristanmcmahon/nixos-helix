@@ -21,6 +21,8 @@ let
   inference = if cfg.inference.enable then "yes" else "no";
   python = pkgs.python3;
   hamllm = pkgs.callPackage ../packages/hamllm.nix { };
+  # Same pinned library source as the packaged hamLLM CLI.
+  hamllmSource = ../vendor/hamllm/src;
   nvidiaSmiPath = config.hardware.nvidia.package.bin;
 
   # Immutable reviewed source: a byte copy of vendor/hamcomp (vendor/sources.json
@@ -37,6 +39,7 @@ let
         "discovery_worker.py"
         "local_advice.py"
         "research.py"
+        "research_agent.py"
         "paths.py"
         "storage.py"
         "sources/__init__.py"
@@ -103,7 +106,7 @@ let
     WorkingDirectory = "/var/empty";
     UMask = "0077";
     Environment = [
-      "PYTHONPATH=${workerSource}"
+      "PYTHONPATH=${workerSource}:${hamllmSource}"
       "PYTHONNOUSERSITE=1"
       "PYTHONDONTWRITEBYTECODE=1"
       "HOME=/run/hamcomp-discovery"
