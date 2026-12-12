@@ -258,10 +258,15 @@ for a in "\$@"; do
   files+=("\$a")
 done
 if [[ -n \${HELIX_DEBUG_CMP:-} ]]; then
-  printf 'DEBUG cmp args: %s\n' "\$*" >&2
-  printf 'DEBUG files[0]=%s exists=%s content=%q\n' "\${files[0]}" "\$([[ -f \${files[0]} ]] && echo yes || echo no)" "\$(cat -- "\${files[0]}" 2>&1)" >&2
-  printf 'DEBUG files[1]=%s exists=%s content=%q\n' "\${files[1]}" "\$([[ -f \${files[1]} ]] && echo yes || echo no)" "\$(cat -- "\${files[1]}" 2>&1)" >&2
-  printf 'DEBUG XDG_CONFIG_HOME=%s HOME=%s\n' "\${XDG_CONFIG_HOME:-unset}" "\${HOME:-unset}" >&2
+  # The real call site is "cmp -s ... 2>/dev/null": this mock's own
+  # stderr is thrown away there, so a previous attempt to debug via >&2
+  # produced no output at all. A file survives that redirection.
+  {
+    printf 'DEBUG cmp args: %s\n' "\$*"
+    printf 'DEBUG files[0]=%s exists=%s content=%q\n' "\${files[0]}" "\$([[ -f \${files[0]} ]] && echo yes || echo no)" "\$(cat -- "\${files[0]}" 2>&1)"
+    printf 'DEBUG files[1]=%s exists=%s content=%q\n' "\${files[1]}" "\$([[ -f \${files[1]} ]] && echo yes || echo no)" "\$(cat -- "\${files[1]}" 2>&1)"
+    printf 'DEBUG XDG_CONFIG_HOME=%s HOME=%s\n' "\${XDG_CONFIG_HOME:-unset}" "\${HOME:-unset}"
+  } >> "$control/debug-cmp.log"
 fi
 a=\$(< "\${files[0]}") 2>/dev/null || exit 1
 b=\$(< "\${files[1]}") 2>/dev/null || exit 1
@@ -471,7 +476,7 @@ assert_order() {
 ###############################################################################
 new_env
 run_deploy --execute || true
-[[ $code -eq 0 ]] || { cat "$out" >&2; fail "successful deployment exited $code"; }
+[[ $code -eq 0 ]] || { cat "$out" >&2; cat "$control/debug-cmp.log" 2>/dev/null >&2 || true; fail "successful deployment exited $code"; }
 grep -Fq 'Successful isolated deployment' "$out" || fail "success message missing"
 [[ $(last_journal_outcome) == verified_success ]] || fail "journal did not record verified_success"
 [[ $(journal_line_count) -eq 2 ]] || fail "expected exactly 2 journal lines (started, exit)"
