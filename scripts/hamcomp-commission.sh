@@ -67,6 +67,7 @@ trap 'rm -rf -- "$temporary"' EXIT
 cat >"$temporary/configuration.nix" <<NIX
 {
   imports = [ ${repo_root}/configuration.nix ];
+  helix.hamcomp.workspace.enable = true;
   helix.hamcomp.discovery = {
     enable = true;
     inference.enable = ${inference};
@@ -80,10 +81,25 @@ source "$repo_root/scripts/release-environment.sh"
 sudo nixos-rebuild test -I "nixos-config=$temporary/configuration.nix"
 helix-health --check
 
-step "4. Acceptance (containment proof, marker, one attended tick)"
+step "4. Fixed-size build workspace (independent of discovery)"
+# Creates the 20 GiB image once if games_nvme has the headroom; otherwise it
+# reports exactly how much must be freed. Discovery acceptance continues
+# either way: the workspace is only needed by the build worker.
+if sudo systemctl start helix-hamcomp-workspace-image.service; then
+  ls /mnt/games_nvme/hamcomp >/dev/null && printf 'Workspace mounted at /mnt/games_nvme/hamcomp\n'
+else
+  journalctl -u helix-hamcomp-workspace-image.service -n 4 -o cat --no-pager | sed 's/^/  /'
+  workspace_blocked=true
+fi
+
+step "5. Acceptance (containment proof, marker, one attended tick)"
 printf 'The host must be idle: close games and emulators first.\n'
 sudo hamcomp-discovery-accept
 
+if [[ ${workspace_blocked:-false} == true ]]; then
+  printf '\nWORKSPACE NOT CREATED (see above): free the stated space on games_nvme, then re-run this script.\n'
+fi
 printf '\nCommissioned for this boot. To make it permanent, set\n'
+printf '  helix.hamcomp.workspace.enable = true;\n'
 printf '  helix.hamcomp.discovery = { enable = true; inference.enable = %s; timer.enable = true; };\n' "$inference"
 printf 'in configuration.nix through the normal reviewed promotion flow.\n'

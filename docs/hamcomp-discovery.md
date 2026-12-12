@@ -69,7 +69,8 @@ merged branch, host idle, games closed):
 It runs as you and calls `sudo` only for: installing the credentials file
 (you type the DSM password once; it travels over stdin, never a command line
 or log), a temporary `nixos-rebuild test` with the worker enabled for this
-boot only, `helix-health --check`, and `hamcomp-discovery-accept`. Acceptance
+boot only, `helix-health --check`, creating hamComp's fixed-size build workspace
+(see below) and `hamcomp-discovery-accept`. Acceptance
 verifies the credentials file, loads the egress table, proves server-side that
 the dedicated account can mount its own subtree and cannot read sibling NAS
 data (`nas1`, `data`, `hamcomp`, `autonomy`, `media`, `backups`, `roms`,
@@ -88,6 +89,19 @@ and follow the normal reviewed flow. The marker is bound to the worker closure,
 so promotion with different code or sandbox requires re-running step 2. Ticks
 then run every six hours with no notification. Inspect with
 `journalctl -u hamcomp-discovery` or `/mnt/hamcomp-discovery/catalogue.json`.
+
+## Build workspace (hard 20 GiB ceiling)
+
+`helix.hamcomp.workspace.enable` declares a loop-mounted ext4 image,
+`/mnt/games_nvme/.hamcomp-workspace.img`, at `/mnt/games_nvme/hamcomp`. The
+filesystem size is the ceiling: the kernel enforces it independent of the
+worker, and `hamcomp storage-check` re-verifies the mount, backing file,
+device and size. The one-shot creator never resizes, reformats or deletes an
+existing image and refuses to allocate into the owner's headroom reserve
+(greater of 10% of the disk or 50 GiB). **As of 2026-12-12 games_nvme has
+89.1 GiB free against a 91.6 GiB reserve, so the creator reports BLOCKED:
+about 22 GiB must be freed (4 GiB is the minimum usable image).** That is a
+decision about the owner's data, not something the worker may decide.
 
 ## Limits and open qualification
 

@@ -6,6 +6,7 @@ let
     (import <nixpkgs/nixos> {
       configuration = {
         imports = [ ../../configuration.nix ];
+        helix.hamcomp.workspace.enable = true;
         helix.hamcomp.discovery = {
           enable = true;
           inference.enable = true;
@@ -55,4 +56,20 @@ assert lib.hasInfix "credentials=${hc.credentialsFile}" dedicatedMount.options;
 assert lib.hasSuffix "/data/hamcomp/autonomy/discovery" hc.source;
 # No timer unless explicitly enabled.
 assert enabled.systemd.timers.hamcomp-discovery.timerConfig.OnUnitActiveSec == "6h";
+# The workspace image is off by default and, when on, is a loop-mounted ext4 file
+# on games_nvme created by a one-shot that never touches an existing image.
+assert !config.helix.hamcomp.workspace.enable;
+assert !(builtins.hasAttr "helix-hamcomp-workspace-image" config.systemd.services);
+assert !(builtins.any (mount: mount.where == "/mnt/games_nvme/hamcomp") config.systemd.mounts);
+assert enabled.helix.hamcomp.workspace.enable;
+assert builtins.any (
+  mount:
+  mount.where == "/mnt/games_nvme/hamcomp"
+  && mount.what == "/mnt/games_nvme/.hamcomp-workspace.img"
+  && lib.hasInfix "loop" mount.options
+  && lib.hasInfix "nodev" mount.options
+) enabled.systemd.mounts;
+assert
+  enabled.systemd.services.helix-hamcomp-workspace-image.unitConfig.ConditionPathIsMountPoint
+  == "/mnt/games_nvme";
 true
