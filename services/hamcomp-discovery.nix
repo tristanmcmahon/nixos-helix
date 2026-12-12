@@ -71,7 +71,7 @@ let
     runtimeInputs = with pkgs; [
       coreutils
       gawk
-      glibc.bin
+      getent
       nftables
     ];
     text = ''

@@ -9,6 +9,14 @@ set -euo pipefail
 
 : "${host:?host is not set}"
 
+# A missing resolver tool must fail loudly, not look like "GitHub has no addresses".
+for tool in getent nft awk sort; do
+  command -v "$tool" >/dev/null || {
+    printf 'egress refresh: required tool %s is missing\n' "$tool" >&2
+    exit 1
+  }
+done
+
 private4='^(0\.|10\.|127\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|22[4-9]\.|2[3-5][0-9]\.)'
 private6='^(::|::1|fe[89ab]|f[cd]|ff)'
 
