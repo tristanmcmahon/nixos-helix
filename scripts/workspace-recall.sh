@@ -16,10 +16,10 @@ fi
 tag=helix-workspace-recall-preview
 runtime=${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR required}/systemd/user
 dbus=(busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting)
-keys=(heroic steam firefox spotify signal google-chat zed dolphin ghostty)
+keys=(heroic steam firefox hamtunes signal google-chat zed dolphin ghostty)
 remove_units() {
   local key
-  for key in "${keys[@]}"; do
+  for key in "${keys[@]}" spotify; do
     rm -f -- "$runtime/helix-prime-preview-$key.service"
   done
   systemctl --user daemon-reload
@@ -105,7 +105,7 @@ declare -A entries=(
   [heroic]='com.heroicgameslauncher.hgl.desktop heroic.desktop'
   [steam]='steam.desktop'
   [firefox]='firefox.desktop'
-  [spotify]='spotify.desktop'
+  [hamtunes]='com.hamology.hamTunes.desktop'
   [signal]='signal.desktop signal-desktop.desktop'
   [google-chat]='firefox.webapp-5c7fd9c2-aa82-4517-b09d-9267515e6561.desktop'
   [zed]='dev.zed.Zed.desktop zed.desktop'
