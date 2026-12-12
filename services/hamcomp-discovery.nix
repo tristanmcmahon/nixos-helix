@@ -108,6 +108,10 @@ let
     InaccessiblePaths = [
       "-/mnt/infernalnexus"
       "-/mnt/games_nvme"
+      "-/mnt/helix_ssd_a"
+      "-/mnt/helix_ssd_b"
+      "-/mnt/helix_ssd_c"
+      "-/mnt/hamcomp-workspace"
       "-/etc/nixos/secrets"
       "-/run/user"
       "-/run/docker.sock"

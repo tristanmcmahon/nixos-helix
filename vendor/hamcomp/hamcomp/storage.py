@@ -11,7 +11,8 @@ from pathlib import Path
 import re
 import stat
 
-from .paths import NAS_MOUNT, ROM_MOUNT, NVME_MOUNT, NAS_STATE, WORKSPACE, GIB, WORKSPACE_LIMIT, Paths
+from .paths import (NAS_MOUNT, ROM_MOUNT, NVME_MOUNT, NAS_STATE, WORKSPACE, WORKSPACE_IMAGE,
+                    WORKSPACE_MIN, GIB, WORKSPACE_LIMIT, Paths)
 
 
 class StorageError(RuntimeError):
@@ -113,24 +114,63 @@ def checked_state(paths: Paths, *, roms: bool = False):
         _metadata_guard(state)
         if roms:
             # Pin the archive as well; keep logical ROM paths in the index.
-            with _nas_directory(paths.roms, ROM_MOUNT, "roms") as archive:
+            # The library lives in nas1/roms; the dedicated "roms" share is
+            # an empty placeholder (see nixos-helix docs/emulation.md).
+            with _nas_directory(paths.roms, ROM_MOUNT, "nas1/roms") as archive:
                 yield replace(paths, state=state, roms=archive)
         else:
             yield replace(paths, state=state)
+
+
+def verify_workspace(mounts: dict[int, Mount], backing_of, image_dev: int, image_size: int,
+                     total_bytes: int, nvme_dev: int, workspace_dev: int) -> int:
+    """Pure check that WORKSPACE is the fixed-size loop image. Returns its size.
+
+    ``backing_of(device)`` maps a loop device path to its backing file. Every
+    argument is read by the caller from the host, so fixtures can exercise
+    each failure without privileges.
+    """
+    found = [m for m in mounts.values() if m.point == WORKSPACE]
+    if len(found) != 1:
+        raise StorageError("workspace is not a dedicated mount")
+    mount = found[0]
+    if mount.fs != "ext4" or "rw" not in mount.options or not mount.source.startswith("/dev/loop"):
+        raise StorageError("workspace must be a read-write ext4 loop mount")
+    if backing_of(mount.source) != WORKSPACE_IMAGE:
+        raise StorageError("workspace is backed by an unexpected file")
+    if image_dev != nvme_dev:
+        raise StorageError("workspace image is not on Helix games_nvme")
+    if not WORKSPACE_MIN <= image_size <= WORKSPACE_LIMIT:
+        raise StorageError("workspace image size is outside the approved bounds")
+    if total_bytes > image_size:
+        raise StorageError("workspace filesystem exceeds its image")
+    return image_size
+
+
+def _loop_backing(device: str) -> Path | None:
+    try:
+        text = Path(f"/sys/block/{Path(device).name}/loop/backing_file").read_text().strip()
+    except OSError:
+        return None
+    return Path(text)
 
 
 def storage_check(paths: Paths) -> dict[str, int]:
     """Inspect actual mounts and available space; create nothing."""
     validate_layout(paths)
     with checked_state(replace(paths, production=True), roms=True):
-        with _directory(paths.workspace, NVME_MOUNT, {"ext4"}, writable=True) as workspace:
-            expected = Path("/dev/disk/by-uuid/d07ac88e-34f6-4d56-9941-5ceaf52fd6bb")
-            device = expected.stat()
-            if not stat.S_ISBLK(device.st_mode) or workspace.stat().st_dev != device.st_rdev:
-                raise StorageError("workspace is not on Helix games_nvme UUID")
+        mounts = parse_mountinfo(Path("/proc/self/mountinfo").read_text())
+        expected = Path("/dev/disk/by-uuid/d07ac88e-34f6-4d56-9941-5ceaf52fd6bb")
+        device = expected.stat()
+        if not stat.S_ISBLK(device.st_mode):
+            raise StorageError("games_nvme UUID is not a block device")
+        with _directory(paths.workspace, paths.workspace, {"ext4"}, writable=True) as workspace:
+            image = WORKSPACE_IMAGE.lstat()
+            if not stat.S_ISREG(image.st_mode):
+                raise StorageError("workspace image is not a regular file")
             vfs = os.statvfs(workspace)
-            total = vfs.f_blocks * vfs.f_frsize
-            free = vfs.f_bavail * vfs.f_frsize
-            reserve = max(50 * GIB, (total + 9) // 10)
-            return {"free_bytes": free, "headroom_bytes": reserve,
-                    "headroom_limited_ceiling_bytes": min(WORKSPACE_LIMIT, max(0, free - reserve))}
+            size = verify_workspace(mounts, _loop_backing, image.st_dev, image.st_size,
+                                    vfs.f_blocks * vfs.f_frsize, device.st_rdev,
+                                    workspace.stat().st_dev)
+            return {"workspace_bytes": size, "workspace_free_bytes": vfs.f_bavail * vfs.f_frsize,
+                    "hard_ceiling_bytes": size}

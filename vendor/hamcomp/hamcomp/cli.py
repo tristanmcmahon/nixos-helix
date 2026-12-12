@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import os
+from pathlib import Path
 import sys
 
 from . import candidates, manifest, match, romscan
 from .sources import github
-from .paths import Paths, default_paths, ROM_MOUNT, WORKSPACE_LIMIT
+from .paths import Paths, default_paths, ROM_MOUNT
 from .storage import checked_state, storage_check, StorageError
 
 
@@ -19,11 +21,10 @@ def cmd_discover(paths: Paths, _args) -> int:
 
 def cmd_storage_check(paths: Paths, _args) -> int:
     info = storage_check(paths)
-    print("PASS: mounted NAS directories and NVMe filesystem identity")
-    print(f"NVMe proposed ceiling: {WORKSPACE_LIMIT} bytes")
+    print("PASS: mounted NAS directories and fixed-size workspace image (kernel-enforced ceiling)")
     for key, value in info.items():
         print(f"{key}: {value}")
-    print("UNQUALIFIED: quota enforcement, SMB writes, publication and recovery")
+    print("UNQUALIFIED: SMB writes, publication and recovery on the real host")
     return 0
 
 
@@ -93,6 +94,39 @@ def cmd_crawl(paths: Paths, args) -> int:
     return 0
 
 
+def cmd_build(paths: Paths, args) -> int:
+    """Supervised sm64ex build attempt. Explicit inputs; nothing is fetched."""
+    import json, shutil
+    from . import pipeline
+    from .recipes import SM64EX
+    if args.recipe != "sm64ex":
+        print("error: unknown recipe", file=sys.stderr)
+        return 2
+    if args.rom is None:
+        print("needs Super Mario 64 (US, sha1 9bef1128717f958171a4afac3ed78ee2bb4e86ce); nothing built")
+        return 1
+    bwrap, python = shutil.which("bwrap"), shutil.which("python3")
+    if not bwrap or not python:
+        print("error: bubblewrap and python3 are required", file=sys.stderr)
+        return 2
+    mount = "SKIPPED"
+    if paths.production:
+        # Unattended-grade admission: the scratch must live inside the verified
+        # fixed-size workspace, whose ceiling the kernel enforces.
+        workspace = paths.workspace
+        if args.scratch.resolve().parent != workspace:
+            print(f"error: scratch must be a direct child of {workspace}", file=sys.stderr)
+            return 2
+        storage_check(paths)
+        mount = "PASS"
+    env = pipeline.toolchain_env(args.nix_file)
+    build = pipeline.build(SM64EX, source=args.source, rom=args.rom, scratch=args.scratch,
+                           env=env, bwrap=bwrap, python=os.path.realpath(python),
+                           mount_preflight=mount)
+    print(json.dumps(build.record, indent=1, sort_keys=True))
+    return 0 if build.record["checks"]["build"] == "PASS" else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hamcomp", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -107,6 +141,12 @@ def build_parser() -> argparse.ArgumentParser:
     cand.add_argument("--url")
     cand.add_argument("--note")
     cand.add_argument("--state", choices=candidates.STATES)
+    build = sub.add_parser("build", help="supervised build attempt in a fresh scratch directory")
+    build.add_argument("recipe", choices=["sm64ex"])
+    build.add_argument("--source", type=Path, required=True, help="pinned public source tree (e.g. nix-build recipes/sm64ex.nix -A source)")
+    build.add_argument("--nix-file", type=Path, default=Path("recipes/sm64ex.nix"))
+    build.add_argument("--scratch", type=Path, required=True, help="fresh empty directory")
+    build.add_argument("--rom", type=Path, help="your verified ROM; never fetched")
     crawl = sub.add_parser("crawl", help="propose candidates from a discovery source")
     crawl.add_argument("source", choices=["github", "list"])
     crawl.add_argument("--topic", action="append", help="GitHub topic (repeatable)")
@@ -129,7 +169,7 @@ def main(argv: list[str] | None = None, paths: Paths | None = None) -> int:
     try:
         handler = {"discover": cmd_discover, "check": cmd_check, "status": cmd_status,
                    "candidates": cmd_candidates, "crawl": cmd_crawl,
-                   "storage-check": cmd_storage_check}[args.command]
+                   "storage-check": cmd_storage_check, "build": cmd_build}[args.command]
         if args.command in {"status", "candidates", "crawl"}:
             with checked_state(paths, roms=args.command == "status") as checked:
                 return handler(checked, args)
