@@ -23,7 +23,6 @@
 set -euo pipefail
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 script="$repo_root/scripts/helix-deploy-isolated.sh"
-real_cmp=$(command -v cmp)
 real_git=$(command -v git)
 
 workdir=$(mktemp -d)
@@ -236,12 +235,31 @@ esac
 EOF
   chmod +x "$mock_bin/systemctl"
 
+  # Compares with a bash builtin ($(< file)), not an external cmp binary:
+  # a path to the real cmp captured outside the sandbox is not guaranteed
+  # to resolve the same way once nested inside it (observed directly: this
+  # was fine on nixpkgs' bubblewrap locally, but not on the older
+  # distro-packaged bubblewrap CI actually runs, for reasons not fully
+  # root-caused -- removing the external dependency entirely sidesteps the
+  # question rather than guessing further at its cause).
   cat > "$mock_bin/cmp" <<EOF
 #!/usr/bin/env bash
 if [[ -f "$control/ghostty-content-mismatch" ]]; then
   exit 1
 fi
-exec $real_cmp "\$@"
+# The real call is "cmp -s file1 file2": skip leading flag-shaped
+# arguments (confirmed by debugging this exact mock -- treating \$1 as the
+# first *file* unconditionally reads the literal path "-s", which always
+# fails open, masking a real content match as a false mismatch) rather
+# than assuming no flags are ever passed.
+files=()
+for a in "\$@"; do
+  [[ \$a == -* ]] && continue
+  files+=("\$a")
+done
+a=\$(< "\${files[0]}") 2>/dev/null || exit 1
+b=\$(< "\${files[1]}") 2>/dev/null || exit 1
+[[ \$a == "\$b" ]]
 EOF
   chmod +x "$mock_bin/cmp"
 
