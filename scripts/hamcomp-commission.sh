@@ -4,25 +4,30 @@
 # that contains every privileged step. Run as the owner from the checkout, once
 # the dedicated DSM account exists. One session covers: credentials, the
 # corrected ROM mount, the build workspace and discovery acceptance. It never
-# edits Git or configuration; the
-# activation it performs is `nixos-rebuild test`, which does not survive a
-# reboot, so promotion remains a separate reviewed change.
+# edits Git or configuration. Without --promote the activation is
+# `nixos-rebuild test` (gone after a reboot); with --promote it deploys the
+# committed configuration permanently with `nixos-rebuild switch` and re-binds
+# the qualification marker to that exact closure.
 #
-#   ./scripts/hamcomp-commission.sh [--inference]
+#   ./scripts/hamcomp-commission.sh [--inference] [--promote]
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 credentials=/etc/nixos/secrets/hamcomp-discovery-smb
 inference=false
-case ${1:-} in
-"") ;;
---inference) inference=true ;;
-*)
-  printf 'Usage: %s [--inference]\n' "${0##*/}" >&2
-  exit 2
-  ;;
-esac
-[[ $# -le 1 ]] || exit 2
+promote=false
+for argument in "$@"; do
+  case $argument in
+  --inference) inference=true ;;
+  --promote) promote=true ;;
+  *)
+    printf 'Usage: %s [--inference] [--promote]\n' "${0##*/}" >&2
+    printf '  --promote  deploy the committed configuration permanently (nixos-rebuild switch)\n' >&2
+    printf '             instead of a temporary test activation, then re-run acceptance\n' >&2
+    exit 2
+    ;;
+  esac
+done
 [[ $(id -u) != 0 ]] || {
   printf 'Run as your normal user; the script calls sudo only where needed.\n' >&2
   exit 2
@@ -63,10 +68,33 @@ else
   sudo chmod 0600 "$credentials"
 fi
 
-step "3. Temporary activation (nixos-rebuild test; reverts on reboot)"
-temporary=$(mktemp -d)
-trap 'rm -rf -- "$temporary"' EXIT
-cat >"$temporary/configuration.nix" <<NIX
+step "3. NAS containment of the dedicated account"
+# Idempotent, account-specific deny entries on Infernalnexus (see
+# scripts/hamcomp-nas-contain.sh). The owner's SSH key and DSM administrator
+# rights suffice; no data or other user's permissions are touched. The matrix
+# then proves, with the real credentials, positive access to the designated
+# subtree and no read access anywhere else.
+ssh -o BatchMode=yes infernalnexus 'bash -s apply' <"$repo_root/scripts/hamcomp-nas-contain.sh"
+sudo "$repo_root/scripts/hamcomp-nas-access-matrix.sh" /tmp/hamcomp-nas-access-matrix.log ||
+  {
+    printf 'Containment is not proven (see /tmp/hamcomp-nas-access-matrix.log); stopping before acceptance.\n' >&2
+    exit 1
+  }
+
+if $promote; then
+  step "4. Permanent deployment (nixos-rebuild switch of the committed configuration)"
+  # The committed configuration already enables the worker, workspace and timer;
+  # nothing is generated. Acceptance below re-binds the marker to the exact
+  # closure that was just deployed.
+  # shellcheck source=/dev/null
+  source "$repo_root/scripts/release-environment.sh"
+  sudo nixos-rebuild switch -I "nixos-config=$repo_root/configuration.nix"
+  helix-health --check
+else
+  step "4. Temporary activation (nixos-rebuild test; reverts on reboot)"
+  temporary=$(mktemp -d)
+  trap 'rm -rf -- "$temporary"' EXIT
+  cat >"$temporary/configuration.nix" <<NIX
 {
   imports = [ ${repo_root}/configuration.nix ];
   helix.hamcomp.workspace.enable = true;
@@ -76,14 +104,13 @@ cat >"$temporary/configuration.nix" <<NIX
   };
 }
 NIX
-# Same flow as scripts/rebuild.sh test, with the worker enabled for this
-# activation only.
-# shellcheck source=/dev/null
-source "$repo_root/scripts/release-environment.sh"
-sudo nixos-rebuild test -I "nixos-config=$temporary/configuration.nix"
-helix-health --check
+  # shellcheck source=/dev/null
+  source "$repo_root/scripts/release-environment.sh"
+  sudo nixos-rebuild test -I "nixos-config=$temporary/configuration.nix"
+  helix-health --check
+fi
 
-step "4. ROM archive physical qualification (read-only)"
+step "5. ROM archive physical qualification (read-only)"
 # The corrected mount takes effect when the old one is released: switching a
 # live CIFS mount to another source needs it unmounted first. The ROM share is
 # read-only and idle here, so stopping the mount unit is safe; the automount
@@ -94,13 +121,23 @@ if ! helix-roms-check; then
   sudo systemctl stop mnt-infernalnexus-roms.mount || true
   helix-roms-check || roms_status=FAIL
 fi
-# hamComp's own, independent view: does the matcher see the Mario ROM?
+# hamComp's own, independent view: the exact ROM the reviewed sm64ex recipe
+# needs (US, sha1 9bef1128...). One 8 MiB read; a full library scan is slow and
+# not needed here.
 hamcomp_repo=${HAMCOMP_REPO:-$HOME/Projects/hamComp}
 if [[ -d $hamcomp_repo/hamcomp ]]; then
-  PYTHONPATH=$hamcomp_repo timeout 900 python3 -m hamcomp status 2>&1 | sed -n '1,12p' || true
+  PYTHONPATH=$hamcomp_repo python3 - <<'PY' || roms_status=FAIL
+from pathlib import Path
+from hamcomp import inputs
+rom = next(Path("/mnt/infernalnexus/roms/N64").glob("Super_Mario_64_(U)*"), None)
+if rom is None:
+    raise SystemExit("Super Mario 64 (U) not found in the N64 directory")
+inputs.normalized_rom(rom, expected_sha1=inputs.SM64_US_SHA1, size=inputs.SM64_US_SIZE)
+print(f"Mario recognised: {rom.name} matches the reviewed recipe ROM (sha1 {inputs.SM64_US_SHA1})")
+PY
 fi
 
-step "5. Fixed-size build workspace (independent of discovery)"
+step "6. Fixed-size build workspace (independent of discovery)"
 # Created once, sized from the space the host can spare above its headroom
 # reserve; otherwise it reports exactly how much must be freed and writes
 # nothing. Discovery acceptance continues either way.
@@ -113,14 +150,17 @@ else
   workspace_status=BLOCKED
 fi
 
-step "6. Discovery acceptance (containment proof, marker, one attended tick)"
+step "7. Discovery acceptance (containment proof, marker, one attended tick)"
 printf 'The host must be idle: close games and emulators first.\n'
 sudo hamcomp-discovery-accept
 
 printf '\nSummary: ROM archive %s; build workspace %s; discovery accepted.\n' "$roms_status" "$workspace_status"
 [[ $workspace_status == BLOCKED ]] && printf 'Workspace needs space freed (see step 5); re-run this script afterwards.\n'
-printf '\nCommissioned for this boot. To make it permanent, set\n'
-printf '  helix.hamcomp.workspace.enable = true;\n'
-printf '  helix.hamcomp.discovery = { enable = true; inference.enable = %s; timer.enable = true; };\n' "$inference"
-printf 'in configuration.nix through the normal reviewed promotion flow.\n'
+if $promote; then
+  printf '\nDeployed permanently. Scheduled operation:\n'
+  systemctl list-timers 'hamcomp-discovery*' --no-pager || true
+else
+  printf '\nCommissioned for this boot only. To make it permanent, deploy the committed\n'
+  printf 'configuration with: %s --promote\n' "$0"
+fi
 [[ $roms_status == PASS && $workspace_status != FAIL ]]

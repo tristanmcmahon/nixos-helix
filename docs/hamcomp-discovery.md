@@ -19,9 +19,11 @@ hamComp owns the application (`vendor/hamcomp`, recorded in
   with every file owned by the worker identity. The worker never sees the owner's
   `nas1` mount, which maps every file to tristan and is world-readable;
 - `hamcomp-discovery-egress.service`: an nftables table that, for that uid only,
-  allows DNS to the pinned resolver and TCP 443 to GitHub's published API
-  ranges (plus loopback `11434` when inference is enabled) and drops the rest.
-  systemd `IPAddressDeny=any` is a second layer;
+  allows DNS to the pinned resolver and TCP 443 to the public addresses
+  `api.github.com` resolves to (refreshed by root from DNS before every start;
+  private, loopback and link-local answers are discarded so a poisoned answer
+  cannot open the LAN or the NAS), plus loopback `11434` when inference is
+  enabled, and drops the rest;
 - `hamcomp-discovery.service`: a sandboxed oneshot (no capabilities,
   `ProtectSystem=strict`, owner NAS, NVMe, home and secrets inaccessible,
   512 MiB, 25% CPU, idle I/O) whose `ExecCondition` is a root-run gate from the
@@ -114,12 +116,52 @@ in a reviewed change, if that ever needs to move.
 
 ## Limits and open qualification
 
-- Egress allows GitHub's published API ranges, not api.github.com by name; a
-  moved range makes the worker defer, never widen. The worker's own code also
-  accepts exactly one URL shape.
+- Egress follows DNS for api.github.com (GitHub's API lives on rotating cloud
+  addresses). The trade-off is trust in the pinned resolver for *which public
+  address* is allowed; the worker still verifies TLS for that hostname and its
+  code accepts exactly one URL shape.
 - The ACL separation is DSM-side; acceptance proves it by observation at one
   point in time, not continuously.
 - The vendored snapshot is reproducible with `scripts/vendor-sync.sh hamcomp <commit>`
   (verified byte-identical for the recorded commit); refresh it after hamComp merges.
 - No game builder, publisher, NVMe quota or verifier exists yet; discovery
   alone does not meet the playable-game criterion.
+
+## Commissioning record (2026-12-13)
+
+Physically commissioned on Helix against Infernalnexus with the dedicated
+`hamcomp-discovery` account. Recorded outcomes, including defects found and
+fixed on the way, so the evidence is not just "it passed":
+
+- DSM layout: the owner's folders had been created as `data/hampcomp` (typo);
+  renamed to `data/hamcomp` over SSH (empty directories only).
+- Containment: with the original inherited `everyone: allow rwxpd` entries the
+  account could read nearly all of `nas1` (matrix: 12 leaks). 39 narrow,
+  account-specific deny entries (`scripts/hamcomp-nas-contain.sh`, backed up
+  under `data/hamcomp/autonomy/acl-backups/`, reversible with `rollback`) closed
+  every leak; the final matrix shows own-subtree create/replace/read/delete
+  PASS and all 13 other paths unlistable/unreadable. A first, over-broad deny
+  on the parents broke the prefix mount and was narrowed to list/write/create/
+  delete.
+- Sandbox probe: all checks PASS (identity, no capabilities, mount identity,
+  atomic replace, no access to other paths and secrets, egress only to the
+  resolver and the addresses api.github.com resolves to, loopback only to
+  Ollama).
+- Defects found by physical testing and fixed: egress ranges that GitHub's
+  DNS answers fell outside of (now DNS-refreshed, public-only allow-set);
+  `getent` missing from the refresh; probe checks that misread systemd stubs;
+  an awk builtin-name collision in the gate; the gate's GPU query being blocked
+  by the unit's closed device policy; `helix-roms-check` SIGPIPE on a large
+  library; the workspace check confusing the automount stub with the mount.
+- Attended tick through the real unit: gate admitted, 110 candidates
+  checkpointed to the NAS catalogue, two classified by local `gpt-oss:20b`
+  (no remote model), unit result `success`.
+- ROM archive: mounted from `//192.168.1.8/nas1/roms` read-only, 23 populated
+  platform directories; `Super_Mario_64_(U)_[!].v64` matches the reviewed
+  sm64ex recipe ROM (sha1 `9bef1128…`).
+- Workspace: 8 GiB fixed-size image on `helix_ssd_a` (host free 106 GiB against
+  a 92 GiB reserve), verified by `hamcomp storage-check`.
+
+Still not claimed: the build worker, independent verifier host and promotion
+authority are separate work; no game has been built or played from this
+pipeline; the shared HMAC verifier key is not yet provisioned.

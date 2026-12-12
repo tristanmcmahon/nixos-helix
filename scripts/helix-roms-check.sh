@@ -53,7 +53,9 @@ while IFS= read -r entry; do
 done <"$listing"
 
 # Bounded file census (stops at min_files): placeholders do not satisfy it.
-files=$(find "$rom_root" -mindepth 2 -maxdepth 3 -type f -size +0 -print 2>/dev/null |
+# `head` closes the pipe early on a large library, which kills find with
+# SIGPIPE; under pipefail that must not be mistaken for a failed census.
+files=$(set +o pipefail; find "$rom_root" -mindepth 2 -maxdepth 3 -type f -size +0 -print 2>/dev/null |
   head -n "$min_files" | wc -l)
 
 if ((platforms < min_platforms || files < min_files)); then
