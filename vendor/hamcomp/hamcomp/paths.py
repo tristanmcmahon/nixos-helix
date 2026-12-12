@@ -15,6 +15,11 @@ NAS_STATE = NAS_MOUNT / "data/hamcomp"
 DISCOVERY_MOUNT = Path("/mnt/hamcomp-discovery")
 DISCOVERY_SOURCE = "//192.168.1.8/nas1/data/hamcomp/autonomy/discovery"
 WORKSPACE = NVME_MOUNT / "hamcomp"
+# The workspace is a fixed-size ext4 image loop-mounted at WORKSPACE, so the
+# kernel, not worker discipline, enforces the ceiling. Helix creates it once
+# (never grows or reformats it unattended); hamComp only verifies it.
+WORKSPACE_IMAGE = NVME_MOUNT / ".hamcomp-workspace.img"
+WORKSPACE_MIN = 4 * 1024 ** 3
 GIB = 1024 ** 3
 WORKSPACE_LIMIT = 20 * GIB
 
