@@ -229,7 +229,14 @@ check_boot_selection() {
   # match -- is the only check that cannot be fooled by that shape.
   effective_source=$(awk '/^Default Boot Loader Entry:/{f=1} f && /^ *source:/{print; exit}' \
     <<<"$status_block")
+  # bootctl appends a parenthetical note of which partition the entry was
+  # found on (e.g. "... (on the EFI System Partition)"), confirmed
+  # directly against the real physical host: it is not part of the entry
+  # filename, but was being retained verbatim, which made effective_id
+  # never equal default_id (loader.conf's own plain filename) even when
+  # they genuinely agreed -- a false "stale EFI override" on every run.
   effective_id=${effective_source##*/}
+  effective_id=${effective_id%% (*}
   if [[ -z $effective_id ]]; then
     printf 'Could not determine the EFI-effective default boot entry ID from bootctl status.\n' >&2
     return 1

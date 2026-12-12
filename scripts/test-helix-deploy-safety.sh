@@ -317,6 +317,17 @@ reset_mocks
 write_boot_selection_sudo_mock 'NixOS' /nix/store/cand/init 'nixos-abc.conf' ''
 check_boot_selection /nix/store/cand
 
+# The actual physical-host shape, reproduced exactly: bootctl's own
+# "source:" line is not a bare path -- it appends a parenthetical note of
+# which partition the entry was found on (confirmed directly against
+# Helix itself: "... (on the EFI System Partition)"). Entry identity must
+# still resolve correctly despite it, not be defeated by a descriptive
+# suffix that was never part of the filename.
+reset_mocks
+write_boot_selection_sudo_mock 'NixOS' /nix/store/cand/init \
+  'nixos-abc.conf (on the EFI System Partition)' ''
+check_boot_selection /nix/store/cand
+
 # The actual generation-84 incident, reproduced exactly: production and a
 # named candidate profile reference the *identical* closure, so checking
 # init= alone would never catch it -- loader.conf's default resolves to
