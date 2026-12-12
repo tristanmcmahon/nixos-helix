@@ -17,7 +17,7 @@ import stat
 import subprocess
 
 from . import evidence, inputs, runner
-from .recipes import Recipe
+from .recipes import Recipe, recipe_digest
 
 TOOL_KEYS = runner.TOOL_ENV | {"PATH"}
 
@@ -39,6 +39,20 @@ def toolchain_env(nix_file: Path, attr: str = "shell") -> dict[str, str]:
                          capture_output=True, check=True, timeout=300).stdout
     env = dict(item.split("=", 1) for item in out.decode().split("\0") if "=" in item)
     return {k: v for k, v in env.items() if k in TOOL_KEYS or k.startswith("NIX_")}
+
+
+def interpreter_links(path_env: str) -> dict[str, str]:
+    """/usr/bin/env and /bin/sh for shebang scripts, from the toolchain's own PATH."""
+    links = {}
+    for dest, name in (("/usr/bin/env", "env"), ("/bin/sh", "sh")):
+        for directory in path_env.split(":"):
+            candidate = Path(directory, name)
+            if candidate.is_file():
+                real = os.path.realpath(candidate)
+                if real.startswith("/nix/store/"):
+                    links[dest] = real
+                break
+    return links
 
 
 def _copy_source(source: Path, destination: Path) -> None:
@@ -89,7 +103,8 @@ def build(recipe: Recipe, *, source: Path, rom: Path | None, scratch: Path, env:
                        source_digest=source_digest)
 
     result = runner.run(bwrap, work, out, recipe.argv, path_env, limits,
-                        log=scratch / "build.log", extra_env=extra)
+                        log=scratch / "build.log", extra_env=extra,
+                        symlinks=interpreter_links(path_env))
     built = [work / rel for rel in recipe.output]
     ok = (result.returncode == 0 and not result.timed_out and not result.workspace_exceeded
           and all(p.is_file() and not p.is_symlink() for p in built))
@@ -106,9 +121,7 @@ def build(recipe: Recipe, *, source: Path, rom: Path | None, scratch: Path, env:
 def _finish(recipe, checks, install, commit, rom_sha256, tail, *, source_digest="") -> Build:
     artifact = evidence.tree_digest(install) if checks.get("install_tree_digest") == evidence.PASS else "0" * 64
     record = {
-        "candidate_commit": commit, "recipe_digest": evidence.digest_record(
-            {"argv": recipe.argv, "output": recipe.output, "rom": recipe.rom_name,
-             "source": recipe.source_tree_sha256}),
+        "candidate_commit": commit, "recipe_digest": recipe_digest(recipe),
         "upstream_revision": recipe.upstream_revision, "artifact_sha256": artifact,
         "toolchain": "reviewed nix shell (recipes/sm64ex.nix)", "policy_version": "pilot-0",
         # Not an independent identity: the trusted verifier must replace this.

@@ -22,3 +22,10 @@ SM64EX = Recipe(
     output=("build/us_pc/sm64.us.f3dex2e",),
     source_tree_sha256="d621ab6536f8bd64b9a7521c1c916700e24e200016030dadcfeb86233992c1ba",
 )
+
+
+def recipe_digest(recipe: Recipe) -> str:
+    """The identity policy approves: argv, outputs, ROM name and pinned source."""
+    from .evidence import digest_record
+    return digest_record({"argv": recipe.argv, "output": recipe.output,
+                          "rom": recipe.rom_name, "source": recipe.source_tree_sha256})

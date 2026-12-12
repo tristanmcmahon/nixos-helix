@@ -34,7 +34,15 @@ def digest_record(record: dict) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
-def tree_digest(root: Path, *, allow_links: bool = False) -> str:
+def tree_modes(root: Path) -> dict[str, bool]:
+    """Which files are executable, by relative path."""
+    root = Path(root)
+    return {p.relative_to(root).as_posix(): bool(p.lstat().st_mode & 0o100)
+            for p in sorted(root.rglob("*")) if p.is_file() and not p.is_symlink()}
+
+
+def tree_digest(root: Path, *, allow_links: bool = False,
+                exec_override: dict[str, bool] | None = None) -> str:
     """SHA-256 over sorted relative paths, executable bit and file content.
 
     Rejects symlinks, special files, hard-linked files and oversized trees: an
@@ -56,7 +64,12 @@ def tree_digest(root: Path, *, allow_links: bool = False) -> str:
             total += info.st_size
             if len(entries) >= MAX_FILES or total > MAX_BYTES:
                 raise EvidenceError("tree exceeds limits")
-            entries.append((path.relative_to(root).as_posix(), bool(info.st_mode & 0o100), path))
+            rel = path.relative_to(root).as_posix()
+            # ``exec_override`` supplies the intended modes for a filesystem that
+            # cannot carry them (the NAS mount forces file_mode=0664).
+            executable = exec_override.get(rel, False) if exec_override is not None \
+                else bool(info.st_mode & 0o100)
+            entries.append((rel, executable, path))
     outer = hashlib.sha256()
     for rel, executable, path in sorted(entries, key=lambda e: e[0]):
         inner = hashlib.sha256()

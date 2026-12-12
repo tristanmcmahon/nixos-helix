@@ -14,7 +14,7 @@ import re
 import shutil
 import tempfile
 
-from .evidence import EvidenceError, SHA256, digest_record, evaluate, tree_digest
+from .evidence import EvidenceError, SHA256, digest_record, evaluate, tree_digest, tree_modes
 
 GAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
@@ -42,6 +42,21 @@ def _write_json_atomic(path: Path, data: dict) -> None:
         _fsync_dir(path.parent)
     finally:
         Path(name).unlink(missing_ok=True)
+
+
+def version_modes(version_dir: Path) -> dict[str, bool] | None:
+    try:
+        data = json.loads((version_dir / "modes.json").read_text())
+    except FileNotFoundError:
+        return None
+    if not isinstance(data, dict) or not all(isinstance(v, bool) for v in data.values()):
+        raise PublishError("invalid modes record")
+    return data
+
+
+def version_digest(version_dir: Path) -> str:
+    """Digest of a published version, honouring its recorded intended modes."""
+    return tree_digest(version_dir / "tree", exec_override=version_modes(version_dir))
 
 
 def read_pointer(game_dir: Path) -> dict | None:
@@ -79,15 +94,19 @@ def publish(library: Path, game: str, staged: Path, record: dict, approved_sha25
         scratch = Path(tempfile.mkdtemp(prefix=".incoming-", dir=versions))
         try:
             shutil.copytree(staged, scratch / "tree", symlinks=False)
+            # The destination (an SMB mount) may not carry execute bits: record the
+            # intended modes and verify the copy against them.
+            modes = tree_modes(staged)
+            _write_json_atomic(scratch / "modes.json", modes)
             _write_json_atomic(scratch / "evidence.json", {**record, "evidence_sha256": digest_record(record)})
-            if tree_digest(scratch / "tree") != actual:
+            if tree_digest(scratch / "tree", exec_override=modes) != actual:
                 raise PublishError("destination digest mismatch after copy")
             os.rename(scratch, final)
             _fsync_dir(versions)
         except BaseException:
             shutil.rmtree(scratch, ignore_errors=True)
             raise
-    elif tree_digest(final / "tree") != actual:
+    elif version_digest(final) != actual:
         raise PublishError("existing version is corrupt; refusing to replace it")
 
     pointer = read_pointer(game_dir)
@@ -105,7 +124,7 @@ def rollback(library: Path, game: str) -> str:
     if not pointer or not pointer["previous"]:
         raise PublishError("no previous version to roll back to")
     previous = game_dir / "versions" / pointer["previous"]
-    if not previous.is_dir() or tree_digest(previous / "tree") != pointer["previous"]:
+    if not previous.is_dir() or version_digest(previous) != pointer["previous"]:
         raise PublishError("previous version missing or corrupt")
     _write_json_atomic(game_dir / "current.json",
                        {"version": pointer["previous"], "previous": pointer["version"]})

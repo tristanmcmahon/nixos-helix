@@ -127,6 +127,23 @@ def cmd_build(paths: Paths, args) -> int:
     return 0 if build.record["checks"]["build"] == "PASS" else 1
 
 
+def cmd_game(paths: Paths, args) -> int:
+    from . import game
+    try:
+        if args.command == "install":
+            import json
+            print(json.dumps(game.install(paths, args.game, rom=args.rom), indent=1, sort_keys=True))
+        elif args.command == "play":
+            game.play(paths, args.game, dry_run=args.dry_run)
+        elif args.command == "accept":
+            import json
+            print(json.dumps(game.accept(paths, args.game, approver=args.approver), indent=1))
+    except game.GameError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hamcomp", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -147,6 +164,17 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--nix-file", type=Path, default=Path("recipes/sm64ex.nix"))
     build.add_argument("--scratch", type=Path, required=True, help="fresh empty directory")
     build.add_argument("--rom", type=Path, help="your verified ROM; never fetched")
+    for name, help_text in (("install", "build, independently verify, stage and smoke-test a game"),
+                            ("play", "launch the installed game (saves on the NAS)"),
+                            ("accept", "after you have played: attest and publish to the NAS library")):
+        sp = sub.add_parser(name, help=help_text)
+        sp.add_argument("game", choices=["sm64ex"])
+        if name == "install":
+            sp.add_argument("--rom", type=Path, help="override the ROM found in the archive")
+        if name == "play":
+            sp.add_argument("--dry-run", action="store_true", help="verify and print the command only")
+        if name == "accept":
+            sp.add_argument("--approver", required=True, help="your name; recorded in the evidence")
     crawl = sub.add_parser("crawl", help="propose candidates from a discovery source")
     crawl.add_argument("source", choices=["github", "list"])
     crawl.add_argument("--topic", action="append", help="GitHub topic (repeatable)")
@@ -169,7 +197,8 @@ def main(argv: list[str] | None = None, paths: Paths | None = None) -> int:
     try:
         handler = {"discover": cmd_discover, "check": cmd_check, "status": cmd_status,
                    "candidates": cmd_candidates, "crawl": cmd_crawl,
-                   "storage-check": cmd_storage_check, "build": cmd_build}[args.command]
+                   "storage-check": cmd_storage_check, "build": cmd_build,
+                   "install": cmd_game, "play": cmd_game, "accept": cmd_game}[args.command]
         if args.command in {"status", "candidates", "crawl"}:
             with checked_state(paths, roms=args.command == "status") as checked:
                 return handler(checked, args)
