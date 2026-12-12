@@ -19,9 +19,11 @@ hamComp owns the application (`vendor/hamcomp`, recorded in
   with every file owned by the worker identity. The worker never sees the owner's
   `nas1` mount, which maps every file to tristan and is world-readable;
 - `hamcomp-discovery-egress.service`: an nftables table that, for that uid only,
-  allows DNS to the pinned resolver and TCP 443 to GitHub's published API
-  ranges (plus loopback `11434` when inference is enabled) and drops the rest.
-  systemd `IPAddressDeny=any` is a second layer;
+  allows DNS to the pinned resolver and TCP 443 to the public addresses
+  `api.github.com` resolves to (refreshed by root from DNS before every start;
+  private, loopback and link-local answers are discarded so a poisoned answer
+  cannot open the LAN or the NAS), plus loopback `11434` when inference is
+  enabled, and drops the rest;
 - `hamcomp-discovery.service`: a sandboxed oneshot (no capabilities,
   `ProtectSystem=strict`, owner NAS, NVMe, home and secrets inaccessible,
   512 MiB, 25% CPU, idle I/O) whose `ExecCondition` is a root-run gate from the
@@ -114,9 +116,10 @@ in a reviewed change, if that ever needs to move.
 
 ## Limits and open qualification
 
-- Egress allows GitHub's published API ranges, not api.github.com by name; a
-  moved range makes the worker defer, never widen. The worker's own code also
-  accepts exactly one URL shape.
+- Egress follows DNS for api.github.com (GitHub's API lives on rotating cloud
+  addresses). The trade-off is trust in the pinned resolver for *which public
+  address* is allowed; the worker still verifies TLS for that hostname and its
+  code accepts exactly one URL shape.
 - The ACL separation is DSM-side; acceptance proves it by observation at one
   point in time, not continuously.
 - The vendored snapshot is reproducible with `scripts/vendor-sync.sh hamcomp <commit>`

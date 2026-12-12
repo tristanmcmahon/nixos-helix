@@ -39,6 +39,17 @@ let
     add table inet hamcomp_discovery
     flush table inet hamcomp_discovery
     table inet hamcomp_discovery {
+      # Filled by hamcomp-discovery-egress-refresh from DNS; entries expire.
+      set github4 {
+        type ipv4_addr
+        flags timeout
+        timeout 30m
+      }
+      set github6 {
+        type ipv6_addr
+        flags timeout
+        timeout 30m
+      }
       chain output {
         type filter hook output priority filter; policy accept;
         meta skuid ${toString hc.uid} jump discovery
@@ -48,12 +59,26 @@ let
         ${lib.optionalString cfg.inference.enable ''oifname "lo" ip daddr 127.0.0.1 tcp dport ${toString hc.ollamaPort} accept''}
         ip daddr ${hc.resolver} udp dport 53 accept
         ip daddr ${hc.resolver} tcp dport 53 accept
-        ip daddr { ${lib.concatStringsSep ", " hc.githubV4} } tcp dport 443 accept
-        ip6 daddr { ${lib.concatStringsSep ", " hc.githubV6} } tcp dport 443 accept
+        ip daddr @github4 tcp dport 443 accept
+        ip6 daddr @github6 tcp dport 443 accept
         counter drop
       }
     }
   '';
+
+  refresh = pkgs.writeShellApplication {
+    name = "hamcomp-discovery-egress-refresh";
+    runtimeInputs = with pkgs; [
+      coreutils
+      gawk
+      glibc.bin
+      nftables
+    ];
+    text = ''
+      host=${lib.escapeShellArg hc.githubHost}
+    ''
+    + builtins.readFile ../scripts/hamcomp-discovery-egress-refresh.sh;
+  };
 
   # One sandbox for the worker and the containment probe, so the probe proves
   # the properties the worker actually runs with.
@@ -117,14 +142,6 @@ let
       "-/run/docker.sock"
       "-/var/run/docker.sock"
     ];
-    # Second layer beneath nftables (which also pins ports and the resolver).
-    IPAddressDeny = "any";
-    IPAddressAllow = [
-      hc.resolver
-    ]
-    ++ hc.githubV4
-    ++ hc.githubV6
-    ++ lib.optional cfg.inference.enable "127.0.0.1/32";
     CPUQuota = "25%";
     MemoryMax = "512M";
     TasksMax = 32;
@@ -213,6 +230,7 @@ let
       probe = "${probe}";
       stage = "${stageProfiles}";
       rules = "${nftRules}";
+      refresh = "${refresh}";
       inference = cfg.inference.enable;
       hamllm = if cfg.inference.enable then "${hamllm}" else null;
       inherit sandbox;
@@ -357,7 +375,10 @@ in
             # Independent gate: root, from the store, evaluated before anything
             # else. Non-zero skips the tick; the worker cannot influence it.
             ExecCondition = "+${gate}/bin/hamcomp-discovery-gate ${gateMode}";
-            ExecStartPre = lib.optional cfg.inference.enable "+${stageProfiles}/bin/hamcomp-discovery-stage-profiles";
+            ExecStartPre = [
+              "+${refresh}/bin/hamcomp-discovery-egress-refresh"
+            ]
+            ++ lib.optional cfg.inference.enable "+${stageProfiles}/bin/hamcomp-discovery-stage-profiles";
             ExecStart = lib.concatStringsSep " " (
               [
                 "${python}/bin/python3"
@@ -386,6 +407,7 @@ in
           unitConfig.RequiresMountsFor = hc.mountPoint;
           serviceConfig = sandbox // {
             Type = "oneshot";
+            ExecStartPre = "+${refresh}/bin/hamcomp-discovery-egress-refresh";
             ExecStart = "${probe}/bin/hamcomp-discovery-probe";
             TimeoutStartSec = 120;
           };

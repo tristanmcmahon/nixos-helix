@@ -23,21 +23,14 @@ rec {
   qualificationMarker = "${stateDirectory}/discovery-qualified";
   changeFreeze = "${stateDirectory}/change-freeze";
 
-  # Only the pinned resolver and GitHub's published API ranges are reachable.
-  # Ranges come from https://api.github.com/meta ("api", 2026-12-12); the
-  # per-address Azure entries are omitted because they rotate. A range that
-  # moves makes the worker fail closed and defer, never widen.
+  # Only the pinned resolver and the addresses api.github.com resolves to
+  # right now are reachable. GitHub's API sits on rotating cloud addresses (a
+  # static range list failed the first attended probe: DNS returned
+  # 4.237.22.34), so the egress set is refreshed from DNS by root before each
+  # start, restricted to public addresses, and expires. A resolution failure
+  # leaves the set empty and the worker defers.
   resolver = infernalnexus.host;
-  githubV4 = [
-    "192.30.252.0/22"
-    "185.199.108.0/22"
-    "140.82.112.0/20"
-    "143.55.64.0/20"
-  ];
-  githubV6 = [
-    "2a0a:a440::/29"
-    "2606:50c0::/32"
-  ];
+  githubHost = "api.github.com";
   ollamaPort = 11434;
 
   # Admission thresholds. The worker defers rather than disrupt the owner.

@@ -37,7 +37,11 @@ assert enabled.users.users.${hc.user}.extraGroups == [ ];
 assert service.User == hc.user;
 assert service.NoNewPrivileges;
 assert service.CapabilityBoundingSet == "";
-assert service.IPAddressDeny == "any";
+# Egress is enforced by the root-owned nftables table, refreshed from DNS by
+# root before every start; the worker identity cannot widen it.
+assert lib.hasInfix "hamcomp-discovery.nft"
+  enabled.systemd.services.hamcomp-discovery-egress.serviceConfig.ExecStart;
+assert builtins.any (lib.hasInfix "hamcomp-discovery-egress-refresh") (asList service.ExecStartPre);
 assert service.ProtectSystem == "strict";
 assert service.ReadWritePaths == [ hc.mountPoint ];
 assert builtins.elem "-/mnt/infernalnexus" (asList service.InaccessiblePaths);

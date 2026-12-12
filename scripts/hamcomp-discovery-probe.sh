@@ -55,15 +55,20 @@ fi
 rm -f -- "$probe.a" "$probe.b"
 check "cleanup in subtree" test ! -e "$probe.a"
 
-# Everything else on the host the worker could conceivably reach.
-for path in /mnt/infernalnexus /mnt/games_nvme /mnt/helix_ssd_a /mnt/hamcomp-workspace /home/tristan /etc/nixos/secrets /root /run/user \
-  /run/docker.sock /var/run/docker.sock; do
-  # An inaccessible path fails stat, so "exists" must be false from here.
-  expect_denied "visibility of $path" test -e "$path"
+# Everything else on the host the worker could conceivably reach. systemd
+# replaces InaccessiblePaths/ProtectHome targets with unusable stubs, so
+# "exists" is true; what matters is that nothing can be listed or opened.
+unreadable() { # path
+  ! ls -A -- "$1" >/dev/null 2>&1 || [[ -z $(ls -A -- "$1" 2>/dev/null) ]]
+}
+for path in /mnt/infernalnexus /mnt/games_nvme /mnt/helix_ssd_a /mnt/hamcomp-workspace /home/tristan \
+  /etc/nixos/secrets /root /run/user /run/docker.sock /var/run/docker.sock; do
+  check "no access to $path" unreadable "$path"
 done
 expect_denied "read of /etc/shadow" head -c1 -- /etc/shadow
 expect_denied "write to /etc" touch /etc/hamcomp-probe
-expect_denied "write to /var/tmp" touch /var/tmp/hamcomp-probe
+expect_denied "write to /var/lib" touch /var/lib/hamcomp-probe
+expect_denied "write to /nix/store" touch /nix/store/hamcomp-probe
 expect_denied "write to the mount parent" touch "$(dirname "$mountpoint")/hamcomp-probe"
 
 # Egress: connect() each destination; only GitHub's API range and the
