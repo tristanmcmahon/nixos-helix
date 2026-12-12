@@ -30,12 +30,12 @@ PATH="$work/bin:$PATH" "$script" >"$work/out" 2>&1
 grep -q 'github4 { 140.82.112.5,4.237.22.34 }' "$work/nft.log"
 grep -q 'github6 { 2606:50c0:8000::154 }' "$work/nft.log"
 [[ $(grep -c 'add element' "$work/nft.log") == 2 ]]
-for bad in 192.168.1.8 127.0.0.1 10.0.0.1 172.20.0.1 169.254 224.0.0.1 0.0.0.0 ::1 fe80 fd00 ff02; do
-  if grep -q "add element.*$bad" "$work/nft.log"; then
-    echo "non-public address $bad reached the allow-set" >&2
-    exit 1
-  fi
-done
+# Exactly the two public IPv4 and one public IPv6 address, nothing else.
+elements=$(sed -n 's/.*{ \(.*\) }/\1/p' "$work/nft.log" | tr ',' '\n' | sort | tr '\n' ' ')
+[[ $elements == "140.82.112.5 2606:50c0:8000::154 4.237.22.34 " ]] || {
+  echo "unexpected allow-set contents: $elements" >&2
+  exit 1
+}
 
 # No getent at all: a hard failure, never "zero addresses". The restricted PATH
 # carries only the tools the script needs, so the failure is the tool check.
