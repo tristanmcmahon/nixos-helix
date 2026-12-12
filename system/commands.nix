@@ -52,6 +52,8 @@ let
     runtimeInputs = with pkgs; [
       coreutils
       deadnix
+      diffutils
+      findutils
       gawk
       git
       nix
@@ -60,6 +62,7 @@ let
       nvd
       shellcheck
       statix
+      systemd
       util-linux
     ];
     text = ''
