@@ -4,25 +4,30 @@
 # that contains every privileged step. Run as the owner from the checkout, once
 # the dedicated DSM account exists. One session covers: credentials, the
 # corrected ROM mount, the build workspace and discovery acceptance. It never
-# edits Git or configuration; the
-# activation it performs is `nixos-rebuild test`, which does not survive a
-# reboot, so promotion remains a separate reviewed change.
+# edits Git or configuration. Without --promote the activation is
+# `nixos-rebuild test` (gone after a reboot); with --promote it deploys the
+# committed configuration permanently with `nixos-rebuild switch` and re-binds
+# the qualification marker to that exact closure.
 #
-#   ./scripts/hamcomp-commission.sh [--inference]
+#   ./scripts/hamcomp-commission.sh [--inference] [--promote]
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 credentials=/etc/nixos/secrets/hamcomp-discovery-smb
 inference=false
-case ${1:-} in
-"") ;;
---inference) inference=true ;;
-*)
-  printf 'Usage: %s [--inference]\n' "${0##*/}" >&2
-  exit 2
-  ;;
-esac
-[[ $# -le 1 ]] || exit 2
+promote=false
+for argument in "$@"; do
+  case $argument in
+  --inference) inference=true ;;
+  --promote) promote=true ;;
+  *)
+    printf 'Usage: %s [--inference] [--promote]\n' "${0##*/}" >&2
+    printf '  --promote  deploy the committed configuration permanently (nixos-rebuild switch)\n' >&2
+    printf '             instead of a temporary test activation, then re-run acceptance\n' >&2
+    exit 2
+    ;;
+  esac
+done
 [[ $(id -u) != 0 ]] || {
   printf 'Run as your normal user; the script calls sudo only where needed.\n' >&2
   exit 2
@@ -76,10 +81,20 @@ sudo "$repo_root/scripts/hamcomp-nas-access-matrix.sh" /tmp/hamcomp-nas-access-m
     exit 1
   }
 
-step "4. Temporary activation (nixos-rebuild test; reverts on reboot)"
-temporary=$(mktemp -d)
-trap 'rm -rf -- "$temporary"' EXIT
-cat >"$temporary/configuration.nix" <<NIX
+if $promote; then
+  step "4. Permanent deployment (nixos-rebuild switch of the committed configuration)"
+  # The committed configuration already enables the worker, workspace and timer;
+  # nothing is generated. Acceptance below re-binds the marker to the exact
+  # closure that was just deployed.
+  # shellcheck source=/dev/null
+  source "$repo_root/scripts/release-environment.sh"
+  sudo nixos-rebuild switch -I "nixos-config=$repo_root/configuration.nix"
+  helix-health --check
+else
+  step "4. Temporary activation (nixos-rebuild test; reverts on reboot)"
+  temporary=$(mktemp -d)
+  trap 'rm -rf -- "$temporary"' EXIT
+  cat >"$temporary/configuration.nix" <<NIX
 {
   imports = [ ${repo_root}/configuration.nix ];
   helix.hamcomp.workspace.enable = true;
@@ -89,12 +104,11 @@ cat >"$temporary/configuration.nix" <<NIX
   };
 }
 NIX
-# Same flow as scripts/rebuild.sh test, with the worker enabled for this
-# activation only.
-# shellcheck source=/dev/null
-source "$repo_root/scripts/release-environment.sh"
-sudo nixos-rebuild test -I "nixos-config=$temporary/configuration.nix"
-helix-health --check
+  # shellcheck source=/dev/null
+  source "$repo_root/scripts/release-environment.sh"
+  sudo nixos-rebuild test -I "nixos-config=$temporary/configuration.nix"
+  helix-health --check
+fi
 
 step "5. ROM archive physical qualification (read-only)"
 # The corrected mount takes effect when the old one is released: switching a
@@ -142,8 +156,11 @@ sudo hamcomp-discovery-accept
 
 printf '\nSummary: ROM archive %s; build workspace %s; discovery accepted.\n' "$roms_status" "$workspace_status"
 [[ $workspace_status == BLOCKED ]] && printf 'Workspace needs space freed (see step 5); re-run this script afterwards.\n'
-printf '\nCommissioned for this boot. To make it permanent, set\n'
-printf '  helix.hamcomp.workspace.enable = true;\n'
-printf '  helix.hamcomp.discovery = { enable = true; inference.enable = %s; timer.enable = true; };\n' "$inference"
-printf 'in configuration.nix through the normal reviewed promotion flow.\n'
+if $promote; then
+  printf '\nDeployed permanently. Scheduled operation:\n'
+  systemctl list-timers 'hamcomp-discovery*' --no-pager || true
+else
+  printf '\nCommissioned for this boot only. To make it permanent, deploy the committed\n'
+  printf 'configuration with: %s --promote\n' "$0"
+fi
 [[ $roms_status == PASS && $workspace_status != FAIL ]]
