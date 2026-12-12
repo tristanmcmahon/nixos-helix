@@ -19,10 +19,10 @@
 #     designated hamcomp tree): full deny, this folder only. Linux needs search
 #     permission on each path component, so this seals everything beneath.
 #   * loose files directly in nas1 and nas1/data: full deny on the file.
-#   * nas1 and nas1/data themselves: deny everything EXCEPT traverse, inheritable,
-#     so the account cannot list or write there and any directory or file
-#     created there later starts out denied too.
-#   * nas1/data/hamcomp and .../autonomy: deny list/write, keep traverse.
+#   * nas1 and nas1/data themselves: deny list, write, create and delete (not
+#     traverse or attribute reads), inheritable, so the account cannot list or
+#     write there and any directory or file created there later starts denied.
+#   * nas1/data/hamcomp and .../autonomy: the same, this folder only.
 # The account's own explicit allows (traverse on the parents, read/write on
 # .../autonomy/discovery) sit above these entries and are untouched.
 set -uo pipefail
@@ -33,7 +33,9 @@ nas1=/volume1/nas1
 data=$nas1/data
 own=$data/hamcomp
 all=rwxpdDaARWcCo
-no_traverse=rw-pdDaARWcCo
+# Parents must stay traversable AND stat-able: an SMB prefix mount reads
+# attributes along the path, so only list/write/create/delete are denied there.
+parent_deny=rw-pdD-------
 backup_dir=$own/autonomy/acl-backups
 mode=${1:-}
 case $mode in apply | status | rollback) ;; *)
@@ -44,18 +46,19 @@ esac
 
 targets=() # "path|perms|flags"
 add_target() { targets+=("$1|$2|$3"); }
-add_target "$nas1" "$no_traverse" "fd--"
-add_target "$data" "$no_traverse" "fd--"
-add_target "$own" "$no_traverse" "----"
-add_target "$own/autonomy" "$no_traverse" "----"
+add_target "$nas1" "$parent_deny" "fd--"
+add_target "$data" "$parent_deny" "fd--"
+add_target "$own" "$parent_deny" "----"
+add_target "$own/autonomy" "$parent_deny" "----"
 while IFS= read -r -d '' path; do
   [[ $path == "$data" || $path == "$own" ]] && continue
   add_target "$path" "$all" "----"
 done < <(find "$nas1" "$data" -mindepth 1 -maxdepth 1 \( -type d -o -type f \) -print0 2>/dev/null | sort -zu)
 
 entry_text() { printf 'user:%s:deny:%s:%s' "$account" "$2" "$3"; }
-find_index() { # path perms flags -> index of our entry, or empty
-  "$acl" -get "$1" 2>/dev/null | sed -n "s/^[[:space:]]*\[\([0-9]*\)\] $(entry_text "$1" "$2" "$3" | sed 's/[][\.*^$/]/\\&/g') (level:0)$/\1/p" | head -n 1
+# Our deny entry at level 0, whatever its permissions: prints "index perms flags".
+current_entry() {
+  "$acl" -get "$1" 2>/dev/null | sed -n "s/^[[:space:]]*\[\([0-9]*\)\] user:$account:deny:\([^:]*\):\([^ ]*\) (level:0)\$/\1 \2 \3/p" | head -n 1
 }
 
 timestamp=$(date +%Y%m%d-%H%M%S)
@@ -69,18 +72,20 @@ fi
 
 for target in "${targets[@]}"; do
   IFS='|' read -r path perms flags <<<"$target"
-  index=$(find_index "$path" "$perms" "$flags")
+  read -r index have_perms have_flags <<<"$(current_entry "$path")"
+  exact=false
+  [[ -n ${index:-} && $have_perms == "$perms" && $have_flags == "$flags" ]] && exact=true
   case $mode in
   status)
-    if [[ -n $index ]]; then printf 'PROTECTED  %s\n' "$path"; else printf 'OPEN       %s\n' "$path"; fi
+    if $exact; then printf 'PROTECTED  %s\n' "$path"; elif [[ -n ${index:-} ]]; then printf 'STALE      %s (%s %s)\n' "$path" "$have_perms" "$have_flags"; else printf 'OPEN       %s\n' "$path"; fi
     ;;
   rollback)
-    if [[ -n $index ]]; then
+    if [[ -n ${index:-} ]]; then
       "$acl" -del "$path" "$index" && printf 'removed    %s\n' "$path" || printf 'FAILED     %s\n' "$path"
     fi
     ;;
   apply)
-    if [[ -n $index ]]; then
+    if $exact; then
       present=$((present + 1))
       continue
     fi
@@ -88,13 +93,20 @@ for target in "${targets[@]}"; do
       printf '### %s\n' "$path"
       "$acl" -get "$path" 2>&1
     } >>"$backup" 2>/dev/null
-    if output=$("$acl" -add "$path" "$(entry_text "$path" "$perms" "$flags")" 2>&1); then
-      if [[ -n $(find_index "$path" "$perms" "$flags") ]]; then
+    if [[ -n ${index:-} ]]; then
+      output=$("$acl" -replace "$path" "$index" "$(entry_text "$path" "$perms" "$flags")" 2>&1) && verb=replaced
+    else
+      output=$("$acl" -add "$path" "$(entry_text "$path" "$perms" "$flags")" 2>&1) && verb=added
+    fi
+    status=$?
+    if ((status == 0)); then
+      read -r _ now_perms now_flags <<<"$(current_entry "$path")"
+      if [[ $now_perms == "$perms" && $now_flags == "$flags" ]]; then
         applied=$((applied + 1))
-        printf 'added      %s\n' "$path"
+        printf '%-10s %s\n' "$verb" "$path"
       else
         failed=$((failed + 1))
-        printf 'UNVERIFIED %s (entry not found after add)\n' "$path"
+        printf 'UNVERIFIED %s (entry not as intended after change)\n' "$path"
       fi
     elif [[ $(id -u) != 0 ]]; then
       needs_root=$((needs_root + 1))
