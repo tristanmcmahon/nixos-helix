@@ -1,4 +1,4 @@
-// Desktop Prime — operator capture 2026-12-11. No KDE source modifications.
+// Desktop Prime — operator recapture 2026-12-12. No KDE source modifications.
 const layout = [
   {
     "name": "heroic",
@@ -28,12 +28,12 @@ const layout = [
     "minimized": false
   },
   {
-    "name": "spotify",
-    "app": "Spotify",
+    "name": "hamtunes",
+    "app": "com.hamology.hamTunes",
     "x": 1919,
-    "y": 864,
+    "y": 856,
     "width": 1921,
-    "height": 668,
+    "height": 676,
     "minimized": false
   },
   {
@@ -41,16 +41,16 @@ const layout = [
     "app": "signal",
     "x": 1919,
     "y": 1532,
-    "width": 1078,
+    "width": 1023,
     "height": 628,
     "minimized": false
   },
   {
     "name": "google-chat",
     "app": "firefox.webapp-5c7fd9c2-aa82-4517-b09d-9267515e6561",
-    "x": 2997,
+    "x": 2942,
     "y": 1529,
-    "width": 843,
+    "width": 898,
     "height": 631,
     "minimized": false
   },
@@ -78,7 +78,7 @@ const layout = [
     "x": 1919,
     "y": 0,
     "width": 1921,
-    "height": 864,
+    "height": 856,
     "minimized": false
   }
 ];
@@ -105,8 +105,20 @@ function context() {
     return {output, desktop};
 }
 function matches(spec) {
-    return workspace.windowList().filter(w => w.normalWindow &&
+    const found = workspace.windowList().filter(w => w.normalWindow &&
         String(w.resourceClass).toLowerCase() === spec.app.toLowerCase());
+    // The 12 Dec capture included two additional small Ghostty windows.
+    // With duplicates, identify the canonical terminal only by its exact
+    // captured frame on the canonical output/desktop. Otherwise fail closed:
+    // return all candidates so recall skips ambiguity rather than launching.
+    if (spec.name !== "ghostty" || found.length < 2) return found;
+    const ctx = context();
+    if (!ctx) return found;
+    const expected = targetRect(spec, ctx);
+    const aligned = found.filter(w => w.output === ctx.output &&
+        (w.onAllDesktops || w.desktops.includes(ctx.desktop)) &&
+        Object.keys(expected).every(k => Math.abs(w.frameGeometry[k] - expected[k]) < 0.51));
+    return aligned.length === 1 ? aligned : found;
 }
 function targetRect(spec, ctx) {
     return {

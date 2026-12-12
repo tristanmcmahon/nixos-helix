@@ -1,7 +1,7 @@
 # Desktop Prime
 
-The recreational workspace captured 11 December 2026: DP-3, 3840 × 2160,
-Desktop 1, nine normal windows. Captured integer geometry is canonical.
+The recreational workspace recaptured 12 December 2026: DP-3, 3840 × 2160,
+Desktop 1, nine canonical window slots. Captured integer geometry is canonical.
 Heroic, Steam and Firefox overlap on the left in that proposed order.
 Ghostty receives focus. Zed and Dolphin are minimized on recall.
 
@@ -73,3 +73,27 @@ synthetic keystrokes or restart Ghostty to manufacture splits.
   launcher units; leave Plane mode first. Does not close apps.
 - `helix-desktop-prime --login`: delayed registration and recall (normally
   called by Plasma at login). If already loaded, it exits without duplicating.
+
+### hamTunes music slot (preview candidate)
+
+The revised music rectangle on DP-3 (x=1919, y=856, width=1921,
+height=676) is now assigned to the native hamTunes application ID
+`com.hamology.hamTunes`. Recall uses its existing user-local desktop
+entry `com.hamology.hamTunes.desktop`, registered by the independent hamTunes
+checkout. The old Spotify preview launch unit is removed on reload. No
+Spotify application is uninstalled or closed by this change.
+
+To qualify without rebuilding the system, leave Plane mode, unload the
+current Desktop Prime script, then run this checkout's
+`scripts/workspace-recall.sh --preview`. Start hamTunes manually with its
+remembered key, close or move the old Spotify window, press Meta+Pause, and
+verify the hamTunes geometry in KWin's read-back report. Test reversible
+Plane mode. The user-local desktop entry currently requests a terminal;
+automatic missing-window launch and cold-login behavior remain unqualified.
+Do not deploy the NixOS module until the preview is qualified.
+
+### 12 December recapture
+
+The read-only `scripts/workspace-capture.sh` utility returned the operator-adjusted geometry with all canonical windows present and decorated. Ghostty is now 1919,0,1921,856; hamTunes 1919,856,1921,676; Signal 1919,1532,1023,628; Google Chat 2942,1529,898,631. All other canonical geometry and minimized states remain unchanged. Plane still aligns Google Chat to y=1532, height=628.
+
+Two additional Ghostty windows at 1520,766,800,628 were observed but are not canonical slots. When multiple Ghostty windows exist, select the unique exact canonical frame on the expected output and desktop; otherwise skip ambiguous matches without launching a replacement. This deliberately does not guess which terminal to restore if it has moved and multiple candidates exist. Live qualification of the updated recall remains pending.
