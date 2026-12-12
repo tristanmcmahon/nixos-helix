@@ -50,6 +50,10 @@ mkdir "$work/roms/N64" "$work/roms/SNES"
 # Populated library passes.
 for i in 1 2; do printf x >"$work/roms/N64/g$i"; printf x >"$work/roms/SNES/h$i"; done
 [[ $(status) == 0 ]]
+# A large library must not trip SIGPIPE in the file census (regression: exit 141).
+mkdir "$work/roms/Big"
+for i in $(seq 1 3000); do printf x >"$work/roms/Big/a-long-file-name-to-fill-the-pipe-buffer-$i-xxxxxxxxxxxxxxxxxxxxxxxx"; done
+[[ $(status) == 0 ]]
 # Mounted but unlistable.
 chmod 000 "$work/roms"
 if [[ $(id -u) != 0 ]]; then

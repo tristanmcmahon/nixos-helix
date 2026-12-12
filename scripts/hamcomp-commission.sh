@@ -63,7 +63,20 @@ else
   sudo chmod 0600 "$credentials"
 fi
 
-step "3. Temporary activation (nixos-rebuild test; reverts on reboot)"
+step "3. NAS containment of the dedicated account"
+# Idempotent, account-specific deny entries on Infernalnexus (see
+# scripts/hamcomp-nas-contain.sh). The owner's SSH key and DSM administrator
+# rights suffice; no data or other user's permissions are touched. The matrix
+# then proves, with the real credentials, positive access to the designated
+# subtree and no read access anywhere else.
+ssh -o BatchMode=yes infernalnexus 'bash -s apply' <"$repo_root/scripts/hamcomp-nas-contain.sh"
+sudo "$repo_root/scripts/hamcomp-nas-access-matrix.sh" /tmp/hamcomp-nas-access-matrix.log ||
+  {
+    printf 'Containment is not proven (see /tmp/hamcomp-nas-access-matrix.log); stopping before acceptance.\n' >&2
+    exit 1
+  }
+
+step "4. Temporary activation (nixos-rebuild test; reverts on reboot)"
 temporary=$(mktemp -d)
 trap 'rm -rf -- "$temporary"' EXIT
 cat >"$temporary/configuration.nix" <<NIX
@@ -83,7 +96,7 @@ source "$repo_root/scripts/release-environment.sh"
 sudo nixos-rebuild test -I "nixos-config=$temporary/configuration.nix"
 helix-health --check
 
-step "4. ROM archive physical qualification (read-only)"
+step "5. ROM archive physical qualification (read-only)"
 # The corrected mount takes effect when the old one is released: switching a
 # live CIFS mount to another source needs it unmounted first. The ROM share is
 # read-only and idle here, so stopping the mount unit is safe; the automount
@@ -94,13 +107,23 @@ if ! helix-roms-check; then
   sudo systemctl stop mnt-infernalnexus-roms.mount || true
   helix-roms-check || roms_status=FAIL
 fi
-# hamComp's own, independent view: does the matcher see the Mario ROM?
+# hamComp's own, independent view: the exact ROM the reviewed sm64ex recipe
+# needs (US, sha1 9bef1128...). One 8 MiB read; a full library scan is slow and
+# not needed here.
 hamcomp_repo=${HAMCOMP_REPO:-$HOME/Projects/hamComp}
 if [[ -d $hamcomp_repo/hamcomp ]]; then
-  PYTHONPATH=$hamcomp_repo timeout 900 python3 -m hamcomp status 2>&1 | sed -n '1,12p' || true
+  PYTHONPATH=$hamcomp_repo python3 - <<'PY' || roms_status=FAIL
+from pathlib import Path
+from hamcomp import inputs
+rom = next(Path("/mnt/infernalnexus/roms/N64").glob("Super_Mario_64_(U)*"), None)
+if rom is None:
+    raise SystemExit("Super Mario 64 (U) not found in the N64 directory")
+inputs.normalized_rom(rom, expected_sha1=inputs.SM64_US_SHA1, size=inputs.SM64_US_SIZE)
+print(f"Mario recognised: {rom.name} matches the reviewed recipe ROM (sha1 {inputs.SM64_US_SHA1})")
+PY
 fi
 
-step "5. Fixed-size build workspace (independent of discovery)"
+step "6. Fixed-size build workspace (independent of discovery)"
 # Created once, sized from the space the host can spare above its headroom
 # reserve; otherwise it reports exactly how much must be freed and writes
 # nothing. Discovery acceptance continues either way.
@@ -113,7 +136,7 @@ else
   workspace_status=BLOCKED
 fi
 
-step "6. Discovery acceptance (containment proof, marker, one attended tick)"
+step "7. Discovery acceptance (containment proof, marker, one attended tick)"
 printf 'The host must be idle: close games and emulators first.\n'
 sudo hamcomp-discovery-accept
 
