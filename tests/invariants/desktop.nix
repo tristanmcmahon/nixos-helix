@@ -3,6 +3,8 @@ let
   inherit (context) config packageNames themePalette;
 in
 assert config.services.desktopManager.plasma6.enable;
+assert builtins.elem "helix-desktop-prime" packageNames;
+assert config.environment.etc ? "xdg/autostart/helix-desktop-prime.desktop";
 # Every Ghostty surface, not only the first, needs Ghostty's ssh wrapper, or
 # SSH sends TERM=xterm-ghostty and Backspace/Delete break on remote hosts.
 assert
