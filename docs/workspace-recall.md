@@ -42,7 +42,7 @@ The first live preview fired both shortcuts, but recall did not restore
 window positions. Assign a fresh plain rectangle object through the native
 KWin QJSValue-to-rectangle converter rather than mutating a returned native
 rectangle wrapper. Read geometry back after settling and report each mismatch
-plus totals. This is a targeted correction, not proof of runtime success.
+plus totals. Subsequent attended recall and cold-boot qualification passed.
 
 ### Qualification and login policy
 
@@ -51,8 +51,8 @@ The operator confirmed physical recall geometry, reversible Plane presentation
 Dolphin and Spotify. The old preview retained its shortcut actions after
 unloading. The loader now waits for confirmed script removal and unregisters
 only HelixDesktopPrimeRecall and HelixDesktopPrimePlane before checking keys.
-A session lock serializes loader invocations. Runtime reload and cold login
-remain to qualify; no production activation was performed by this commit.
+A session lock serializes loader invocations. Runtime reload and the
+combined hamTunes layout's cold boot passed the attended qualification below.
 
 For deterministic startup, use Plasma's Start with an empty session setting
 (System Settings → Session → Desktop Session) rather than its independent
@@ -74,7 +74,7 @@ synthetic keystrokes or restart Ghostty to manufacture splits.
 - `helix-desktop-prime --login`: delayed registration and recall (normally
   called by Plasma at login). If already loaded, it exits without duplicating.
 
-### hamTunes music slot (preview candidate)
+### hamTunes music slot
 
 The revised music rectangle on DP-3 (x=1919, y=856, width=1921,
 height=676) is now assigned to the native hamTunes application ID
@@ -89,11 +89,29 @@ current Desktop Prime script, then run this checkout's
 remembered key, close or move the old Spotify window, press Meta+Pause, and
 verify the hamTunes geometry in KWin's read-back report. Test reversible
 Plane mode. The user-local desktop entry currently requests a terminal;
-automatic missing-window launch and cold-login behavior remain unqualified.
-Do not deploy the NixOS module until the preview is qualified.
+automatic missing-window launch and cold-login behavior passed the attended
+qualification below. The temporary autostart entry must be removed before
+production deployment.
 
 ### 12 December recapture
 
 The read-only `scripts/workspace-capture.sh` utility returned the operator-adjusted geometry with all canonical windows present and decorated. Ghostty is now 1919,0,1921,856; hamTunes 1919,856,1921,676; Signal 1919,1532,1023,628; Google Chat 2942,1529,898,631. All other canonical geometry and minimized states remain unchanged. Plane still aligns Google Chat to y=1532, height=628.
 
-Two additional Ghostty windows at 1520,766,800,628 were observed but are not canonical slots. When multiple Ghostty windows exist, select the unique exact canonical frame on the expected output and desktop; otherwise skip ambiguous matches without launching a replacement. This deliberately does not guess which terminal to restore if it has moved and multiple candidates exist. Live qualification of the updated recall remains pending.
+Two additional Ghostty windows at 1520,766,800,628 were observed but are not canonical slots. When multiple Ghostty windows exist, select the unique exact canonical frame on the expected output and desktop; otherwise skip ambiguous matches without launching a replacement. This deliberately does not guess which terminal to restore if it has moved and multiple candidates exist. Live qualification of the updated recall passed.
+
+### Attended qualification — 2026-12-12
+
+The combined #171/#174 candidate (aba64a7) passed CI and two consecutive
+live automatic hamTunes launches, each reporting 9 aligned, 0 failed.
+One actual reboot using a temporary user XDG autostart entry then requested
+hamTunes, Signal, Google Chat and Dolphin and again reported 9 aligned,
+0 failed. Appearance Authority selected Rosewood and passed all managed
+checks; the Ghostty Ember override remained intact. No failed system or
+user units were reported. The golden closure and GC root were valid; the
+privileged ESP check remains part of the deployment gate.
+
+The permanent packaged autostart entry has not itself been exercised on a
+subsequent login. Remove the temporary qualification entry before deploying
+and use the next normal login to verify the packaged entry. No extra reboot
+is required for promotion. Do not claim independent session-restorer race
+elimination or untested application rendering.

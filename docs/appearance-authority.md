@@ -90,12 +90,14 @@ rendering and portal notifications remain manual acceptance criteria.
   Ember override. Hot Dog Stand's portal accent was (255, 0, 0), as expected.
   The sweep restored Oxide. Hot Dog Stand remains a useful high-contrast
   opt-in diagnostic palette, excluded from random login selection.
-- Remaining acceptance evidence: live deliberate drift/repair, cold-login
-  status, portal change notifications, and individual application rendering
+- Cold boot on 2026-12-12: login selected Rosewood, all managed checks
+  passed, and the Ghostty Ember override survived. Desktop Prime's temporary
+  qualification autostart also completed with 9 aligned, 0 failed.
+- Remaining acceptance evidence: live deliberate drift/repair, portal change
+  notifications, and individual application rendering
   (including Ghostty Main and Steam's separate skin application). Fixtures
   cover drift and repair logic; these are not claims of physical acceptance.
-  Check the next normal login with `helix-theme --check`; no forced logout
-  or reboot is needed solely to complete this record.
+  No forced logout or reboot is needed solely to complete this record.
 
 The implemented managed-state foundation is operational. No outstanding
 implementation defect is indicated by the seven-palette retest.
