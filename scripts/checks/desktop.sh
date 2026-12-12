@@ -156,3 +156,9 @@ for theme in fern petrol plum oxide amber rosewood hotdog; do
   require_contains "$system_closure/etc/helix/themes/$theme/palette.json" '"schemaVersion": 1'
 done
 "$helix_theme" --help | grep -qF -- 'status|--check|reapply'
+
+# The installed workspace helper is inspectable without a graphical session.
+require_executable "$system_closure/sw/bin/helix-desktop-prime"
+"$system_closure/sw/bin/helix-desktop-prime" --help | grep -qF -- '--login'
+require_readable "$system_closure/etc/xdg/autostart/helix-desktop-prime.desktop"
+require_contains "$system_closure/etc/xdg/autostart/helix-desktop-prime.desktop" 'helix-desktop-prime --login'
