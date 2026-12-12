@@ -25,5 +25,12 @@
       "scripts/install.bash",
       "src"
     ]
+  },
+  "hamcomp": {
+    "repository": "tristanmcmahon/hamComp",
+    "commit": "1f6ad0b367c478593396e4a083e8c041efe3d73a",
+    "paths": [
+      "hamcomp"
+    ]
   }
 }

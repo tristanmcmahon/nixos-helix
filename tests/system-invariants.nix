@@ -98,4 +98,8 @@ import ./lib/named-checks.nix [
     name = "network-security";
     value = import ./invariants/network-security.nix context;
   }
+  {
+    name = "hamcomp-discovery";
+    value = import ./invariants/hamcomp-discovery.nix context;
+  }
 ]

@@ -1,0 +1,58 @@
+context:
+let
+  inherit (context) config lib;
+  hc = import ../../config/hamcomp.nix;
+  enabled =
+    (import <nixpkgs/nixos> {
+      configuration = {
+        imports = [ ../../configuration.nix ];
+        helix.hamcomp.discovery = {
+          enable = true;
+          inference.enable = true;
+          timer.enable = true;
+        };
+      };
+    }).config;
+  service = enabled.systemd.services.hamcomp-discovery.serviceConfig;
+  dedicatedMount = builtins.head (
+    builtins.filter (mount: mount.where == hc.mountPoint) enabled.systemd.mounts
+  );
+  asList = value: if builtins.isList value then value else [ value ];
+in
+# Production Helix ships the worker declared but inert.
+assert !config.helix.hamcomp.discovery.enable;
+assert !config.helix.hamcomp.discovery.timer.enable;
+assert !(builtins.hasAttr "hamcomp-discovery" config.systemd.services);
+assert !(builtins.hasAttr "hamcomp-discovery" config.systemd.timers);
+assert !(builtins.hasAttr "hamcomp-discovery" config.users.users);
+# Ollama is cloud-disabled so inference can ever be admitted.
+assert config.services.ollama.environmentVariables.OLLAMA_NO_CLOUD == "1";
+# The owner's nas1 mount is untouched: still tristan's, never the worker's.
+assert !(builtins.any (mount: mount.where == hc.mountPoint) config.systemd.mounts);
+# Enabled: the identity, containment and gate are all structurally present.
+assert enabled.users.users.${hc.user}.uid == hc.uid;
+assert enabled.users.users.${hc.user}.isSystemUser;
+assert enabled.users.users.${hc.user}.extraGroups == [ ];
+assert service.User == hc.user;
+assert service.NoNewPrivileges;
+assert service.CapabilityBoundingSet == "";
+assert service.IPAddressDeny == "any";
+assert service.ProtectSystem == "strict";
+assert service.ReadWritePaths == [ hc.mountPoint ];
+assert builtins.elem "-/mnt/infernalnexus" (asList service.InaccessiblePaths);
+assert builtins.elem "-/mnt/games_nvme" (asList service.InaccessiblePaths);
+assert lib.hasPrefix "+" service.ExecCondition;
+assert lib.hasInfix "hamcomp-discovery-gate" service.ExecCondition;
+assert lib.hasInfix "discovery-inference" service.ExecCondition;
+assert service.SuccessExitStatus == 2;
+assert builtins.elem "hamcomp-discovery-egress.service"
+  enabled.systemd.services.hamcomp-discovery.requires;
+# Credentials and marker live outside the store and the worker's reach.
+assert !(lib.hasInfix "/nix/store" hc.credentialsFile);
+assert hc.qualificationMarker == "/etc/hamcomp/discovery-qualified";
+# The dedicated mount is not the owner's: other credentials, its own subtree.
+assert lib.hasInfix "credentials=${hc.credentialsFile}" dedicatedMount.options;
+assert lib.hasSuffix "/data/hamcomp/autonomy/discovery" hc.source;
+# No timer unless explicitly enabled.
+assert enabled.systemd.timers.hamcomp-discovery.timerConfig.OnUnitActiveSec == "6h";
+true
