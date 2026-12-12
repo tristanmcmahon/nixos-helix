@@ -11,8 +11,8 @@ from pathlib import Path
 import re
 import stat
 
-from .paths import (NAS_MOUNT, ROM_MOUNT, NVME_MOUNT, NAS_STATE, WORKSPACE, WORKSPACE_IMAGE,
-                    WORKSPACE_MIN, GIB, WORKSPACE_LIMIT, Paths)
+from .paths import (NAS_MOUNT, ROM_MOUNT, NAS_STATE, WORKSPACE, WORKSPACE_HOSTS,
+                    WORKSPACE_IMAGE_NAME, WORKSPACE_MIN, GIB, WORKSPACE_LIMIT, Paths)
 
 
 class StorageError(RuntimeError):
@@ -122,13 +122,15 @@ def checked_state(paths: Paths, *, roms: bool = False):
             yield replace(paths, state=state)
 
 
-def verify_workspace(mounts: dict[int, Mount], backing_of, image_dev: int, image_size: int,
-                     total_bytes: int, nvme_dev: int, workspace_dev: int) -> int:
-    """Pure check that WORKSPACE is the fixed-size loop image. Returns its size.
+def verify_workspace(mounts: dict[int, Mount], backing_of, images: dict[Path, tuple[int, int]],
+                     rdevs: dict[Path, int], total_bytes: int) -> tuple[Path, int]:
+    """Pure check that WORKSPACE is the fixed-size loop image on an approved host.
 
-    ``backing_of(device)`` maps a loop device path to its backing file. Every
-    argument is read by the caller from the host, so fixtures can exercise
-    each failure without privileges.
+    ``backing_of(device)`` maps a loop device path to its backing file;
+    ``images`` maps each existing candidate image to (st_dev, size) and
+    ``rdevs`` each approved host mount to its block device number. The caller
+    reads all of them from the host so fixtures can exercise every failure.
+    Returns (host mount, image size).
     """
     found = [m for m in mounts.values() if m.point == WORKSPACE]
     if len(found) != 1:
@@ -136,15 +138,28 @@ def verify_workspace(mounts: dict[int, Mount], backing_of, image_dev: int, image
     mount = found[0]
     if mount.fs != "ext4" or "rw" not in mount.options or not mount.source.startswith("/dev/loop"):
         raise StorageError("workspace must be a read-write ext4 loop mount")
-    if backing_of(mount.source) != WORKSPACE_IMAGE:
+    backing = backing_of(mount.source)
+    host = next((h for h, _ in WORKSPACE_HOSTS if backing == h / WORKSPACE_IMAGE_NAME), None)
+    if host is None or backing not in images:
         raise StorageError("workspace is backed by an unexpected file")
-    if image_dev != nvme_dev:
-        raise StorageError("workspace image is not on Helix games_nvme")
-    if not WORKSPACE_MIN <= image_size <= WORKSPACE_LIMIT:
+    st_dev, size = images[backing]
+    if st_dev != rdevs.get(host):
+        raise StorageError("workspace image is not on its approved host filesystem")
+    if not WORKSPACE_MIN <= size <= WORKSPACE_LIMIT:
         raise StorageError("workspace image size is outside the approved bounds")
-    if total_bytes > image_size:
+    if total_bytes > size:
         raise StorageError("workspace filesystem exceeds its image")
-    return image_size
+    return host, size
+
+
+def host_reserve(total_bytes: int) -> int:
+    """Headroom preserved for everything else on the host: max(10%, 50 GiB)."""
+    return max(50 * GIB, (total_bytes + 9) // 10)
+
+
+def check_headroom(total_bytes: int, free_bytes: int) -> None:
+    if free_bytes < host_reserve(total_bytes):
+        raise StorageError("host filesystem is below its headroom reserve; deferring work")
 
 
 def _loop_backing(device: str) -> Path | None:
@@ -160,17 +175,23 @@ def storage_check(paths: Paths) -> dict[str, int]:
     validate_layout(paths)
     with checked_state(replace(paths, production=True), roms=True):
         mounts = parse_mountinfo(Path("/proc/self/mountinfo").read_text())
-        expected = Path("/dev/disk/by-uuid/d07ac88e-34f6-4d56-9941-5ceaf52fd6bb")
-        device = expected.stat()
-        if not stat.S_ISBLK(device.st_mode):
-            raise StorageError("games_nvme UUID is not a block device")
+        images, rdevs = {}, {}
+        for host, device in WORKSPACE_HOSTS:
+            try:
+                rdevs[host] = device.stat().st_rdev
+                info = (host / WORKSPACE_IMAGE_NAME).lstat()
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                images[host / WORKSPACE_IMAGE_NAME] = (info.st_dev, info.st_size)
         with _directory(paths.workspace, paths.workspace, {"ext4"}, writable=True) as workspace:
-            image = WORKSPACE_IMAGE.lstat()
-            if not stat.S_ISREG(image.st_mode):
-                raise StorageError("workspace image is not a regular file")
             vfs = os.statvfs(workspace)
-            size = verify_workspace(mounts, _loop_backing, image.st_dev, image.st_size,
-                                    vfs.f_blocks * vfs.f_frsize, device.st_rdev,
-                                    workspace.stat().st_dev)
+            host, size = verify_workspace(mounts, _loop_backing, images, rdevs,
+                                          vfs.f_blocks * vfs.f_frsize)
+            host_vfs = os.statvfs(host)
+            check_headroom(host_vfs.f_blocks * host_vfs.f_frsize,
+                           host_vfs.f_bavail * host_vfs.f_frsize)
             return {"workspace_bytes": size, "workspace_free_bytes": vfs.f_bavail * vfs.f_frsize,
-                    "hard_ceiling_bytes": size}
+                    "hard_ceiling_bytes": size,
+                    "host_free_bytes": host_vfs.f_bavail * host_vfs.f_frsize,
+                    "host_reserve_bytes": host_reserve(host_vfs.f_blocks * host_vfs.f_frsize)}
