@@ -1,0 +1,403 @@
+# hamComp's first persistent worker: a bounded public-GitHub discovery tick.
+#
+# Disabled by default. Enabling only declares the identity, mount, egress
+# containment and units; the worker still runs nothing until the host
+# authority has run `hamcomp-discovery-accept` (which installs the
+# qualification marker for exactly this closure) and the timer is enabled.
+# hamComp owns the application; nothing here grants it policy authority.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+
+let
+  cfg = config.helix.hamcomp.discovery;
+  hc = import ../config/hamcomp.nix;
+  infernalnexus = import ../config/infernalnexus.nix;
+  helix = import ../config/helix.nix;
+
+  inference = if cfg.inference.enable then "yes" else "no";
+  python = pkgs.python3;
+  hamllm = pkgs.callPackage ../packages/hamllm.nix { };
+  nvidiaSmiPath = config.hardware.nvidia.package.bin;
+
+  # Immutable reviewed source: a byte copy of vendor/hamcomp (vendor/sources.json
+  # records the upstream commit). Never a mutable user checkout.
+  workerSource = pkgs.runCommand "hamcomp-discovery-source" { } ''
+    mkdir -p $out
+    cp -r ${../vendor/hamcomp/hamcomp} $out/hamcomp
+  '';
+
+  profileStage = "/run/hamcomp-discovery/hamllm";
+  hamllmProfiles = "${helix.home}/.local/state/hamllm/profiles.json";
+
+  # The service identity may use loopback only for Ollama, and only when the
+  # inference tier is enabled. The same rules are asserted by the probe.
+  nftRules = pkgs.writeText "hamcomp-discovery.nft" ''
+    add table inet hamcomp_discovery
+    flush table inet hamcomp_discovery
+    table inet hamcomp_discovery {
+      chain output {
+        type filter hook output priority filter; policy accept;
+        meta skuid ${toString hc.uid} jump discovery
+      }
+      chain discovery {
+        ct state established,related accept
+        ${lib.optionalString cfg.inference.enable ''oifname "lo" ip daddr 127.0.0.1 tcp dport ${toString hc.ollamaPort} accept''}
+        ip daddr ${hc.resolver} udp dport 53 accept
+        ip daddr ${hc.resolver} tcp dport 53 accept
+        ip daddr { ${lib.concatStringsSep ", " hc.githubV4} } tcp dport 443 accept
+        ip6 daddr { ${lib.concatStringsSep ", " hc.githubV6} } tcp dport 443 accept
+        counter drop
+      }
+    }
+  '';
+
+  # One sandbox for the worker and the containment probe, so the probe proves
+  # the properties the worker actually runs with.
+  sandbox = {
+    User = hc.user;
+    Group = hc.group;
+    WorkingDirectory = "/var/empty";
+    UMask = "0077";
+    Environment = [
+      "PYTHONPATH=${workerSource}"
+      "PYTHONNOUSERSITE=1"
+      "PYTHONDONTWRITEBYTECODE=1"
+      "HOME=/run/hamcomp-discovery"
+      "HAMLLM_STATE_DIR=${profileStage}"
+    ];
+    RuntimeDirectory = "hamcomp-discovery";
+    RuntimeDirectoryMode = "0700";
+    NoNewPrivileges = true;
+    PrivateTmp = true;
+    PrivateDevices = true;
+    ProtectSystem = "strict";
+    ProtectHome = true;
+    ProtectProc = "invisible";
+    ProcSubset = "pid";
+    ProtectKernelTunables = true;
+    ProtectKernelModules = true;
+    ProtectKernelLogs = true;
+    ProtectControlGroups = true;
+    ProtectClock = true;
+    ProtectHostname = true;
+    RestrictSUIDSGID = true;
+    RestrictNamespaces = true;
+    RestrictRealtime = true;
+    LockPersonality = true;
+    MemoryDenyWriteExecute = true;
+    CapabilityBoundingSet = "";
+    AmbientCapabilities = "";
+    SystemCallArchitectures = "native";
+    SystemCallFilter = [
+      "@system-service"
+      "~@privileged"
+      "~@resources"
+    ];
+    RestrictAddressFamilies = [
+      "AF_UNIX"
+      "AF_INET"
+      "AF_INET6"
+    ];
+    ReadWritePaths = [ hc.mountPoint ];
+    # The owner's NAS mount maps every file to tristan and is world-readable;
+    # the worker must never see it, the ROM archive, NVMe, or any secret.
+    InaccessiblePaths = [
+      "-/mnt/infernalnexus"
+      "-/mnt/games_nvme"
+      "-/etc/nixos/secrets"
+      "-/run/user"
+      "-/run/docker.sock"
+      "-/var/run/docker.sock"
+    ];
+    # Second layer beneath nftables (which also pins ports and the resolver).
+    IPAddressDeny = "any";
+    IPAddressAllow = [
+      hc.resolver
+    ]
+    ++ hc.githubV4
+    ++ hc.githubV6
+    ++ lib.optional cfg.inference.enable "127.0.0.1/32";
+    CPUQuota = "25%";
+    MemoryMax = "512M";
+    TasksMax = 32;
+    Nice = 15;
+    IOSchedulingClass = "idle";
+  };
+
+  gate = pkgs.writeShellApplication {
+    name = "hamcomp-discovery-gate";
+    runtimeInputs = with pkgs; [
+      coreutils
+      gawk
+      gnugrep
+      iproute2
+      nftables
+      procps
+      systemd
+      nvidiaSmiPath
+    ];
+    text = ''
+      marker=${lib.escapeShellArg hc.qualificationMarker}
+      freeze=${lib.escapeShellArg hc.changeFreeze}
+      worker=${lib.escapeShellArg "${identity}"}
+      uid=${toString hc.uid}
+      resolver=${lib.escapeShellArg hc.resolver}
+      gateway_prefix=${lib.escapeShellArg hc.lanGatewayPrefix}
+      max_load=${toString hc.maxLoad1}
+      min_memory_mib=${toString hc.minAvailableMemoryMiB}
+      max_gpu_util=${toString hc.maxGpuUtilisationPercent}
+      max_gpu_mem=${toString hc.maxGpuMemoryMiB}
+      busy_processes=(${lib.escapeShellArgs hc.busyProcesses})
+    ''
+    + builtins.readFile ../scripts/hamcomp-discovery-gate.sh;
+  };
+
+  probe = pkgs.writeShellApplication {
+    name = "hamcomp-discovery-probe";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.gawk
+      python
+    ];
+    text = ''
+      uid=${toString hc.uid}
+      gid=${toString hc.gid}
+      mountpoint=${lib.escapeShellArg hc.mountPoint}
+      resolver=${lib.escapeShellArg hc.resolver}
+      inference=${inference}
+      ollama_port=${toString hc.ollamaPort}
+    ''
+    + builtins.readFile ../scripts/hamcomp-discovery-probe.sh;
+  };
+
+  gateMode = if cfg.inference.enable then "discovery-inference" else "discovery";
+
+  stageProfiles = pkgs.writeShellApplication {
+    name = "hamcomp-discovery-stage-profiles";
+    runtimeInputs = [
+      pkgs.coreutils
+      python
+    ];
+    text = ''
+      # Root copies the owner's evaluated hamLLM profiles into the worker's
+      # private runtime directory. The worker never reads the owner's home.
+      python3 -I - ${lib.escapeShellArg hamllmProfiles} <<'PY'
+      import json, sys
+      with open(sys.argv[1], encoding="utf-8") as handle:
+          assert isinstance(json.load(handle), dict)
+      PY
+      install -D -m 0400 -o ${toString hc.uid} -g ${toString hc.gid} \
+        ${lib.escapeShellArg hamllmProfiles} ${lib.escapeShellArg "${profileStage}/profiles.json"}
+    '';
+  };
+
+  # Everything the marker binds to. Any change to code, configuration,
+  # sandbox, rules or gate changes this path and so voids qualification.
+  # The gate and acceptance script are host-authority code and are excluded:
+  # they embed this path, so including them would be circular; the unit that
+  # names them is itself part of the reviewed system closure.
+  identity = pkgs.writeText "hamcomp-discovery-identity" (
+    builtins.toJSON {
+      inherit (hc) uid mountPoint;
+      inherit (hc) source;
+      worker = "${workerSource}";
+      python = "${python}";
+      probe = "${probe}";
+      stage = "${stageProfiles}";
+      rules = "${nftRules}";
+      inference = cfg.inference.enable;
+      hamllm = if cfg.inference.enable then "${hamllm}" else null;
+      inherit sandbox;
+    }
+  );
+
+  accept = pkgs.writeShellApplication {
+    name = "hamcomp-discovery-accept";
+    runtimeInputs = with pkgs; [
+      coreutils
+      cifs-utils
+      gnugrep
+      nftables
+      python
+      systemd
+      util-linux
+    ];
+    text = ''
+      freeze=${lib.escapeShellArg hc.changeFreeze}
+      credentials=${lib.escapeShellArg hc.credentialsFile}
+      marker=${lib.escapeShellArg hc.qualificationMarker}
+      mountpoint=${lib.escapeShellArg hc.mountPoint}
+      worker=${lib.escapeShellArg "${identity}"}
+      nas_host=${lib.escapeShellArg infernalnexus.host}
+      own_subtree=${lib.escapeShellArg "nas1/data/hamcomp/autonomy/discovery"}
+      gate=${gate}/bin/hamcomp-discovery-gate
+      inference=${inference}
+      siblings=(
+        nas1
+        nas1/data
+        nas1/data/hamcomp
+        nas1/data/hamcomp/autonomy
+        nas1/data/media
+        nas1/data/backups
+        roms
+      )
+    ''
+    + builtins.readFile ../scripts/hamcomp-discovery-accept.sh;
+  };
+in
+{
+  options.helix.hamcomp.discovery = {
+    enable = lib.mkEnableOption "the declarations for hamComp's bounded discovery worker (runs nothing until accepted)";
+    timer.enable = lib.mkEnableOption "the six-hour discovery timer (only after hamcomp-discovery-accept has passed)";
+    inference.enable = lib.mkEnableOption "advisory classification through local hamLLM (second gate: loopback, cloud-disabled Ollama and an idle GPU)";
+  };
+
+  config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = !cfg.timer.enable || cfg.enable;
+        message = "helix.hamcomp.discovery.timer requires the discovery declarations.";
+      }
+      {
+        assertion = !cfg.inference.enable || config.services.ollama.host == "127.0.0.1";
+        message = "hamComp inference requires loopback-only Ollama.";
+      }
+      {
+        assertion =
+          !cfg.inference.enable || config.services.ollama.environmentVariables.OLLAMA_NO_CLOUD or "" == "1";
+        message = "hamComp inference requires Ollama cloud features to be disabled (OLLAMA_NO_CLOUD=1).";
+      }
+    ];
+
+    users.groups.${hc.group}.gid = hc.gid;
+    users.users.${hc.user} = {
+      isSystemUser = true;
+      inherit (hc) uid;
+      inherit (hc) group;
+      home = "/var/empty";
+      shell = "${pkgs.shadow}/bin/nologin";
+      description = "hamComp discovery worker";
+    };
+
+    environment.systemPackages = [ accept ];
+    systemd = {
+      tmpfiles.rules = [ "d ${hc.stateDirectory} 0755 root root -" ];
+
+      # Dedicated SMB account, mounted only for this subtree. Not the owner's
+      # nas1 mount; the credentials file stays outside Git and the Nix store.
+      mounts = [
+        {
+          description = "hamComp discovery state (dedicated SMB identity)";
+          what = hc.source;
+          where = hc.mountPoint;
+          type = "cifs";
+          wants = [ "network-online.target" ];
+          after = [ "network-online.target" ];
+          options = lib.concatStringsSep "," [
+            "credentials=${hc.credentialsFile}"
+            "uid=${toString hc.uid}"
+            "gid=${toString hc.gid}"
+            "forceuid"
+            "forcegid"
+            "file_mode=0600"
+            "dir_mode=0700"
+            "vers=${infernalnexus.smbVersion}"
+            "sec=${infernalnexus.security}"
+            "nosuid"
+            "nodev"
+            "noexec"
+            "soft"
+          ];
+          mountConfig.TimeoutSec = infernalnexus.mountTimeout;
+          unitConfig.StartLimitIntervalSec = 0;
+        }
+      ];
+      automounts = [
+        {
+          description = "Automount hamComp discovery state";
+          where = hc.mountPoint;
+          wantedBy = [ "multi-user.target" ];
+          automountConfig = {
+            TimeoutIdleSec = infernalnexus.idleTimeout;
+            DirectoryMode = "0755";
+          };
+        }
+      ];
+
+      services = {
+        hamcomp-discovery-egress = {
+          description = "hamComp discovery egress containment";
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = "${pkgs.nftables}/bin/nft -f ${nftRules}";
+            ExecStop = "-${pkgs.nftables}/bin/nft delete table inet hamcomp_discovery";
+          };
+        };
+
+        hamcomp-discovery = {
+          description = "hamComp bounded public discovery tick";
+          requires = [ "hamcomp-discovery-egress.service" ];
+          after = [
+            "hamcomp-discovery-egress.service"
+            "network-online.target"
+          ];
+          wants = [ "network-online.target" ];
+          unitConfig.RequiresMountsFor = hc.mountPoint;
+          serviceConfig = sandbox // {
+            Type = "oneshot";
+            # Independent gate: root, from the store, evaluated before anything
+            # else. Non-zero skips the tick; the worker cannot influence it.
+            ExecCondition = "+${gate}/bin/hamcomp-discovery-gate ${gateMode}";
+            ExecStartPre = lib.optional cfg.inference.enable "+${stageProfiles}/bin/hamcomp-discovery-stage-profiles";
+            ExecStart = lib.concatStringsSep " " (
+              [
+                "${python}/bin/python3"
+                "-m"
+                "hamcomp.discovery_worker"
+                "--once"
+              ]
+              ++ lib.optionals cfg.inference.enable [
+                "--hamllm"
+                "${hamllm}/bin/hamllm"
+              ]
+            );
+            TimeoutStartSec = if cfg.inference.enable then 330 else 150;
+            # Exit 2 is a recorded deferral (NAS down, fetch failed, model
+            # declined): silent by contract, inspectable in the journal.
+            SuccessExitStatus = 2;
+            StandardOutput = "journal";
+            StandardError = "journal";
+          };
+        };
+
+        hamcomp-discovery-probe = {
+          description = "hamComp discovery containment probe (attended acceptance only)";
+          requires = [ "hamcomp-discovery-egress.service" ];
+          after = [ "hamcomp-discovery-egress.service" ];
+          unitConfig.RequiresMountsFor = hc.mountPoint;
+          serviceConfig = sandbox // {
+            Type = "oneshot";
+            ExecStart = "${probe}/bin/hamcomp-discovery-probe";
+            TimeoutStartSec = 120;
+          };
+        };
+      };
+
+      timers.hamcomp-discovery = lib.mkIf cfg.timer.enable {
+        description = "Schedule hamComp discovery ticks";
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnBootSec = "20min";
+          OnUnitActiveSec = "6h";
+          RandomizedDelaySec = "15min";
+          Unit = "hamcomp-discovery.service";
+        };
+      };
+    };
+  };
+}

@@ -1,0 +1,116 @@
+# hamComp discovery worker
+
+Helix's integration for hamComp's first persistent worker: an A0 discovery tick
+that reads three public GitHub topic pages, dedupes candidates and checkpoints a
+bounded catalogue on the NAS. It runs no upstream code, touches no ROM or game
+library, holds no credentials for GitHub, and installs or approves nothing.
+hamComp owns the application (`vendor/hamcomp`, recorded in
+`vendor/sources.json`); Helix owns only what is described here. The module is
+`services/hamcomp-discovery.nix`, disabled by default.
+
+## What enabling declares (and what it does not)
+
+`helix.hamcomp.discovery.enable = true` declares, and nothing more:
+
+- user and group `hamcomp-discovery` (uid/gid 3401, no groups, no shell);
+- an on-demand SMB mount `/mnt/hamcomp-discovery` of
+  `//192.168.1.8/nas1/data/hamcomp/autonomy/discovery`, using a **dedicated**
+  account from `/etc/nixos/secrets/hamcomp-discovery-smb`, mounted `nosuid,nodev,noexec`
+  with every file owned by the worker identity. The worker never sees the owner's
+  `nas1` mount, which maps every file to tristan and is world-readable;
+- `hamcomp-discovery-egress.service`: an nftables table that, for that uid only,
+  allows DNS to the pinned resolver and TCP 443 to GitHub's published API
+  ranges (plus loopback `11434` when inference is enabled) and drops the rest.
+  systemd `IPAddressDeny=any` is a second layer;
+- `hamcomp-discovery.service`: a sandboxed oneshot (no capabilities,
+  `ProtectSystem=strict`, owner NAS, NVMe, home and secrets inaccessible,
+  512 MiB, 25% CPU, idle I/O) whose `ExecCondition` is a root-run gate from the
+  Nix store. Exit 2 (NAS down, fetch failed, model declined) is a silent
+  recorded deferral;
+- `hamcomp-discovery-probe.service`: the same sandbox, running a negative-test
+  containment probe, used only during acceptance;
+- the `hamcomp-discovery-accept` command.
+
+It does **not** install the qualification marker, create the timer, or run
+anything. Until the marker exists the gate skips every start.
+
+## The gate (`scripts/hamcomp-discovery-gate.sh`)
+
+Root-run from the store, so the worker cannot alter it. Fail-closed skips when:
+the marker is missing, not root-owned, or does not equal this closure's identity
+(code, source, sandbox, rules, probe, hamLLM or inference setting changed —
+re-acceptance required); `/etc/hamcomp/change-freeze` exists; the default route
+is not the home LAN or the resolver is not the pinned one; the egress table is
+not loaded; load, memory or interactive programs (games, emulators) indicate
+the owner is using the machine. The inference tier additionally requires the
+running Ollama to prove `OLLAMA_HOST=127.0.0.1:11434`, `OLLAMA_NO_CLOUD=1`,
+loopback-only listeners and an idle GPU. There is no remote fallback.
+
+Stop controls: `sudo touch /etc/hamcomp/change-freeze` (immediate, survives
+reboot), or `systemctl stop hamcomp-discovery.timer hamcomp-discovery.service`.
+
+## One-time attended commissioning
+
+**1. DSM (owner, once, web UI).** Create a local user `hamcomp-discovery`: no
+admin, no applications other than SMB, a long random password. Grant it
+**no** share permission except `nas1`, and on `nas1` restrict it with folder
+permissions: *Traverse folders / execute files* only on `data`, `data/hamcomp`
+and `data/hamcomp/autonomy`; *Read/Write* on
+`data/hamcomp/autonomy/discovery` only (create that directory if absent).
+Acceptance verifies the sibling denial; it cannot configure DSM.
+
+**2. Everything privileged, in one command** (from a clean checkout of the
+merged branch, host idle, games closed):
+
+```bash
+./scripts/hamcomp-commission.sh --inference     # omit --inference for discovery only
+```
+
+It runs as you and calls `sudo` only for: installing the credentials file
+(you type the DSM password once; it travels over stdin, never a command line
+or log), a temporary `nixos-rebuild test` with the worker enabled for this
+boot only, `helix-health --check`, creating hamComp's fixed-size build workspace
+(see below) and `hamcomp-discovery-accept`. Acceptance
+verifies the credentials file, loads the egress table, proves server-side that
+the dedicated account can mount its own subtree and cannot read sibling NAS
+data (`nas1`, `data`, `hamcomp`, `autonomy`, `media`, `backups`, `roms`,
+mounted read-only and unmounted immediately), runs the sandboxed probe
+(identity, no capabilities, dedicated mount identity, atomic replace in the
+subtree, denied paths, denied egress to the Internet, NAS, LAN services and
+loopback), runs the gate in its pre-marker mode, installs the marker, then
+performs one attended tick through the real unit and validates a fresh
+catalogue. A failed tick removes the marker again. Nothing it does writes
+outside the dedicated subtree. A reboot reverts to the committed (disabled)
+configuration.
+
+**3. Promote (owner, Git).** Set
+`helix.hamcomp.discovery = { enable = true; inference.enable = true; timer.enable = true; };`
+and follow the normal reviewed flow. The marker is bound to the worker closure,
+so promotion with different code or sandbox requires re-running step 2. Ticks
+then run every six hours with no notification. Inspect with
+`journalctl -u hamcomp-discovery` or `/mnt/hamcomp-discovery/catalogue.json`.
+
+## Build workspace (hard 20 GiB ceiling)
+
+`helix.hamcomp.workspace.enable` declares a loop-mounted ext4 image,
+`/mnt/games_nvme/.hamcomp-workspace.img`, at `/mnt/games_nvme/hamcomp`. The
+filesystem size is the ceiling: the kernel enforces it independent of the
+worker, and `hamcomp storage-check` re-verifies the mount, backing file,
+device and size. The one-shot creator never resizes, reformats or deletes an
+existing image and refuses to allocate into the owner's headroom reserve
+(greater of 10% of the disk or 50 GiB). **As of 2026-12-12 games_nvme has
+89.1 GiB free against a 91.6 GiB reserve, so the creator reports BLOCKED:
+about 22 GiB must be freed (4 GiB is the minimum usable image).** That is a
+decision about the owner's data, not something the worker may decide.
+
+## Limits and open qualification
+
+- Egress allows GitHub's published API ranges, not api.github.com by name; a
+  moved range makes the worker defer, never widen. The worker's own code also
+  accepts exactly one URL shape.
+- The ACL separation is DSM-side; acceptance proves it by observation at one
+  point in time, not continuously.
+- The vendored snapshot is reproducible with `scripts/vendor-sync.sh hamcomp <commit>`
+  (verified byte-identical for the recorded commit); refresh it after hamComp merges.
+- No game builder, publisher, NVMe quota or verifier exists yet; discovery
+  alone does not meet the playable-game criterion.

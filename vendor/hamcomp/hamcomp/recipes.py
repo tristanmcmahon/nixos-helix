@@ -1,0 +1,22 @@
+"""Reviewed fixed build recipe. Execute only inside qualified local sandbox.
+
+This module does not fetch or run commands; the trusted runner must supply
+source and toolchain identities, workspace admission and containment.
+"""
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Recipe:
+    upstream_revision: str
+    argv: tuple[str, ...]
+    rom_name: str
+    output: str
+
+
+SM64EX = Recipe(
+    upstream_revision="d7ca2c04364a6dd0dac58b47151e04e26887e6f0",
+    argv=("make", "-j4", "VERSION=us"),
+    rom_name="baserom.us.z64",
+    output="build/us_pc/sm64.us.f3dex2e",
+)

@@ -57,6 +57,9 @@ in
         # more of each model stays on the GPU; q8_0 is close to lossless.
         OLLAMA_FLASH_ATTENTION = "1";
         OLLAMA_KV_CACHE_TYPE = "q8_0";
+        # Local models only: hamComp's discovery gate refuses inference unless
+        # the running Ollama proves cloud features are off.
+        OLLAMA_NO_CLOUD = "1";
       };
       loadModels = desiredModels;
       syncModels = false;
