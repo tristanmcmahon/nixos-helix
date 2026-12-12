@@ -476,7 +476,7 @@ assert_order() {
 ###############################################################################
 new_env
 run_deploy --execute || true
-[[ $code -eq 0 ]] || { cat "$out" >&2; cat "$control/debug-cmp.log" 2>/dev/null >&2 || true; fail "successful deployment exited $code"; }
+[[ $code -eq 0 ]] || { cat "$out" >&2; printf 'DEBUGMARKER checking %s\n' "$control/debug-cmp.log" >&2; ls -la "$control" >&2 || true; cat "$control/debug-cmp.log" >&2 2>&1 || true; fail "successful deployment exited $code"; }
 grep -Fq 'Successful isolated deployment' "$out" || fail "success message missing"
 [[ $(last_journal_outcome) == verified_success ]] || fail "journal did not record verified_success"
 [[ $(journal_line_count) -eq 2 ]] || fail "expected exactly 2 journal lines (started, exit)"
