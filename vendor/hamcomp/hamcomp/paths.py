@@ -14,12 +14,20 @@ NAS_STATE = NAS_MOUNT / "data/hamcomp"
 # host-provisioned SMB account mounts only its own subtree here.
 DISCOVERY_MOUNT = Path("/mnt/hamcomp-discovery")
 DISCOVERY_SOURCE = "//192.168.1.8/nas1/data/hamcomp/autonomy/discovery"
-WORKSPACE = NVME_MOUNT / "hamcomp"
-# The workspace is a fixed-size ext4 image loop-mounted at WORKSPACE, so the
-# kernel, not worker discipline, enforces the ceiling. Helix creates it once
-# (never grows or reformats it unattended); hamComp only verifies it.
-WORKSPACE_IMAGE = NVME_MOUNT / ".hamcomp-workspace.img"
-WORKSPACE_MIN = 4 * 1024 ** 3
+# The autonomous workspace is a fixed-size ext4 image loop-mounted here, so the
+# kernel enforces its ceiling independent of the worker. Helix creates the image
+# once on the first approved host filesystem with headroom (never grows,
+# reformats or deletes it unattended); hamComp only verifies the arrangement.
+WORKSPACE = Path("/mnt/hamcomp-workspace")
+# Approved hosts: (mount point, block-device label or UUID path). The image
+# lives in the host's root as .hamcomp-workspace.img. games_nvme is preferred
+# but had no headroom on 2026-12-12; helix_ssd_a is the approved alternative.
+WORKSPACE_HOSTS = (
+    (NVME_MOUNT, Path("/dev/disk/by-uuid/d07ac88e-34f6-4d56-9941-5ceaf52fd6bb")),
+    (Path("/mnt/helix_ssd_a"), Path("/dev/disk/by-label/HELIX_SSD_A")),
+)
+WORKSPACE_IMAGE_NAME = ".hamcomp-workspace.img"
+WORKSPACE_MIN = 2 * 1024 ** 3
 GIB = 1024 ** 3
 WORKSPACE_LIMIT = 20 * GIB
 
