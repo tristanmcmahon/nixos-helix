@@ -26,13 +26,24 @@ in
     reinstall = "${backupRoot}/helix-reinstall";
   };
 
+  # Acceptance floor for "the ROM archive is populated" (helix-roms-check).
+  romsMinPlatforms = 5;
+  romsMinFiles = 100;
+
   shares = {
     nas1 = {
       source = "//${host}/nas1";
       mountPoint = nas1;
     };
+    # The authoritative ROM library lives in nas1/roms (DSM /volume1/nas1/roms:
+    # 23 platform directories). The separate DSM shared folder "roms" holds only
+    # a 0-byte placeholder, so mounting it showed an empty archive (found
+    # 2026-12-12). Mounting the library's real path read-only fixes Helix
+    # without moving, copying or deleting anything on the NAS; relocating the
+    # data into the dedicated share is the owner's DSM decision. The subpath
+    # mount keeps the same /mnt/infernalnexus/roms mount point for consumers.
     roms = {
-      source = "//${host}/roms";
+      source = "//${host}/nas1/roms";
       mountPoint = "/mnt/infernalnexus/roms";
     };
   };

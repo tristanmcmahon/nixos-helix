@@ -40,7 +40,7 @@
     }
     {
       assertion = builtins.any (
-        mount: mount.where == "/mnt/infernalnexus/roms" && mount.what == "//192.168.1.8/roms"
+        mount: mount.where == "/mnt/infernalnexus/roms" && mount.what == "//192.168.1.8/nas1/roms"
       ) config.systemd.mounts;
       message = "The enabled module must expose the authoritative ROM share.";
     }

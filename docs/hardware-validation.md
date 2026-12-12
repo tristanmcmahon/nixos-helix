@@ -242,6 +242,10 @@ After activation, complete the focused setup and diagnostic steps in
 - [ ] The mount disconnects after its idle timeout and later access remounts it.
 - [ ] Authentication failure is clear and does not destabilise the desktop.
 - [ ] Shutdown remains clean while the NAS is unavailable.
+- [ ] `helix-roms-check` exits 0 and reports the expected source
+      (`//192.168.1.8/nas1/roms`), read-only, with a populated library. An
+      exit of 3 is an empty archive, not a network fault; 2 is unmounted or the
+      wrong share. Run it with the NAS offline to see 2, never a false pass.
 
 These checks require the real network, NAS, and credentials; evaluation cannot
 establish that they pass. Static unit validation and dry activation do not

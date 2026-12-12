@@ -17,7 +17,7 @@ not delete NAS data or local emulator state.
 
 `nixos-helix` owns the Helix host integration for console emulation:
 
-- the read-only `//192.168.1.8/roms` automount at `/mnt/infernalnexus/roms`;
+- the read-only `//192.168.1.8/nas1/roms` automount at `/mnt/infernalnexus/roms`;
 - console launchers and packages;
 - console saves, states, screenshots, metadata and emulator state below
   `/mnt/games_nvme/emulation`;
@@ -42,9 +42,28 @@ state and require an explicit cleanup decision.
 
 ## Storage contract
 
-The authoritative console ROM library is the dedicated
-`//192.168.1.8/roms` share. It is automounted read-only at
-`/mnt/infernalnexus/roms`.
+The authoritative console ROM library is the `roms` directory of the `nas1`
+share (DSM `/volume1/nas1/roms`; 23 platform directories as of 2026-12-12). It
+is automounted read-only at `/mnt/infernalnexus/roms` through a CIFS subpath
+mount, so the path consumers use is unchanged.
+
+History: Helix originally mounted the separate DSM shared folder `roms`
+(`//192.168.1.8/roms`). That folder contains only a 0-byte `test` placeholder,
+so `/mnt/infernalnexus/roms` appeared empty even though the mount was healthy
+and read-only. The library was never moved into it. Mounting the library's
+real path repairs Helix without moving, copying or deleting any NAS data. If
+the owner later relocates the library into the dedicated share, change
+`shares.roms.source` in `config/infernalnexus.nix` and run `helix-roms-check`.
+(The MiSTer `tfpga` setup mounts `//192.168.1.8/roms` itself and is unaffected
+by this change; it presumably shares the same emptiness until the DSM data is
+placed there.)
+
+`helix-roms-check` is the physical acceptance check. It never writes and
+exits 0 only when the expected source is mounted read-only and populated
+(at least 5 non-empty platform directories and 100 non-empty files); 2 means
+unmounted, a bare automount stub or the wrong share, 3 means the right share
+is mounted but empty or only placeholders, 4 means it is not read-only and 5
+means it cannot be listed.
 
 Writable console state lives below `/mnt/games_nvme/emulation`. The
 preparation helper resolves available PS2, PS3, PS4 and SNES directories from
