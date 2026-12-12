@@ -373,6 +373,18 @@ EOF
 # builder qualification) binds the fixture content over just that one
 # path; everything else is a real, read-only view of the host, with this
 # scenario's own scratch directory re-exposed read-write on top of it.
+# A read-only bind (--ro-bind / /) genuinely cannot have new entries
+# created under it -- confirmed directly: a host where /etc/helix does not
+# already exist (every host except Helix itself, e.g. CI) fails with
+# "Can't mkdir /etc/helix: Read-only file system" even with a preceding
+# --dir, since --dir still has to create that entry somewhere, and
+# "somewhere" is still inside the read-only bind. --tmpfs /etc replaces
+# just that one subtree with a fresh, writable, empty directory first (not
+# the whole root), so --dir and the real bind onto /etc/helix both land in
+# a writable tmpfs instead. Nothing else in this script reads the host's
+# real /etc (network name resolution is irrelevant here: the git fetch is
+# redirected to a local bare repository, and the only other network-using
+# command, nix-build, is itself mocked).
 run_deploy() {
   out="$env_dir/output"
   mkdir -p "$env_dir/tmp-unused"
@@ -382,6 +394,7 @@ run_deploy() {
     --dev /dev \
     --proc /proc \
     --bind "$env_dir" "$env_dir" \
+    --tmpfs /etc \
     --dir /etc/helix \
     --bind "$etc_helix" /etc/helix \
     --unshare-net \
