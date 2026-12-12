@@ -105,6 +105,15 @@ for name in names:
     assert (assets / "steam.css").is_file()
     assert (assets / "ghostty.ghostty").is_file()
     assert (assets / "zed.json").is_file()
+    source_palette = json.loads(palettes_json.read_text(encoding="utf-8"))
+    contract = json.loads((assets / "palette.json").read_text())
+    assert contract["schemaVersion"] == 1 and contract["id"] == name
+    assert contract["appearance"] == "dark"
+    assert contract["colors"] == source_palette["base"] | {
+        k: v for k, v in source_palette["themes"][name].items()
+        if k not in {"name", "description", "random"}
+    }
+    assert (assets / "palette.css").is_file()
     element_tree.parse(assets / "wallpaper.svg")
     lockscreen = assets / "lockscreen.svg"
     root = element_tree.parse(lockscreen).getroot()
@@ -209,3 +218,94 @@ with tempfile.TemporaryDirectory() as temporary_directory:
     assert zed_settings["experimental.theme_overrides"]["unrelated.key"] == "#000000"
 
 print("Theme settings merge fixtures passed.")
+
+# Appearance contract, publication, recovery and read-only drift fixtures.
+AUTH_SPEC = importlib.util.spec_from_file_location(
+    "appearance_authority", ROOT / "scripts/appearance-authority.py"
+)
+AUTH = importlib.util.module_from_spec(AUTH_SPEC)
+AUTH_SPEC.loader.exec_module(AUTH)
+for name in names:
+    assert AUTH.read_contract(generated / name, name)["id"] == name
+assert AUTH.portal_scheme("v u 1") == 1
+assert AUTH.portal_scheme("v v u 2") == 2
+assert AUTH.portal_scheme("v s 1") is None
+assert AUTH.portal_accent("v (ddd) 0.2 0.4 0.6") == (51, 102, 153)
+assert AUTH.portal_accent("v v (ddd) 0.2 0.4 0.6") == (51, 102, 153)
+assert AUTH.portal_accent("v (ddd) 2 0 0") is None
+assert AUTH.kde_portal_scheme("#181C19") == 1
+assert AUTH.kde_portal_scheme("#FFFF00") == 2
+with tempfile.TemporaryDirectory() as directory:
+    root = pathlib.Path(directory)
+    config, state = root / "config", root / "state"
+    settings = ROOT / "config/theme"
+    source = generated / "petrol"
+    cmd = [sys.executable, str(ROOT / "scripts/appearance-authority.py"),
+           "--config", str(config), "--state", str(state),
+           "--themes", str(generated), "--settings", str(settings)]
+    subprocess.run(cmd + ["begin", "petrol"], check=True)
+    assert (state / "theme-pending").exists()
+    for version in ("3.0", "4.0"):
+        MODULE.merge_ini(settings / f"gtk-{version}-settings.ini",
+                         config / f"gtk-{version}/settings.ini")
+    MODULE.merge_zed(source / "zed.json", config / "zed/settings.json")
+    AUTH.atomic_text(config / "ghostty/profile.ghostty", (source / "ghostty.ghostty").read_text())
+    AUTH.atomic_text(config / "AdwSteamGtk/custom.css", (source / "steam.css").read_text())
+    assert AUTH.result(AUTH.inspect(config, state, generated, settings, False)) == 1
+    subprocess.run(cmd + ["publish", "petrol"], check=True)
+    assert not (state / "theme-pending").exists()
+    assert (config / "helix/theme/current").resolve() == source.resolve()
+    rows = AUTH.inspect(config, state, generated, settings, False)
+    assert not any(status == "FAIL" for _, status, _ in rows), rows
+    assert AUTH.result(rows) == 2  # no live session, not a false pass
+    # Qualify verifier semantics using the upstream portal's wire shape;
+    # these are fixtures, not a live KDE session.
+    palette = AUTH.read_contract(source, "petrol")["colors"]
+    groups = {
+        ("Colors:Window", "BackgroundNormal"): "surface",
+        ("Colors:View", "BackgroundNormal"): "background",
+        ("Colors:View", "ForegroundNormal"): "text",
+        ("Colors:Selection", "BackgroundNormal"): "selection",
+        ("Colors:Window", "DecorationFocus"): "accent",
+    }
+    def fake_run(*args):
+        if args[0] == "kreadconfig6":
+            return ",".join(map(str, AUTH.rgb(palette[groups[(args[-3], args[-1])]])))
+        if args[-1] == "color-scheme":
+            return "v u 1"
+        if args[-1] == "accent-color":
+            return "v (ddd) " + " ".join(str(v / 255) for v in AUTH.rgb(palette["selection"]))
+        return None
+    original_run = AUTH.run
+    try:
+        AUTH.run = fake_run
+        assert AUTH.result(AUTH.inspect(config, state, generated, settings, True)) == 0
+        AUTH.run = lambda *args: None if args[-1] == "accent-color" else fake_run(*args)
+        assert AUTH.result(AUTH.inspect(config, state, generated, settings, True)) == 2
+        AUTH.run = lambda *args: "v (ddd) 1 0 0" if args[-1] == "accent-color" else fake_run(*args)
+        assert AUTH.result(AUTH.inspect(config, state, generated, settings, True)) == 1
+    finally:
+        AUTH.run = original_run
+    AUTH.atomic_text(config / "ghostty/profile-name", "moss\n")
+    AUTH.atomic_text(config / "ghostty/profile.ghostty", "custom profile\n")
+    rows = AUTH.inspect(config, state, generated, settings, False)
+    assert ("Ghostty", "OVERRIDE", "moss") in rows
+    assert AUTH.result(rows) == 2
+    AUTH.atomic_text(config / "AdwSteamGtk/custom.css", "drift")
+    assert AUTH.result(AUTH.inspect(config, state, generated, settings, False)) == 1
+    subprocess.run(cmd + ["begin", "fern"], check=True)
+    assert (config / "helix/theme/current").resolve() == source.resolve()
+    subprocess.run(cmd + ["publish", "fern"], check=True)
+    assert (config / "helix/theme/current").resolve() == (generated / "fern").resolve()
+
+with tempfile.TemporaryDirectory() as directory:
+    second = pathlib.Path(directory)
+    subprocess.run(
+        [sys.executable, str(ROOT / "scripts/generate-theme-family.py"), str(palettes_json),
+         str(ROOT / "config/theme"), str(second)], check=True
+    )
+    for name in names:
+        for filename in ("palette.json", "palette.css"):
+            assert (second / name / filename).read_bytes() == (generated / name / filename).read_bytes()
+
+print("Appearance Authority fixtures passed.")

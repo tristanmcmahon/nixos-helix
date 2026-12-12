@@ -1,0 +1,75 @@
+# Helix Appearance Authority
+
+One canonical palette family, native inheritance first, explicit contracts
+second, bounded adapters third. No new daemon or application patch.
+
+## Published contract
+
+The generator derives `palette.json` and `palette.css` from the existing
+`config/theme/palettes.nix`, alongside each existing generated asset. Consumers
+read `$XDG_CONFIG_HOME/helix/theme/current/palette.json` (default ~/.config).
+Schema version 1 contains id, name, appearance and colors (all fourteen
+canonical roles). CSS exports kebab-case --helix-* properties. Watch the
+parent directory for atomic symlink replacement; reopen the file on change.
+Consumers must tolerate absence and unsupported schema versions. Neither
+contract requires Helix-specific code in an independent application.
+
+## Ownership and recovery
+
+`helix-theme NAME`, random and reapply serialize through a user-state flock.
+The intended palette and an interruption marker are atomically recorded first.
+Existing GTK and Zed owned-key merges remain in place; Steam CSS and Ghostty
+Main are atomically replaced. Explicit Ghostty profile choices are preserved.
+After the existing native application sequence, publish the current symlink
+atomically and clear the interruption marker. This is not a transaction
+across KDE, applications and files. A failed apply leaves the intended
+selection and marker; reapply retries that palette, not a new random draw.
+Never kill applications or alter recovery/lock/authentication policy. Existing
+best-effort live application operations remain best effort.
+
+`helix-theme status` is diagnostic and read-only. `helix-theme --check`
+returns 0 for verified managed checks, 1 for drift/failure, 2 for incomplete
+native checks (no KDE session, unavailable or unrecognised portal reply).
+`helix-theme reapply` repairs managed state without rotating the palette.
+Checks distinguish on-disk settings from actual application rendering.
+Signal's dark mode, Steam renderer, Qt application rendering and future
+adapters are not automatically certified.
+
+## Native publication
+
+KDE remains the colour scheme authority. Verify owned KDE colour keys with
+kreadconfig6 and the real Settings portal via D-Bus. Upstream KDE portal
+currently publishes QPalette::Highlight as accent-color, so expect the
+selection role, not DecorationFocus. KDE derives color-scheme from window
+background qGray < 192; the intentionally bright Hot Dog Stand surface can
+publish light even though the Helix policy/contract is dark. This is a
+documented exception, not a new portal or a global override. Actual pinned
+KDE behaviour must be qualified. GTK retains Breeze Dark, not arbitrary
+palette recolouring. The portal is not assumed to force applications to
+consume its accent. Native typography remains inherited, not newly managed.
+
+## Qualification
+
+1. Run quick and full release checks in an isolated worktree.
+2. Deploy candidate with normal isolated deployment tooling; preserve golden.
+3. Run helix-theme reapply, status and --check in a real Plasma session.
+4. Apply Fern, Petrol and Hot Dog Stand; inspect KDE, GTK, Firefox, Signal
+   (System), Ghostty Main and Zed. Confirm portal values and changes:
+   busctl --user monitor org.freedesktop.portal.Desktop
+   (stop with Ctrl-C). Restore a civilised palette afterward.
+5. Select an explicit Ghostty profile and verify it survives reapply/rotation.
+6. Verify lock/unlock, login, and Steam's separate skin/restart semantics.
+7. Cold-login qualification: ensure the active palette and pointer agree.
+
+Static fixtures exercise all seven contracts, atomic pointer replacement,
+interruption marker, owned drift detection and override handling. Physical
+rendering and portal notifications remain manual acceptance criteria.
+
+## Deferred
+
+Desktop Prime ordering requires coordination with its separate PR #171;
+do not merge it into this branch or assume an arbitrary startup delay is a
+guarantee. A later change should coordinate via a verified login readiness
+signal, not poll continuously. hamTunes, keyboard RGB and Google Chat CSS
+remain optional independent adapters. No per-app font rewrite or Signal
+modification is part of this implementation.
