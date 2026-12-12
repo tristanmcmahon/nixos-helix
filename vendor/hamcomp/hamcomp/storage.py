@@ -132,7 +132,9 @@ def verify_workspace(mounts: dict[int, Mount], backing_of, images: dict[Path, tu
     reads all of them from the host so fixtures can exercise every failure.
     Returns (host mount, image size).
     """
-    found = [m for m in mounts.values() if m.point == WORKSPACE]
+    # systemd's automount stub (autofs) sits at the same point; only the real
+    # filesystem mounted over it counts, and there must be exactly one.
+    found = [m for m in mounts.values() if m.point == WORKSPACE and m.fs != "autofs"]
     if len(found) != 1:
         raise StorageError("workspace is not a dedicated mount")
     mount = found[0]

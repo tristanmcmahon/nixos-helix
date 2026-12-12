@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 
 from .evidence import EvidenceError, tree_digest
-from .publish import GAME, PublishError, read_pointer
+from .publish import GAME, PublishError, read_pointer, version_digest, version_modes
 
 ENTRYPOINTS = {"sm64ex": "sm64.us.f3dex2e"}
 
@@ -37,15 +37,18 @@ def resolve(library: Path, saves: Path, game: str) -> Launch:
         raise LaunchError(str(exc)) from exc
     if pointer is None:
         raise LaunchError("not installed")
-    tree = library / game / "versions" / pointer["version"] / "tree"
+    version_dir = library / game / "versions" / pointer["version"]
+    tree = version_dir / "tree"
     try:
-        if tree_digest(tree) != pointer["version"]:
+        if version_digest(version_dir) != pointer["version"]:
             raise LaunchError("installed version failed digest verification")
     except (EvidenceError, OSError) as exc:
         raise LaunchError(f"installed version unreadable: {exc}") from exc
     exe = tree / ENTRYPOINTS[game]
-    if not exe.is_file() or not os.access(exe, os.X_OK):
-        raise LaunchError("entrypoint missing or not executable")
+    if not exe.is_file():
+        raise LaunchError("entrypoint missing")
+    # Executability is not required here: the NAS cannot carry the bit. Running
+    # goes through stage_for_run(), which restores it on a verified local copy.
     save_dir = saves / game
     if saves.is_symlink() or not saves.is_dir():
         raise LaunchError("saves directory unavailable; refusing to create or fall back")
@@ -53,3 +56,32 @@ def resolve(library: Path, saves: Path, game: str) -> Launch:
     return Launch(argv=(str(exe), "--savepath", str(save_dir)),
                   env={"HOME": str(save_dir), "XDG_DATA_HOME": str(save_dir)},
                   cwd=tree, version=pointer["version"])
+
+
+def stage_for_run(version_dir: Path, cache: Path) -> Path:
+    """Verified, disposable local copy with the intended modes restored.
+
+    Reason (recorded, not assumed): the NAS mount forces file_mode=0664, so a
+    program cannot be executed in place. The copy is re-verified against the
+    version digest and reused only while it still matches.
+    """
+    digest = version_dir.name
+    modes = version_modes(version_dir)
+    target = cache / digest
+    if target.is_dir() and tree_digest(target) == digest:
+        return target
+    import shutil
+    if target.exists():
+        shutil.rmtree(target)
+    cache.mkdir(parents=True, exist_ok=True)
+    partial = cache / f".{digest}.partial"
+    if partial.exists():
+        shutil.rmtree(partial)
+    shutil.copytree(version_dir / "tree", partial, symlinks=False)
+    for rel, executable in (modes or {}).items():
+        os.chmod(partial / rel, 0o755 if executable else 0o644)
+    if tree_digest(partial) != digest:
+        shutil.rmtree(partial, ignore_errors=True)
+        raise LaunchError("local run copy failed digest verification")
+    os.rename(partial, target)
+    return target

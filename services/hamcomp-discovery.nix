@@ -25,10 +25,24 @@ let
 
   # Immutable reviewed source: a byte copy of vendor/hamcomp (vendor/sources.json
   # records the upstream commit). Never a mutable user checkout.
-  workerSource = pkgs.runCommand "hamcomp-discovery-source" { } ''
-    mkdir -p $out
-    cp -r ${../vendor/hamcomp/hamcomp} $out/hamcomp
-  '';
+  workerSource = lib.fileset.toSource {
+    root = ../vendor/hamcomp;
+    # Only the modules the discovery worker imports. The vendored snapshot also
+    # carries hamComp's build, verifier and launch code; selecting at the source
+    # means game-side changes cannot alter this closure, its qualified identity
+    # or force re-commissioning of an unrelated service.
+    fileset = lib.fileset.unions (
+      map (name: ../vendor/hamcomp/hamcomp/${name}) [
+        "__init__.py"
+        "discovery_worker.py"
+        "local_advice.py"
+        "paths.py"
+        "storage.py"
+        "sources/__init__.py"
+        "sources/github.py"
+      ]
+    );
+  };
 
   profileStage = "/run/hamcomp-discovery/hamllm";
   hamllmProfiles = "${helix.home}/.local/state/hamllm/profiles.json";

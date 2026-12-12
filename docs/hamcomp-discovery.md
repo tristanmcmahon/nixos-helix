@@ -127,6 +127,16 @@ in a reviewed change, if that ever needs to move.
 - No game builder, publisher, NVMe quota or verifier exists yet; discovery
   alone does not meet the playable-game criterion.
 
+## Closure identity scope
+
+The qualification marker binds the worker's closure. That closure contains only
+the vendored modules the worker imports (`__init__`, `discovery_worker`,
+`local_advice`, `paths`, `storage`, `sources/github`), selected at the source
+with `lib.fileset`. hamComp's build, verifier, launch and game code in the same
+vendored snapshot cannot change it, so game-side vendor refreshes never require
+re-commissioning; a change to a worker module, the sandbox, the rules or the
+gate does.
+
 ## Commissioning record (2026-12-13)
 
 Physically commissioned on Helix against Infernalnexus with the dedicated
