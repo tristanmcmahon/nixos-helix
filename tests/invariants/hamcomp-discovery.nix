@@ -69,7 +69,7 @@ assert hc.qualificationMarker == "/etc/hamcomp/discovery-qualified";
 assert lib.hasInfix "credentials=${hc.credentialsFile}" dedicatedMount.options;
 assert lib.hasSuffix "/data/hamcomp/autonomy/discovery" hc.source;
 # No timer unless explicitly enabled.
-assert enabled.systemd.timers.hamcomp-discovery.timerConfig.OnUnitActiveSec == "6h";
+assert enabled.systemd.timers.hamcomp-discovery.timerConfig.OnUnitActiveSec == "20min";
 # The workspace image is off by default and, when on, is a loop-mounted ext4 file
 # on games_nvme created by a one-shot that never touches an existing image.
 assert config.helix.hamcomp.workspace.enable;

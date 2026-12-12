@@ -34,6 +34,8 @@ class Found:
     source: str
     url: str
     note: str
+    stars: int | None = None
+    updated_at: str = ""
 
 
 def http_fetch(url: str, headers: dict[str, str]) -> bytes:
@@ -83,6 +85,8 @@ def search_topic(topic: str, fetch: Fetch = http_fetch, pages: int = 2,
                 source=f"github-topic:{topic}",
                 url=item["html_url"],
                 note=f"{description} [stars {item.get('stargazers_count', 0)}]".strip(),
+                stars=item.get("stargazers_count"),
+                updated_at=item.get("pushed_at") or item.get("updated_at") or "",
             ))
         if len(items) < 50:
             break
