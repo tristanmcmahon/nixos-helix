@@ -51,50 +51,43 @@ reboot), or `systemctl stop hamcomp-discovery.timer hamcomp-discovery.service`.
 
 ## One-time attended commissioning
 
-Everything privileged is in this list; nothing else needs the owner.
-
 **1. DSM (owner, once, web UI).** Create a local user `hamcomp-discovery`: no
-admin, no applications other than SMB, no quota exemptions, a long random
-password. Grant it **no** share permission on anything except `nas1`, and on
-`nas1` restrict it with folder permissions: *Traverse folders / execute files*
-only on `data`, `data/hamcomp` and `data/hamcomp/autonomy`; *Read/Write* on
-`data/hamcomp/autonomy/discovery` only (create that directory if absent). The
-acceptance script verifies the sibling denial; it cannot configure DSM.
+admin, no applications other than SMB, a long random password. Grant it
+**no** share permission except `nas1`, and on `nas1` restrict it with folder
+permissions: *Traverse folders / execute files* only on `data`, `data/hamcomp`
+and `data/hamcomp/autonomy`; *Read/Write* on
+`data/hamcomp/autonomy/discovery` only (create that directory if absent).
+Acceptance verifies the sibling denial; it cannot configure DSM.
 
-**2. Credentials (root, Helix).**
-
-```bash
-sudo install -d -m 0700 -o root -g root /etc/nixos/secrets
-sudoedit /etc/nixos/secrets/hamcomp-discovery-smb   # username=hamcomp-discovery / password=...
-sudo chmod 0600 /etc/nixos/secrets/hamcomp-discovery-smb
-```
-
-**3. Enable (owner, Git, then rebuild).** Merge hamComp's integration PR and
-this Helix PR; set
-`helix.hamcomp.discovery = { enable = true; inference.enable = true; };` in
-`configuration.nix`; follow the normal Helix promotion flow
-(`./scripts/rebuild.sh test`, `helix-health --check`, then `switch`).
-
-**4. Accept (root, idle host).**
+**2. Everything privileged, in one command** (from a clean checkout of the
+merged branch, host idle, games closed):
 
 ```bash
-sudo hamcomp-discovery-accept
+./scripts/hamcomp-commission.sh --inference     # omit --inference for discovery only
 ```
 
-It verifies the credentials file, loads the egress table, proves from the
-server side that the dedicated account cannot read sibling NAS data (`nas1`,
-`data`, `hamcomp`, `autonomy`, `media`, `backups`, `roms` — mounted read-only,
-unmounted immediately), runs the sandboxed probe (identity, no capabilities,
-dedicated mount identity, atomic replace in the subtree, denied paths, denied
-egress to the Internet, NAS, LAN services and loopback), runs the gate in its
-pre-marker mode, installs the marker, then performs one attended tick through
-the real unit and validates the catalogue. A failed attended tick removes the
-marker again. Nothing it does writes outside the dedicated subtree.
+It runs as you and calls `sudo` only for: installing the credentials file
+(you type the DSM password once; it travels over stdin, never a command line
+or log), a temporary `nixos-rebuild test` with the worker enabled for this
+boot only, `helix-health --check`, and `hamcomp-discovery-accept`. Acceptance
+verifies the credentials file, loads the egress table, proves server-side that
+the dedicated account can mount its own subtree and cannot read sibling NAS
+data (`nas1`, `data`, `hamcomp`, `autonomy`, `media`, `backups`, `roms`,
+mounted read-only and unmounted immediately), runs the sandboxed probe
+(identity, no capabilities, dedicated mount identity, atomic replace in the
+subtree, denied paths, denied egress to the Internet, NAS, LAN services and
+loopback), runs the gate in its pre-marker mode, installs the marker, then
+performs one attended tick through the real unit and validates a fresh
+catalogue. A failed tick removes the marker again. Nothing it does writes
+outside the dedicated subtree. A reboot reverts to the committed (disabled)
+configuration.
 
-**5. Schedule (owner, Git).** Set `timer.enable = true`; rebuild. Ticks run
-every six hours (initial default) with no notification. Inspect with
-`journalctl -u hamcomp-discovery` or the NAS catalogue
-(`/mnt/hamcomp-discovery/catalogue.json`).
+**3. Promote (owner, Git).** Set
+`helix.hamcomp.discovery = { enable = true; inference.enable = true; timer.enable = true; };`
+and follow the normal reviewed flow. The marker is bound to the worker closure,
+so promotion with different code or sandbox requires re-running step 2. Ticks
+then run every six hours with no notification. Inspect with
+`journalctl -u hamcomp-discovery` or `/mnt/hamcomp-discovery/catalogue.json`.
 
 ## Limits and open qualification
 
@@ -103,8 +96,7 @@ every six hours (initial default) with no notification. Inspect with
   accepts exactly one URL shape.
 - The ACL separation is DSM-side; acceptance proves it by observation at one
   point in time, not continuously.
-- The vendored snapshot must be refreshed from a merged upstream commit with
-  `scripts/vendor-sync.sh hamcomp <commit>`; until hamComp's commit is pushed
-  upstream the recorded commit is not yet fetchable from GitHub.
+- The vendored snapshot is reproducible with `scripts/vendor-sync.sh hamcomp <commit>`
+  (verified byte-identical for the recorded commit); refresh it after hamComp merges.
 - No game builder, publisher, NVMe quota or verifier exists yet; discovery
   alone does not meet the playable-game criterion.
