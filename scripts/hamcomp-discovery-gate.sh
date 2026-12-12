@@ -58,8 +58,11 @@ rules=$(nft list table inet hamcomp_discovery 2>/dev/null) || skip "egress table
 [[ $rules == *"meta skuid $uid"* && $rules == *drop* ]] || skip "egress table incomplete"
 
 # Idle and resource admission.
+# /proc/loadavg always has two decimals; compare in hundredths in plain bash
+# (awk's variable names collide with gawk builtins such as "load").
 load1=$(cut -d' ' -f1 /proc/loadavg)
-awk -v load="$load1" -v max="$max_load" 'BEGIN {exit !(load < max)}' || skip "load $load1 too high"
+[[ $load1 =~ ^[0-9]+\.[0-9]{2}$ ]] || skip "unreadable load average"
+((10#${load1/./} < max_load * 100)) || skip "load $load1 too high"
 available_kib=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
 ((available_kib >= min_memory_mib * 1024)) || skip "memory available is low"
 for name in "${busy_processes[@]}"; do
