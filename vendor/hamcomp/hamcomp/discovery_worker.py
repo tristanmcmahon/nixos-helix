@@ -22,6 +22,7 @@ from .paths import DISCOVERY_MOUNT, DISCOVERY_SOURCE
 from .storage import StorageError, _directory
 from .sources import github
 from .local_advice import advise
+from . import research
 
 TOPICS = github.DEFAULT_TOPICS
 REPO = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
@@ -29,6 +30,7 @@ MAX_RESPONSE = 1024 * 1024
 MAX_CANDIDATES = 500
 MAX_STATE = 2 * 1024 * 1024
 MAX_ADVICE = 2
+MAX_RESEARCH = 3
 STATE_FILE = "catalogue.json"
 
 
@@ -43,9 +45,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def fetch_public(url: str, headers: dict[str, str]) -> bytes:
     parsed = urllib.parse.urlsplit(url)
-    if (parsed.scheme, parsed.netloc, parsed.path) != (
-        "https", "api.github.com", "/search/repositories"
-    ) or parsed.fragment:
+    if (parsed.scheme != "https" or parsed.netloc != "api.github.com"
+            or parsed.fragment or not (
+                parsed.path == "/search/repositories" or
+                (re.fullmatch(r"/repos/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/readme", parsed.path)
+                 and not parsed.query))):
         raise WorkerError("unexpected discovery URL")
     # Never inherit tokens, proxies or redirects.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
@@ -100,7 +104,7 @@ def save_state(directory: Path, data: dict) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def tick(directory: Path, *, fetch=fetch_public, adviser=None, now=None) -> dict:
+def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, now=None) -> dict:
     """One bounded tick. Injected fetch/adviser are for offline fixture tests."""
     state = load_state(directory)
     entries = state["candidates"]
@@ -120,8 +124,12 @@ def tick(directory: Path, *, fetch=fetch_public, adviser=None, now=None) -> dict
         if existing.get("note") != note:
             existing.pop("advice", None)
             existing.pop("attempts", None)
+        if item.updated_at and existing.get("updated_at") != item.updated_at:
+            existing.pop("research", None)
+            existing.pop("research_attempts", None)
         entries[key] = {**existing, "repo": item.repo, "note": note,
-                        "url": "https://github.com/" + item.repo, "seen": timestamp}
+                        "url": "https://github.com/" + item.repo, "seen": timestamp,
+                        "stars": item.stars, "updated_at": item.updated_at}
     if adviser is not None:
         # Failed local inference is deferred, not escalated to a cloud model.
         pending = sorted((v for v in entries.values()
@@ -133,6 +141,26 @@ def tick(directory: Path, *, fetch=fetch_public, adviser=None, now=None) -> dict
             if result is not None:
                 item["advice"] = {"model": result.model, "disposition": result.disposition,
                                   "reason": result.reason}
+    if researcher is not None:
+        pending = sorted((v for v in entries.values()
+                          if "research" not in v and v.get("research_attempts", 0) < 2),
+                         key=lambda v: (v.get("research_attempts", 0),
+                                        -(v.get("stars") or 0), v["repo"].lower()))
+        for item in pending[:MAX_RESEARCH]:
+            try:
+                source, digest = research.readme(item["repo"], fetch)
+                # Repository name and description are public metadata evidence too;
+                # a README that never spells the game out often relies on them.
+                context = f"Repository: {item['repo']}\nDescription: {item.get('note', '')}\n\nREADME:\n"
+                result = researcher(item["repo"], context + source)
+                item["research_attempts"] = item.get("research_attempts", 0) + 1
+                if result:
+                    item["research"] = {**result, "readme_sha256": digest,
+                                        "source": item["url"], "researched_at": timestamp}
+            except (OSError, ValueError, KeyError, TypeError):
+                item["research_attempts"] = item.get("research_attempts", 0) + 1
+            # Checkpoint each investigation even if the service times out later.
+            save_state(directory, state)
     state["last_success"] = timestamp
     save_state(directory, state)
     return state
@@ -159,10 +187,10 @@ def main(argv=None) -> int:
             if args.check:
                 print("hamcomp discovery mount ok")
                 return 0
-            adviser = None
+            researcher = None
             if args.hamllm:
-                adviser = lambda repo, note: advise(args.hamllm, repo, note, "classify", timeout=60)
-            tick(state, adviser=adviser)
+                researcher = lambda repo, source: research.investigate(args.hamllm, repo, source, timeout=60)
+            tick(state, researcher=researcher)
         return 0
     except (StorageError, WorkerError, github.DiscoveryError, OSError,
             ValueError, TypeError, KeyError) as exc:

@@ -24,7 +24,8 @@ ALLOWED_ENV = ("PATH", "HOME", "LANG", "SOURCE_DATE_EPOCH", "TMPDIR")
 # Toolchain variables a reviewed Nix shell may add (compiler wrappers etc.).
 TOOL_ENV = frozenset({"PKG_CONFIG", "PKG_CONFIG_PATH", "CC", "CXX", "AR", "AS", "LD", "NM",
                       "OBJCOPY", "OBJDUMP", "RANLIB", "READELF", "SIZE", "STRINGS", "STRIP",
-                      "SDL2_PATH", "CONFIG_SHELL"})
+                      "SDL2_PATH", "CONFIG_SHELL", "LIBGL_ALWAYS_SOFTWARE",
+                      "__GLX_VENDOR_LIBRARY_NAME", "SDL_AUDIODRIVER", "SDL_VIDEODRIVER"})
 
 
 class RunnerError(RuntimeError):
@@ -50,7 +51,9 @@ class Result:
 
 def sandbox_argv(bwrap: str, work: Path, out: Path, argv: tuple[str, ...],
                  path_env: str, *, store: str = "/nix/store",
-                 extra_env: dict[str, str] | None = None) -> list[str]:
+                 extra_env: dict[str, str] | None = None,
+                 symlinks: dict[str, str] | None = None,
+                 ro_binds: tuple[str, ...] = ()) -> list[str]:
     """Build the bubblewrap command. Pure; unit-testable without running it."""
     if not argv or not all(isinstance(a, str) and "\0" not in a for a in argv):
         raise RunnerError("invalid argv")
@@ -63,6 +66,18 @@ def sandbox_argv(bwrap: str, work: Path, out: Path, argv: tuple[str, ...],
                 or not (key in TOOL_ENV or key.startswith("NIX_"))):
             raise RunnerError(f"environment variable not allowed: {key}")
         extra += ["--setenv", key, value]
+    binds = []
+    for path in ro_binds:
+        if path not in ("/run/opengl-driver",):
+            raise RunnerError(f"read-only bind not allowed: {path}")
+        binds += ["--ro-bind-try", path, path]
+    links = []
+    for dest, target in sorted((symlinks or {}).items()):
+        # Only the conventional interpreter paths, pointing into the read-only store.
+        if dest not in ("/usr/bin/env", "/bin/sh") or not target.startswith(store + "/") \
+                or ".." in target or "\0" in target:
+            raise RunnerError(f"symlink not allowed: {dest}")
+        links += ["--symlink", target, dest]
     return [
         bwrap,
         "--unshare-all",            # user, ipc, pid, net, uts, cgroup: no network
@@ -79,6 +94,8 @@ def sandbox_argv(bwrap: str, work: Path, out: Path, argv: tuple[str, ...],
         "--setenv", "LANG", "C.UTF-8",
         "--setenv", "SOURCE_DATE_EPOCH", "1",
         "--setenv", "TMPDIR", "/tmp",
+        *binds,
+        *links,
         *extra,
         "--", *argv,
     ]
@@ -97,8 +114,11 @@ def _tree_size(path: Path) -> int:
 
 def run(bwrap: str, work: Path, out: Path, argv: tuple[str, ...], path_env: str,
         limits: Limits = Limits(), *, log: Path | None = None,
-        extra_env: dict[str, str] | None = None) -> Result:
-    command = sandbox_argv(bwrap, work, out, argv, path_env, extra_env=extra_env)
+        extra_env: dict[str, str] | None = None,
+        symlinks: dict[str, str] | None = None,
+        ro_binds: tuple[str, ...] = ()) -> Result:
+    command = sandbox_argv(bwrap, work, out, argv, path_env, extra_env=extra_env,
+                           symlinks=symlinks, ro_binds=ro_binds)
 
     def apply_limits():
         os.setsid()

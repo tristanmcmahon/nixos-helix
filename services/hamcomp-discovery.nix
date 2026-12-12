@@ -36,6 +36,7 @@ let
         "__init__.py"
         "discovery_worker.py"
         "local_advice.py"
+        "research.py"
         "paths.py"
         "storage.py"
         "sources/__init__.py"
@@ -288,7 +289,7 @@ in
 {
   options.helix.hamcomp.discovery = {
     enable = lib.mkEnableOption "the declarations for hamComp's bounded discovery worker (runs nothing until accepted)";
-    timer.enable = lib.mkEnableOption "the six-hour discovery timer (only after hamcomp-discovery-accept has passed)";
+    timer.enable = lib.mkEnableOption "the idle-gated catalogue research timer (only after hamcomp-discovery-accept has passed)";
     inference.enable = lib.mkEnableOption "advisory classification through local hamLLM (second gate: loopback, cloud-disabled Ollama and an idle GPU)";
   };
 
@@ -405,7 +406,7 @@ in
                 "${hamllm}/bin/hamllm"
               ]
             );
-            TimeoutStartSec = if cfg.inference.enable then 330 else 150;
+            TimeoutStartSec = if cfg.inference.enable then 600 else 150;
             # Exit 2 is a recorded deferral (NAS down, fetch failed, model
             # declined): silent by contract, inspectable in the journal.
             SuccessExitStatus = 2;
@@ -433,8 +434,8 @@ in
         wantedBy = [ "timers.target" ];
         timerConfig = {
           OnBootSec = "20min";
-          OnUnitActiveSec = "6h";
-          RandomizedDelaySec = "15min";
+          OnUnitActiveSec = "20min";
+          RandomizedDelaySec = "2min";
           Unit = "hamcomp-discovery.service";
         };
       };
