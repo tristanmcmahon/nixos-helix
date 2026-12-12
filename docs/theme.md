@@ -179,6 +179,21 @@ autostart that rotates among civilized themes; each login applies exactly one
 theme. The same login script also force-writes Plasma's performance baseline
 (animations, compositor effects, splash, tearing, Baloo indexing) every time,
 so a change made through System Settings does not outlive the next login.
+
+The screen-edge glow (the approach hint before an auto-hidden panel appears)
+is disabled with the native KWin `[Plugins] screenedgeEnabled=false` setting.
+The theme applicator also explicitly unloads the running `screenedge` effect
+through KWin's D-Bus interface: reconfigure alone was insufficient on Helix.
+A failed live unload is non-fatal; the persisted setting remains. This affects
+the visual hint at all screen edges, not the underlying panel or edge activation.
+To inspect the live state:
+
+```bash
+busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects isEffectLoaded s screenedge
+```
+
+Expected: `b false`. This tweak uses stock KDE and is independent of the
+parked Dolphin presentation experiment.
 Theme application updates selected KDE keys and merges only repository-owned
 GTK and Zed keys (`theme` and `experimental.theme_overrides`; Zed's
 `agent_servers`, set separately by `helix-zed-agent-setup`, is untouched).

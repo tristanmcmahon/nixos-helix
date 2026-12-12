@@ -142,6 +142,12 @@ let
           kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor 0
           kwriteconfig6 --file ksplashrc --group KSplash --key Theme None
           kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled false
+          # Hidden panels need no glowing approach hint. Persist the native
+          # setting and unload the effect live; reconfigure alone did not.
+          kwriteconfig6 --file kwinrc --group Plugins --key screenedgeEnabled --type bool false
+          if ! busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects unloadEffect s screenedge >/dev/null 2>&1; then
+            printf 'KWin screen-edge live unload unavailable; persisted disabled setting.\n' >&2
+          fi
           kwriteconfig6 --file kwinrc --group Compositing --key AllowTearing true
           balooctl6 disable 2>/dev/null || true
         fi
