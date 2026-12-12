@@ -149,7 +149,10 @@ def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, 
         for item in pending[:MAX_RESEARCH]:
             try:
                 source, digest = research.readme(item["repo"], fetch)
-                result = researcher(item["repo"], source)
+                # Repository name and description are public metadata evidence too;
+                # a README that never spells the game out often relies on them.
+                context = f"Repository: {item['repo']}\nDescription: {item.get('note', '')}\n\nREADME:\n"
+                result = researcher(item["repo"], context + source)
                 item["research_attempts"] = item.get("research_attempts", 0) + 1
                 if result:
                     item["research"] = {**result, "readme_sha256": digest,

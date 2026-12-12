@@ -175,3 +175,18 @@ fixed on the way, so the evidence is not just "it passed":
 Still not claimed: the build worker, independent verifier host and promotion
 authority are separate work; no game has been built or played from this
 pipeline; the shared HMAC verifier key is not yet provisioned.
+
+## Catalogue research tier (2026-12-13)
+
+The worker now also investigates up to three catalogue candidates per tick:
+it fetches the public README (the only added URL shape, `/repos/<owner>/<repo>/readme`,
+no query, no redirects) and asks local hamLLM what the repository actually
+implements. README text and repository metadata are untrusted data; the reply
+must be strict JSON, the supporting quote must be a literal substring of the
+supplied evidence, and a claimed game title must appear in that evidence.
+`gpt-oss:20b` answers first and `gemma4:12b` is consulted only if it fails.
+Nothing falls back to a remote model. Ticks run every 20 minutes behind the
+same idle gate while the backlog is worked through (about 6 GitHub requests per
+tick against the 60/hour unauthenticated limit); return the timer to six hours
+once the first pass completes. Worst case per tick is about eight minutes, so
+the unit allows 600 s.

@@ -406,7 +406,7 @@ in
                 "${hamllm}/bin/hamllm"
               ]
             );
-            TimeoutStartSec = if cfg.inference.enable then 330 else 150;
+            TimeoutStartSec = if cfg.inference.enable then 600 else 150;
             # Exit 2 is a recorded deferral (NAS down, fetch failed, model
             # declined): silent by contract, inspectable in the journal.
             SuccessExitStatus = 2;

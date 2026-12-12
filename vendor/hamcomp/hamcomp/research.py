@@ -36,6 +36,21 @@ def readme(repo, fetch):
     return raw.decode("utf-8", "replace")[:10000], hashlib.sha256(raw).hexdigest()
 
 
+def _squash(text):
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", text.lower()).split())
+
+
+def parse_response(text):
+    """JSON object from a model reply, tolerating one markdown code fence.
+
+    gemma4 wraps its JSON in ```json fences; stripping exactly one fence is
+    deterministic and never executes or interprets anything in the reply.
+    """
+    text = text.strip()
+    fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
+    return json.loads(fenced.group(1) if fenced else text)
+
+
 def validate(data, source):
     if not isinstance(data, dict) or set(data) != {"title", "platform", "kind", "summary", "quote"}:
         return None
@@ -48,31 +63,46 @@ def validate(data, source):
         return None
     if data["kind"] in PLAYABLE and (not data["title"].strip() or not data["platform"].strip()):
         return None
+    # A claimed game identity must be grounded in the text, not the model's memory.
+    if data["kind"] in PLAYABLE and _squash(data["title"]) not in _squash(source):
+        return None
     return data
 
 
+ALIASES = ("fast", "code")   # gpt-oss:20b first; gemma4:12b is the second opinion
+
+
+def _ask(executable, alias, repo, source, env, timeout):
+    model = subprocess.run([str(executable), "resolve", "--host", LOCAL_HOST, alias],
+                           env=env, capture_output=True, text=True,
+                           timeout=15, check=True).stdout.strip()
+    if model not in LOCAL_MODELS:
+        return None
+    output = subprocess.run([str(executable), "run", "--host", LOCAL_HOST,
+                             "--model", alias, "--timeout", str(timeout), "--num-ctx", "8192",
+                             "--system", SYSTEM, "--json"],
+                            input=json.dumps({"repo": repo, "readme": source}), env=env,
+                            capture_output=True, text=True, timeout=timeout, check=True).stdout
+    if len(output) > 8192:
+        return None
+    answer = json.loads(output)
+    if answer["model"] != model:
+        return None
+    result = validate(parse_response(answer["response"]), source)
+    return {**result, "model": model} if result else None
+
+
 def investigate(executable, repo, source, *, timeout=90):
+    """Local models only; the first valid, text-grounded answer wins."""
     if not executable.is_absolute() or not REPO.fullmatch(repo) or not 1 <= timeout <= 120:
         return None
     env = {k: os.environ[k] for k in ("HOME", "PATH", "LANG", "LC_ALL", "HAMLLM_STATE_DIR") if k in os.environ}
     env.update({"HAMLLM_HOST": LOCAL_HOST, "OLLAMA_HOST": LOCAL_HOST, "HAMLLM_KEEP_ALIVE": "0"})
-    try:
-        model = subprocess.run([str(executable), "resolve", "--host", LOCAL_HOST, "code"],
-                               env=env, capture_output=True, text=True,
-                               timeout=15, check=True).stdout.strip()
-        if model not in LOCAL_MODELS:
-            return None
-        output = subprocess.run([str(executable), "run", "--host", LOCAL_HOST,
-                                 "--model", "code", "--timeout", str(timeout), "--num-ctx", "8192",
-                                 "--system", SYSTEM, "--json"],
-                                input=json.dumps({"repo": repo, "readme": source}), env=env,
-                                capture_output=True, text=True, timeout=timeout, check=True).stdout
-        if len(output) > 8192:
-            return None
-        answer = json.loads(output)
-        if answer["model"] != model:
-            return None
-        result = validate(json.loads(answer["response"]), source)
-        return {**result, "model": model} if result else None
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
-        return None
+    for alias in ALIASES:
+        try:
+            result = _ask(executable, alias, repo, source, env, timeout)
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+            continue
+        if result:
+            return result
+    return None
