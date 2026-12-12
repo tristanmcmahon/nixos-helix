@@ -59,7 +59,7 @@ and `data/hamcomp/autonomy`; *Read/Write* on
 `data/hamcomp/autonomy/discovery` only (create that directory if absent).
 Acceptance verifies the sibling denial; it cannot configure DSM.
 
-**2. Everything privileged, in one command** (from a clean checkout of the
+**2. Everything privileged, in one attended session** (from a clean checkout of the
 merged branch, host idle, games closed):
 
 ```bash
@@ -69,8 +69,12 @@ merged branch, host idle, games closed):
 It runs as you and calls `sudo` only for: installing the credentials file
 (you type the DSM password once; it travels over stdin, never a command line
 or log), a temporary `nixos-rebuild test` with the worker enabled for this
-boot only, `helix-health --check`, creating hamComp's fixed-size build workspace
-(see below) and `hamcomp-discovery-accept`. Acceptance
+boot only, `helix-health --check`, physically qualifying the corrected ROM mount
+(`helix-roms-check`, releasing the old mount if needed, plus hamComp's own
+matcher), creating the build workspace (see below) and
+`hamcomp-discovery-accept`. The session exits non-zero if the ROM archive
+fails qualification or the workspace check fails; a workspace that merely
+cannot fit yet is reported as BLOCKED. Acceptance
 verifies the credentials file, loads the egress table, proves server-side that
 the dedicated account can mount its own subtree and cannot read sibling NAS
 data (`nas1`, `data`, `hamcomp`, `autonomy`, `media`, `backups`, `roms`,
@@ -90,18 +94,23 @@ so promotion with different code or sandbox requires re-running step 2. Ticks
 then run every six hours with no notification. Inspect with
 `journalctl -u hamcomp-discovery` or `/mnt/hamcomp-discovery/catalogue.json`.
 
-## Build workspace (hard 20 GiB ceiling)
+## Build workspace (kernel-enforced ceiling)
 
 `helix.hamcomp.workspace.enable` declares a loop-mounted ext4 image,
-`/mnt/games_nvme/.hamcomp-workspace.img`, at `/mnt/games_nvme/hamcomp`. The
+`/mnt/helix_ssd_a/.hamcomp-workspace.img`, at `/mnt/hamcomp-workspace`. The
 filesystem size is the ceiling: the kernel enforces it independent of the
-worker, and `hamcomp storage-check` re-verifies the mount, backing file,
-device and size. The one-shot creator never resizes, reformats or deletes an
-existing image and refuses to allocate into the owner's headroom reserve
-(greater of 10% of the disk or 50 GiB). **As of 2026-12-12 games_nvme has
-89.1 GiB free against a 91.6 GiB reserve, so the creator reports BLOCKED:
-about 22 GiB must be freed (4 GiB is the minimum usable image).** That is a
-decision about the owner's data, not something the worker may decide.
+worker, and `hamcomp storage-check` re-verifies the mount, backing file, host
+device, size and the host's live headroom. 20 GiB is a maximum, not a
+requirement. The one-shot creator sizes the image from what the host can spare
+above the owner's headroom reserve (greater of 10% of the disk or 50 GiB, plus
+a 2 GiB margin), starts at 8 GiB, never resizes, reformats or deletes an
+existing image, and writes nothing when it cannot fit (it prints what to free).
+
+Placement, measured 2026-12-12: games_nvme had 89.1 GiB free against a 91.6 GiB
+reserve (no image can fit without breaching headroom), helix_ssd_a had 107 GiB
+free (about 15 GiB spare), so the host is `helix_ssd_a`. Change
+`helix.hamcomp.workspace.host` (and `hamcomp.paths.WORKSPACE_HOSTS`) together,
+in a reviewed change, if that ever needs to move.
 
 ## Limits and open qualification
 

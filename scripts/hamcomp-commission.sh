@@ -2,7 +2,9 @@
 
 # Attended commissioning of the hamComp discovery worker: the single procedure
 # that contains every privileged step. Run as the owner from the checkout, once
-# the dedicated DSM account exists. It never edits Git or configuration; the
+# the dedicated DSM account exists. One session covers: credentials, the
+# corrected ROM mount, the build workspace and discovery acceptance. It never
+# edits Git or configuration; the
 # activation it performs is `nixos-rebuild test`, which does not survive a
 # reboot, so promotion remains a separate reviewed change.
 #
@@ -81,25 +83,44 @@ source "$repo_root/scripts/release-environment.sh"
 sudo nixos-rebuild test -I "nixos-config=$temporary/configuration.nix"
 helix-health --check
 
-step "4. Fixed-size build workspace (independent of discovery)"
-# Creates the 20 GiB image once if games_nvme has the headroom; otherwise it
-# reports exactly how much must be freed. Discovery acceptance continues
-# either way: the workspace is only needed by the build worker.
-if sudo systemctl start helix-hamcomp-workspace-image.service; then
-  ls /mnt/games_nvme/hamcomp >/dev/null && printf 'Workspace mounted at /mnt/games_nvme/hamcomp\n'
-else
-  journalctl -u helix-hamcomp-workspace-image.service -n 4 -o cat --no-pager | sed 's/^/  /'
-  workspace_blocked=true
+step "4. ROM archive physical qualification (read-only)"
+# The corrected mount takes effect when the old one is released: switching a
+# live CIFS mount to another source needs it unmounted first. The ROM share is
+# read-only and idle here, so stopping the mount unit is safe; the automount
+# re-establishes it from the new declaration on next access.
+roms_status=PASS
+if ! helix-roms-check; then
+  printf 'Retrying after releasing the previous ROM mount...\n'
+  sudo systemctl stop mnt-infernalnexus-roms.mount || true
+  helix-roms-check || roms_status=FAIL
+fi
+# hamComp's own, independent view: does the matcher see the Mario ROM?
+hamcomp_repo=${HAMCOMP_REPO:-$HOME/Projects/hamComp}
+if [[ -d $hamcomp_repo/hamcomp ]]; then
+  PYTHONPATH=$hamcomp_repo timeout 900 python3 -m hamcomp status 2>&1 | sed -n '1,12p' || true
 fi
 
-step "5. Acceptance (containment proof, marker, one attended tick)"
+step "5. Fixed-size build workspace (independent of discovery)"
+# Created once, sized from the space the host can spare above its headroom
+# reserve; otherwise it reports exactly how much must be freed and writes
+# nothing. Discovery acceptance continues either way.
+workspace_status=PASS
+if sudo systemctl start helix-hamcomp-workspace-image.service; then
+  ls /mnt/hamcomp-workspace >/dev/null && printf 'Workspace mounted at /mnt/hamcomp-workspace\n'
+  PYTHONPATH=$hamcomp_repo python3 -m hamcomp storage-check || workspace_status=FAIL
+else
+  journalctl -u helix-hamcomp-workspace-image.service -n 4 -o cat --no-pager | sed 's/^/  /'
+  workspace_status=BLOCKED
+fi
+
+step "6. Discovery acceptance (containment proof, marker, one attended tick)"
 printf 'The host must be idle: close games and emulators first.\n'
 sudo hamcomp-discovery-accept
 
-if [[ ${workspace_blocked:-false} == true ]]; then
-  printf '\nWORKSPACE NOT CREATED (see above): free the stated space on games_nvme, then re-run this script.\n'
-fi
+printf '\nSummary: ROM archive %s; build workspace %s; discovery accepted.\n' "$roms_status" "$workspace_status"
+[[ $workspace_status == BLOCKED ]] && printf 'Workspace needs space freed (see step 5); re-run this script afterwards.\n'
 printf '\nCommissioned for this boot. To make it permanent, set\n'
 printf '  helix.hamcomp.workspace.enable = true;\n'
 printf '  helix.hamcomp.discovery = { enable = true; inference.enable = %s; timer.enable = true; };\n' "$inference"
 printf 'in configuration.nix through the normal reviewed promotion flow.\n'
+[[ $roms_status == PASS && $workspace_status != FAIL ]]

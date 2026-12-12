@@ -56,7 +56,7 @@ rm -f -- "$probe.a" "$probe.b"
 check "cleanup in subtree" test ! -e "$probe.a"
 
 # Everything else on the host the worker could conceivably reach.
-for path in /mnt/infernalnexus /mnt/games_nvme /home/tristan /etc/nixos/secrets /root /run/user \
+for path in /mnt/infernalnexus /mnt/games_nvme /mnt/helix_ssd_a /mnt/hamcomp-workspace /home/tristan /etc/nixos/secrets /root /run/user \
   /run/docker.sock /var/run/docker.sock; do
   # An inaccessible path fails stat, so "exists" must be false from here.
   expect_denied "visibility of $path" test -e "$path"
