@@ -105,7 +105,7 @@ grep -qF -- '--adw-accent-rgb: 103, 184, 122' "$system_closure/etc/helix/theme/s
 # A missing gsettings-desktop-schemas must not take the whole KDE block above
 # down with it under set -e (incident: app-helix-theme@autostart.service
 # failed every login from 2026-09-27 to 2026-10-20).
-require_contains "$helix_theme" 'gsettings set org.gnome.desktop.interface color-scheme prefer-dark 2>/dev/null || true'
+require_contains "$helix_theme" 'gsettings set org.gnome.desktop.interface color-scheme "$preference" 2>/dev/null || true'
 require_contains "$helix_theme" 'kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor 0'
 require_contains "$helix_theme" 'kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled false'
 require_contains "$helix_theme" 'kwriteconfig6 --file kwinrc --group Compositing --key AllowTearing true'
@@ -151,6 +151,8 @@ require_readable "$system_closure/etc/helix/theme/appearance-authority.py"
 for theme in fern petrol plum oxide amber rosewood hotdog; do
   require_readable "$system_closure/etc/helix/themes/$theme/palette.json"
   require_readable "$system_closure/etc/helix/themes/$theme/palette.css"
+  require_readable "$system_closure/etc/helix/themes/$theme/gtk-3.0-settings.ini"
+  require_readable "$system_closure/etc/helix/themes/$theme/gtk-4.0-settings.ini"
   require_contains "$system_closure/etc/helix/themes/$theme/palette.json" '"schemaVersion": 1'
 done
 "$helix_theme" --help | grep -qF -- 'status|--check|reapply'

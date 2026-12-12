@@ -81,6 +81,7 @@ let
       [[ -d $source ]] || { printf 'Theme assets unavailable: %s\n' "$source" >&2; exit 1; }
       mkdir -p "$state_dir" "$XDG_CONFIG_HOME/helix/theme" "$XDG_CONFIG_HOME/ghostty" \
         "$XDG_CONFIG_HOME/AdwSteamGtk"
+      preference=$(authority preference "$selected")
       authority begin "$selected"
       trap 'printf "Theme application interrupted; run helix-theme reapply to repair.\n" >&2' ERR
       authority copy "$source/steam.css" "$XDG_CONFIG_HOME/AdwSteamGtk/custom.css"
@@ -92,9 +93,9 @@ let
         authority copy "$source/ghostty.ghostty" "$XDG_CONFIG_HOME/ghostty/profile.ghostty"
       fi
       python3 /etc/helix/theme/apply-theme-settings.py merge-ini \
-        /etc/helix/theme/gtk-3.0-settings.ini "$XDG_CONFIG_HOME/gtk-3.0/settings.ini"
+        "$source/gtk-3.0-settings.ini" "$XDG_CONFIG_HOME/gtk-3.0/settings.ini"
       python3 /etc/helix/theme/apply-theme-settings.py merge-ini \
-        /etc/helix/theme/gtk-4.0-settings.ini "$XDG_CONFIG_HOME/gtk-4.0/settings.ini"
+        "$source/gtk-4.0-settings.ini" "$XDG_CONFIG_HOME/gtk-4.0/settings.ini"
       python3 /etc/helix/theme/apply-theme-settings.py merge-zed \
         "$source/zed.json" "$XDG_CONFIG_HOME/zed/settings.json"
 
@@ -104,7 +105,7 @@ let
         # depend on this. A host without gsettings-desktop-schemas on its
         # XDG_DATA_DIRS has no org.gnome.desktop.interface schema to set, and
         # must not abort the KDE block below under set -e for that reason.
-        gsettings set org.gnome.desktop.interface color-scheme prefer-dark 2>/dev/null || true
+        gsettings set org.gnome.desktop.interface color-scheme "$preference" 2>/dev/null || true
         gsettings set org.gnome.desktop.interface gtk-theme Breeze-Dark 2>/dev/null || true
         gsettings set org.gnome.desktop.interface icon-theme breeze-dark 2>/dev/null || true
         if gsettings writable io.github.Foldex.AdwSteamGtk prefs-install-custom-css >/dev/null 2>&1; then

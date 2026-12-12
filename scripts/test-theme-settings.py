@@ -108,12 +108,17 @@ for name in names:
     source_palette = json.loads(palettes_json.read_text(encoding="utf-8"))
     contract = json.loads((assets / "palette.json").read_text())
     assert contract["schemaVersion"] == 1 and contract["id"] == name
-    assert contract["appearance"] == "dark"
+    assert contract["appearance"] == ("light" if name == "hotdog" else "dark")
     assert contract["colors"] == source_palette["base"] | {
         k: v for k, v in source_palette["themes"][name].items()
         if k not in {"name", "description", "random"}
     }
     assert (assets / "palette.css").is_file()
+    for version in ("3.0", "4.0"):
+        gtk = configparser.ConfigParser()
+        gtk.read(assets / f"gtk-{version}-settings.ini")
+        assert gtk.getboolean("Settings", "gtk-application-prefer-dark-theme") == (name != "hotdog")
+        assert gtk["Settings"]["gtk-theme-name"] == "Breeze-Dark"
     element_tree.parse(assets / "wallpaper.svg")
     lockscreen = assets / "lockscreen.svg"
     root = element_tree.parse(lockscreen).getroot()
@@ -238,24 +243,23 @@ assert AUTH.kde_portal_scheme("#FFFF00") == 2
 with tempfile.TemporaryDirectory() as directory:
     root = pathlib.Path(directory)
     config, state = root / "config", root / "state"
-    settings = ROOT / "config/theme"
     source = generated / "petrol"
     cmd = [sys.executable, str(ROOT / "scripts/appearance-authority.py"),
            "--config", str(config), "--state", str(state),
-           "--themes", str(generated), "--settings", str(settings)]
+           "--themes", str(generated)]
     subprocess.run(cmd + ["begin", "petrol"], check=True)
     assert (state / "theme-pending").exists()
     for version in ("3.0", "4.0"):
-        MODULE.merge_ini(settings / f"gtk-{version}-settings.ini",
+        MODULE.merge_ini(source / f"gtk-{version}-settings.ini",
                          config / f"gtk-{version}/settings.ini")
     MODULE.merge_zed(source / "zed.json", config / "zed/settings.json")
     AUTH.atomic_text(config / "ghostty/profile.ghostty", (source / "ghostty.ghostty").read_text())
     AUTH.atomic_text(config / "AdwSteamGtk/custom.css", (source / "steam.css").read_text())
-    assert AUTH.result(AUTH.inspect(config, state, generated, settings, False)) == 1
+    assert AUTH.result(AUTH.inspect(config, state, generated, False)) == 1
     subprocess.run(cmd + ["publish", "petrol"], check=True)
     assert not (state / "theme-pending").exists()
     assert (config / "helix/theme/current").resolve() == source.resolve()
-    rows = AUTH.inspect(config, state, generated, settings, False)
+    rows = AUTH.inspect(config, state, generated, False)
     assert not any(status == "FAIL" for _, status, _ in rows), rows
     assert AUTH.result(rows) == 2  # no live session, not a false pass
     # Qualify verifier semantics using the upstream portal's wire shape;
@@ -279,24 +283,52 @@ with tempfile.TemporaryDirectory() as directory:
     original_run = AUTH.run
     try:
         AUTH.run = fake_run
-        assert AUTH.result(AUTH.inspect(config, state, generated, settings, True)) == 0
+        assert AUTH.result(AUTH.inspect(config, state, generated, True)) == 0
         AUTH.run = lambda *args: None if args[-1] == "accent-color" else fake_run(*args)
-        assert AUTH.result(AUTH.inspect(config, state, generated, settings, True)) == 2
+        assert AUTH.result(AUTH.inspect(config, state, generated, True)) == 2
         AUTH.run = lambda *args: "v (ddd) 1 0 0" if args[-1] == "accent-color" else fake_run(*args)
-        assert AUTH.result(AUTH.inspect(config, state, generated, settings, True)) == 1
+        assert AUTH.result(AUTH.inspect(config, state, generated, True)) == 1
     finally:
         AUTH.run = original_run
     AUTH.atomic_text(config / "ghostty/profile-name", "moss\n")
     AUTH.atomic_text(config / "ghostty/profile.ghostty", "custom profile\n")
-    rows = AUTH.inspect(config, state, generated, settings, False)
+    rows = AUTH.inspect(config, state, generated, False)
     assert ("Ghostty", "OVERRIDE", "moss") in rows
     assert AUTH.result(rows) == 2
     AUTH.atomic_text(config / "AdwSteamGtk/custom.css", "drift")
-    assert AUTH.result(AUTH.inspect(config, state, generated, settings, False)) == 1
+    assert AUTH.result(AUTH.inspect(config, state, generated, False)) == 1
     subprocess.run(cmd + ["begin", "fern"], check=True)
     assert (config / "helix/theme/current").resolve() == source.resolve()
     subprocess.run(cmd + ["publish", "fern"], check=True)
     assert (config / "helix/theme/current").resolve() == (generated / "fern").resolve()
+
+    # Real failure reproduced as a fixture: KDE's bright palette classifies
+    # Hot Dog Stand as light and writes false to both GTK preference keys.
+    hotdog = generated / "hotdog"
+    assert subprocess.check_output(cmd + ["preference", "hotdog"], text=True).strip() == "prefer-light"
+    assert subprocess.check_output(cmd + ["preference", "fern"], text=True).strip() == "prefer-dark"
+    subprocess.run(cmd + ["begin", "hotdog"], check=True)
+    for version in ("3.0", "4.0"):
+        MODULE.merge_ini(hotdog / f"gtk-{version}-settings.ini", config / f"gtk-{version}/settings.ini")
+    MODULE.merge_zed(hotdog / "zed.json", config / "zed/settings.json")
+    AUTH.atomic_text(config / "AdwSteamGtk/custom.css", (hotdog / "steam.css").read_text())
+    subprocess.run(cmd + ["publish", "hotdog"], check=True)
+    rows = AUTH.inspect(config, state, generated, False)
+    assert not any(status == "FAIL" for _, status, _ in rows), rows
+    for version in ("3.0", "4.0"):
+        path = config / f"gtk-{version}/settings.ini"
+        AUTH.atomic_text(path, path.read_text().replace("=false", "=true"))
+    rows = AUTH.inspect(config, state, generated, False)
+    assert {name for name, status, _ in rows if status == "FAIL"} == {"GTK 3.0", "GTK 4.0"}
+    # Recovery to a civilised palette must restore true, not leave stale light.
+    subprocess.run(cmd + ["begin", "petrol"], check=True)
+    for version in ("3.0", "4.0"):
+        MODULE.merge_ini(source / f"gtk-{version}-settings.ini", config / f"gtk-{version}/settings.ini")
+    MODULE.merge_zed(source / "zed.json", config / "zed/settings.json")
+    AUTH.atomic_text(config / "AdwSteamGtk/custom.css", (source / "steam.css").read_text())
+    subprocess.run(cmd + ["publish", "petrol"], check=True)
+    rows = AUTH.inspect(config, state, generated, False)
+    assert not any(status == "FAIL" for _, status, _ in rows), rows
 
 with tempfile.TemporaryDirectory() as directory:
     second = pathlib.Path(directory)
@@ -305,7 +337,7 @@ with tempfile.TemporaryDirectory() as directory:
          str(ROOT / "config/theme"), str(second)], check=True
     )
     for name in names:
-        for filename in ("palette.json", "palette.css"):
+        for filename in ("palette.json", "palette.css", "gtk-3.0-settings.ini", "gtk-4.0-settings.ini"):
             assert (second / name / filename).read_bytes() == (generated / name / filename).read_bytes()
 
 print("Appearance Authority fixtures passed.")

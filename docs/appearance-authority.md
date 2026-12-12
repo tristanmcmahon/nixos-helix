@@ -8,7 +8,7 @@ second, bounded adapters third. No new daemon or application patch.
 The generator derives `palette.json` and `palette.css` from the existing
 `config/theme/palettes.nix`, alongside each existing generated asset. Consumers
 read `$XDG_CONFIG_HOME/helix/theme/current/palette.json` (default ~/.config).
-Schema version 1 contains id, name, appearance and colors (all fourteen
+Schema version 1 contains id, name, appearance (dark or light) and colors (all fourteen
 canonical roles). CSS exports kebab-case --helix-* properties. Watch the
 parent directory for atomic symlink replacement; reopen the file on change.
 Consumers must tolerate absence and unsupported schema versions. Neither
@@ -41,11 +41,15 @@ KDE remains the colour scheme authority. Verify owned KDE colour keys with
 kreadconfig6 and the real Settings portal via D-Bus. Upstream KDE portal
 currently publishes QPalette::Highlight as accent-color, so expect the
 selection role, not DecorationFocus. KDE derives color-scheme from window
-background qGray < 192; the intentionally bright Hot Dog Stand surface can
-publish light even though the Helix policy/contract is dark. This is a
-documented exception, not a new portal or a global override. Actual pinned
-KDE behaviour must be qualified. GTK retains Breeze Dark, not arbitrary
-palette recolouring. The portal is not assumed to force applications to
+background qGray < 192; KDE's GTK integration uses the same rule and writes
+both GTK settings files when the colour scheme changes. Generate the contract
+appearance (dark/light), per-palette GTK preference and GSettings preference
+from that rule. Hot Dog Stand is light by this classification, despite its
+dark canvas. The six regular palettes are dark. GTK retains Breeze Dark as
+its widget theme, not arbitrary palette recolouring. Do not fight KDE's
+asynchronous settings writer. The live 2026-12-12 qualification of #173
+passed all managed checks for six palettes and found GTK 3/4 preference drift
+for Hot Dog Stand; the corrected implementation requires live retest. The portal is not assumed to force applications to
 consume its accent. Native typography remains inherited, not newly managed.
 
 ## Qualification
