@@ -20,16 +20,26 @@ let
   );
   asList = value: if builtins.isList value then value else [ value ];
 in
-# Production Helix ships the worker declared but inert.
-assert !config.helix.hamcomp.discovery.enable;
-assert !config.helix.hamcomp.discovery.timer.enable;
-assert !(builtins.hasAttr "hamcomp-discovery" config.systemd.services);
-assert !(builtins.hasAttr "hamcomp-discovery" config.systemd.timers);
-assert !(builtins.hasAttr "hamcomp-discovery" config.users.users);
+# Production Helix runs the commissioned worker, still gated by the host-owned
+# qualification marker (absent marker = no tick) and the root-run gate.
+assert config.helix.hamcomp.discovery.enable;
+assert config.helix.hamcomp.discovery.inference.enable;
+assert config.helix.hamcomp.discovery.timer.enable;
+assert builtins.hasAttr "hamcomp-discovery" config.systemd.services;
+assert builtins.hasAttr "hamcomp-discovery" config.systemd.timers;
+assert config.users.users.hamcomp-discovery.uid == hc.uid;
 # Ollama is cloud-disabled so inference can ever be admitted.
 assert config.services.ollama.environmentVariables.OLLAMA_NO_CLOUD == "1";
-# The owner's nas1 mount is untouched: still tristan's, never the worker's.
-assert !(builtins.any (mount: mount.where == hc.mountPoint) config.systemd.mounts);
+# The owner's nas1 mount is untouched (still tristan's); the worker has its own
+# dedicated mount with its own credentials and never the owner's.
+assert builtins.any (
+  mount: mount.where == "/mnt/infernalnexus/nas1" && lib.hasInfix "uid=tristan" mount.options
+) config.systemd.mounts;
+assert builtins.any (mount: mount.where == hc.mountPoint) config.systemd.mounts;
+assert
+  !(builtins.any (
+    mount: mount.where == hc.mountPoint && lib.hasInfix "uid=tristan" mount.options
+  ) config.systemd.mounts);
 # Enabled: the identity, containment and gate are all structurally present.
 assert enabled.users.users.${hc.user}.uid == hc.uid;
 assert enabled.users.users.${hc.user}.isSystemUser;
@@ -62,9 +72,8 @@ assert lib.hasSuffix "/data/hamcomp/autonomy/discovery" hc.source;
 assert enabled.systemd.timers.hamcomp-discovery.timerConfig.OnUnitActiveSec == "6h";
 # The workspace image is off by default and, when on, is a loop-mounted ext4 file
 # on games_nvme created by a one-shot that never touches an existing image.
-assert !config.helix.hamcomp.workspace.enable;
-assert !(builtins.hasAttr "helix-hamcomp-workspace-image" config.systemd.services);
-assert !(builtins.any (mount: mount.where == "/mnt/hamcomp-workspace") config.systemd.mounts);
+assert config.helix.hamcomp.workspace.enable;
+assert builtins.hasAttr "helix-hamcomp-workspace-image" config.systemd.services;
 assert enabled.helix.hamcomp.workspace.enable;
 assert builtins.any (
   mount:

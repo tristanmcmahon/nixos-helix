@@ -126,3 +126,42 @@ in a reviewed change, if that ever needs to move.
   (verified byte-identical for the recorded commit); refresh it after hamComp merges.
 - No game builder, publisher, NVMe quota or verifier exists yet; discovery
   alone does not meet the playable-game criterion.
+
+## Commissioning record (2026-12-13)
+
+Physically commissioned on Helix against Infernalnexus with the dedicated
+`hamcomp-discovery` account. Recorded outcomes, including defects found and
+fixed on the way, so the evidence is not just "it passed":
+
+- DSM layout: the owner's folders had been created as `data/hampcomp` (typo);
+  renamed to `data/hamcomp` over SSH (empty directories only).
+- Containment: with the original inherited `everyone: allow rwxpd` entries the
+  account could read nearly all of `nas1` (matrix: 12 leaks). 39 narrow,
+  account-specific deny entries (`scripts/hamcomp-nas-contain.sh`, backed up
+  under `data/hamcomp/autonomy/acl-backups/`, reversible with `rollback`) closed
+  every leak; the final matrix shows own-subtree create/replace/read/delete
+  PASS and all 13 other paths unlistable/unreadable. A first, over-broad deny
+  on the parents broke the prefix mount and was narrowed to list/write/create/
+  delete.
+- Sandbox probe: all checks PASS (identity, no capabilities, mount identity,
+  atomic replace, no access to other paths and secrets, egress only to the
+  resolver and the addresses api.github.com resolves to, loopback only to
+  Ollama).
+- Defects found by physical testing and fixed: egress ranges that GitHub's
+  DNS answers fell outside of (now DNS-refreshed, public-only allow-set);
+  `getent` missing from the refresh; probe checks that misread systemd stubs;
+  an awk builtin-name collision in the gate; the gate's GPU query being blocked
+  by the unit's closed device policy; `helix-roms-check` SIGPIPE on a large
+  library; the workspace check confusing the automount stub with the mount.
+- Attended tick through the real unit: gate admitted, 110 candidates
+  checkpointed to the NAS catalogue, two classified by local `gpt-oss:20b`
+  (no remote model), unit result `success`.
+- ROM archive: mounted from `//192.168.1.8/nas1/roms` read-only, 23 populated
+  platform directories; `Super_Mario_64_(U)_[!].v64` matches the reviewed
+  sm64ex recipe ROM (sha1 `9bef1128…`).
+- Workspace: 8 GiB fixed-size image on `helix_ssd_a` (host free 106 GiB against
+  a 92 GiB reserve), verified by `hamcomp storage-check`.
+
+Still not claimed: the build worker, independent verifier host and promotion
+authority are separate work; no game has been built or played from this
+pipeline; the shared HMAC verifier key is not yet provisioned.

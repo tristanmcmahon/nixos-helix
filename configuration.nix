@@ -82,6 +82,20 @@ in
     monitoring.enable = true;
     benchmark.enable = true;
 
+    # hamComp's bounded discovery worker. Physically commissioned 2026-12-13
+    # (containment matrix, sandbox probe, gate, one attended tick, local
+    # inference); see docs/hamcomp-discovery.md. The qualification marker binds
+    # the exact worker closure, so a change to its code, sandbox or rules needs
+    # `hamcomp-discovery-accept` again; this block does not change that closure.
+    hamcomp = {
+      workspace.enable = true;
+      discovery = {
+        enable = true;
+        inference.enable = true;
+        timer.enable = true;
+      };
+    };
+
     # Helix is the first client of the Pi-hole on infernalnexus. This is a
     # workstation-local DNS policy only; it does not alter router or LAN DNS.
     networking.pihole = {
