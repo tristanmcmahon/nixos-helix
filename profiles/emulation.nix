@@ -32,6 +32,7 @@ let
   };
   inherit (emulationTools)
     requireNas
+    romsCheck
     discover
     prepare
     scrape
@@ -78,6 +79,7 @@ in
     environment.systemPackages = [
       pkgs.skyscraper
       requireNas
+      romsCheck
       discover
       prepare
       scrape

@@ -9,6 +9,7 @@
 
 let
   helixLib = import ../../lib/helix.nix { inherit lib pkgs; };
+  infernalnexus = import ../../config/infernalnexus.nix;
   requireNas = pkgs.writeShellApplication {
     name = "helix-emulation-require-nas";
     runtimeInputs = [
@@ -31,10 +32,29 @@ let
       }
 
       # Touch the autofs path, then reject a bare systemd automount stub or a
-      # different share. ROMs are authoritative on the dedicated read-only
-      # Synology share used by tfpga; writable state remains on GAMES_NVME.
+      # different share. ROMs are authoritative in nas1/roms, mounted read-only;
+      # writable state remains on GAMES_NVME.
       verify_cifs ${lib.escapeShellArg romRoot} ${lib.escapeShellArg romSource}
     '';
+  };
+
+  # Physical acceptance: distinguishes "mounted and populated" from every way
+  # the mountpoint can look empty (see scripts/helix-roms-check.sh).
+  romsCheck = pkgs.writeShellApplication {
+    name = "helix-roms-check";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.findutils
+      pkgs.util-linux
+    ];
+    text = ''
+      ${helixLib.noArguments "helix-roms-check" "Read-only check that the ROM archive is mounted from the expected share, read-only and populated; exit 2 unmounted or wrong share, 3 empty, 4 writable, 5 unreadable."}
+      rom_root=${lib.escapeShellArg romRoot}
+      expected_source=${lib.escapeShellArg romSource}
+      min_platforms=${toString infernalnexus.romsMinPlatforms}
+      min_files=${toString infernalnexus.romsMinFiles}
+    ''
+    + builtins.readFile ../../scripts/helix-roms-check.sh;
   };
 
   discover = pkgs.writeShellApplication {
@@ -255,6 +275,7 @@ in
 {
   inherit
     requireNas
+    romsCheck
     discover
     prepare
     scrape

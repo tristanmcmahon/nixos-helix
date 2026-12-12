@@ -182,6 +182,7 @@ helix_timing "subphase=fixture-health-gate seconds=$((SECONDS - fixture_started)
 
 fixture_started=$SECONDS
 ./scripts/test-wait-for-nas.sh
+./scripts/test-roms-check.sh
 helix_timing "subphase=fixture-nas-wait seconds=$((SECONDS - fixture_started))"
 
 fixture_started=$SECONDS
