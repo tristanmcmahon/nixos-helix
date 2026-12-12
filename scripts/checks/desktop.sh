@@ -145,3 +145,12 @@ ckb_daemon=$(readlink -f "$system_closure/sw/bin/ckb-next-daemon")
 ckb_package=${ckb_daemon%/bin/ckb-next-daemon}
 [[ -r $ckb_package/lib/udev/rules.d/99-ckb-next-daemon.rules ]]
 
+
+printf 'Checking Appearance Authority contract in the built system...\n'
+require_readable "$system_closure/etc/helix/theme/appearance-authority.py"
+for theme in fern petrol plum oxide amber rosewood hotdog; do
+  require_readable "$system_closure/etc/helix/themes/$theme/palette.json"
+  require_readable "$system_closure/etc/helix/themes/$theme/palette.css"
+  require_contains "$system_closure/etc/helix/themes/$theme/palette.json" '"schemaVersion": 1'
+done
+"$helix_theme" --help | grep -qF -- 'status|--check|reapply'

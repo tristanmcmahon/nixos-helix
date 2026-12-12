@@ -57,6 +57,29 @@ for key in PALETTES["order"]:
     scheme = "HelixGraphite" + theme["name"].replace(" ", "")
     destination = OUTPUT / key
     destination.mkdir(parents=True, exist_ok=True)
+    # Machine-readable contract: derive directly from the same canonical roles.
+    colors = PALETTES["base"] | {
+        role: value for role, value in theme.items()
+        if role not in {"name", "description", "random"}
+    }
+    for role, value in colors.items():
+        if not re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
+            raise SystemExit(f"invalid color {role} in {key}")
+    contract = {
+        "schemaVersion": 1,
+        "id": key,
+        "name": theme["name"],
+        "appearance": "dark",
+        "colors": colors,
+    }
+    (destination / "palette.json").write_text(
+        json.dumps(contract, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    css = ":root {\n" + "".join(
+        f"  --helix-{re.sub(r'([A-Z])', lambda m: '-' + m[1].lower(), role)}: {value};\n"
+        for role, value in sorted(colors.items())
+    ) + "}\n"
+    (destination / "palette.css").write_text(css, encoding="utf-8")
     for template in sorted(TEMPLATES.iterdir()):
         name = template.name.replace("HelixGraphite.", f"{scheme}.")
         text = template.read_text(encoding="utf-8")

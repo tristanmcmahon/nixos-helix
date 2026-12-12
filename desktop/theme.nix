@@ -23,6 +23,7 @@ let
       procps
       python3
       systemd
+      util-linux
     ];
     text = ''
       export XDG_CONFIG_HOME="''${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -37,6 +38,23 @@ let
           ) themes
         )}
       }
+      authority() {
+        python3 /etc/helix/theme/appearance-authority.py \
+          --config "$XDG_CONFIG_HOME" --state "$state_dir" "$@"
+      }
+      case ''${1:-} in
+      status) authority status; exit 0 ;;
+      --check) authority check; exit $? ;;
+      esac
+
+      # Serialize selection (including random) and all managed writes.
+      case ''${1:-} in
+      random|reapply|${themePattern})
+        mkdir -p "$state_dir"
+        exec 9>"$state_dir/theme.lock"
+        flock -x 9
+        ;;
+      esac
       selected=fern
       [[ -r $selection_file ]] && read -r selected < "$selection_file"
       case $selected in ${themePattern}) ;; *) selected=fern ;; esac
@@ -44,6 +62,7 @@ let
       case ''${1:-} in
       list) describe; exit 0 ;;
       current) printf '%s\n' "$selected"; exit 0 ;;
+      reapply) ;;
       ${themePattern}) selected=$1 ;;
       random)
         pool=(${builtins.concatStringsSep " " randomThemes})
@@ -54,7 +73,7 @@ let
         index=$((RANDOM % ''${#eligible[@]}))
         selected="''${eligible[$index]}"
         ;;
-      --help|-h|"") printf 'Usage: helix-theme {list|current|random|${themePattern}}\n'; exit 0 ;;
+      --help|-h|"") printf 'Usage: helix-theme {list|current|random|${themePattern}|status|--check|reapply}\n'; exit 0 ;;
       *) printf 'Unknown Helix theme: %s\n' "$1" >&2; exit 2 ;;
       esac
 
@@ -62,15 +81,15 @@ let
       [[ -d $source ]] || { printf 'Theme assets unavailable: %s\n' "$source" >&2; exit 1; }
       mkdir -p "$state_dir" "$XDG_CONFIG_HOME/helix/theme" "$XDG_CONFIG_HOME/ghostty" \
         "$XDG_CONFIG_HOME/AdwSteamGtk"
-      printf '%s\n' "$selected" > "$selection_file"
-      ln -sfn "$source" "$XDG_CONFIG_HOME/helix/theme/current"
-      install -m 0644 "$source/steam.css" "$XDG_CONFIG_HOME/AdwSteamGtk/custom.css"
+      authority begin "$selected"
+      trap 'printf "Theme application interrupted; run helix-theme reapply to repair.\n" >&2' ERR
+      authority copy "$source/steam.css" "$XDG_CONFIG_HOME/AdwSteamGtk/custom.css"
       # ghostty-profile owns the Ghostty profile. Main follows the Helix theme;
       # an explicit Moss, Slate or Ember choice must survive theme changes.
       ghostty_choice=main
       [[ -r $XDG_CONFIG_HOME/ghostty/profile-name ]] && read -r ghostty_choice < "$XDG_CONFIG_HOME/ghostty/profile-name"
       if [[ $ghostty_choice == main ]]; then
-        install -m 0644 "$source/ghostty.ghostty" "$XDG_CONFIG_HOME/ghostty/profile.ghostty"
+        authority copy "$source/ghostty.ghostty" "$XDG_CONFIG_HOME/ghostty/profile.ghostty"
       fi
       python3 /etc/helix/theme/apply-theme-settings.py merge-ini \
         /etc/helix/theme/gtk-3.0-settings.ini "$XDG_CONFIG_HOME/gtk-3.0/settings.ini"
@@ -127,7 +146,9 @@ let
         fi
         systemctl --user reload app-com.mitchellh.ghostty.service 2>/dev/null || pkill -USR2 -x ghostty 2>/dev/null || true
       fi
-      printf 'Applied Helix Graphite + %s. Restart Steam for its custom CSS to take effect.\n' "$selected"
+      authority publish "$selected"
+      trap - ERR
+      printf 'Applied Helix Graphite + %s. Run helix-theme --check to verify; restart Steam for its custom CSS to take effect.\n' "$selected"
     '';
   };
   applyTheme = pkgs.writeShellApplication {
@@ -204,6 +225,7 @@ in
         "helix/theme/steam.css".source = "${themeFamily}/generated/fern/steam.css";
         "helix/theme/wallpaper.svg".source = "${themeFamily}/generated/fern/wallpaper.svg";
         "helix/theme/apply-theme-settings.py".source = ../scripts/apply-theme-settings.py;
+        "helix/theme/appearance-authority.py".source = ../scripts/appearance-authority.py;
         "xdg/autostart/helix-theme.desktop".text = ''
           [Desktop Entry]
           Type=Application

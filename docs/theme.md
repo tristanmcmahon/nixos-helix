@@ -203,3 +203,8 @@ To preview without selecting a persistent boot generation, run
 `sudo nixos-rebuild switch --rollback`; ordinary Breeze Dark can be selected
 temporarily with `plasma-apply-colorscheme BreezeDark` and
 `plasma-apply-desktoptheme breeze-dark`.
+
+## Appearance Authority
+
+See [Appearance Authority](appearance-authority.md) for the v1 palette contract,
+managed-state verification, repair and physical qualification procedure.
