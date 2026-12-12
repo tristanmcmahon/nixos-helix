@@ -58,6 +58,9 @@ require_contains "$lock_ui/LockScreenUi.qml" 'onShutdownRequested: sessionManage
 require_contains "$sddm_ui/Main.qml" 'HelixPowerButton {'
 require_contains "$sddm_ui/Main.qml" 'HelixWallpaperFader {'
 require_contains "$sddm_ui/Main.qml" 'sddm.login(username, password, sessionButton.currentIndex)'
+require_executable "$system_closure/sw/bin/dolphin"
+require_readable "$system_closure/sw/share/helix/dolphin-presentation"
+require_contains "$system_closure/sw/share/helix/dolphin-presentation" 'Belligerent Simplicity'
 require_executable "$system_closure/sw/bin/helix-apply-theme"
 # Plasma/KDE helper commands are private runtime dependencies of
 # helix-apply-theme; they need not all be exposed as global system commands.
