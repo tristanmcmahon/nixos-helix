@@ -257,17 +257,6 @@ for a in "\$@"; do
   [[ \$a == -* ]] && continue
   files+=("\$a")
 done
-if [[ -n \${HELIX_DEBUG_CMP:-} ]]; then
-  # The real call site is "cmp -s ... 2>/dev/null": this mock's own
-  # stderr is thrown away there, so a previous attempt to debug via >&2
-  # produced no output at all. A file survives that redirection.
-  {
-    printf 'DEBUG cmp args: %s\n' "\$*"
-    printf 'DEBUG files[0]=%s exists=%s content=%q\n' "\${files[0]}" "\$([[ -f \${files[0]} ]] && echo yes || echo no)" "\$(cat -- "\${files[0]}" 2>&1)"
-    printf 'DEBUG files[1]=%s exists=%s content=%q\n' "\${files[1]}" "\$([[ -f \${files[1]} ]] && echo yes || echo no)" "\$(cat -- "\${files[1]}" 2>&1)"
-    printf 'DEBUG XDG_CONFIG_HOME=%s HOME=%s\n' "\${XDG_CONFIG_HOME:-unset}" "\${HOME:-unset}"
-  } >> "$control/debug-cmp.log"
-fi
 a=\$(< "\${files[0]}") 2>/dev/null || exit 1
 b=\$(< "\${files[1]}") 2>/dev/null || exit 1
 [[ \$a == "\$b" ]]
@@ -414,6 +403,15 @@ EOF
 # real /etc (network name resolution is irrelevant here: the git fetch is
 # redirected to a local bare repository, and the only other network-using
 # command, nix-build, is itself mocked).
+# XDG_CONFIG_HOME is set explicitly below for the same reason HOME is:
+# check_consequential_configuration's destination path falls back to
+# $HOME/.config only when XDG_CONFIG_HOME is unset, and on GitHub's
+# runners it is not unset -- it is exported (pointing at the real
+# /home/runner/.config, which has no Ghostty config at all), so leaving
+# it unset here only works by accident of the local host also having it
+# unset. Confirmed directly: a temporary debug trace on the real runner
+# showed XDG_CONFIG_HOME=/home/runner/.config while HOME was already
+# correctly overridden to this scenario's own scratch directory.
 run_deploy() {
   out="$env_dir/output"
   mkdir -p "$env_dir/tmp-unused"
@@ -432,12 +430,12 @@ run_deploy() {
     -- \
     env \
     HOME="$home" \
+    XDG_CONFIG_HOME="$home/.config" \
     PATH="$mock_bin:$PATH" \
     GIT_CONFIG_GLOBAL="$home/.gitconfig" \
     GIT_CONFIG_NOSYSTEM=1 \
     helix_checkout="$checkout" \
     TMPDIR="$env_dir/tmp-unused" \
-    HELIX_DEBUG_CMP=1 \
     bash "$script" "$1" > "$out" 2>&1
   code=$?
   set -e
@@ -476,7 +474,7 @@ assert_order() {
 ###############################################################################
 new_env
 run_deploy --execute || true
-[[ $code -eq 0 ]] || { cat "$out" >&2; printf 'DEBUGMARKER checking %s\n' "$control/debug-cmp.log" >&2; ls -la "$control" >&2 || true; cat "$control/debug-cmp.log" >&2 2>&1 || true; fail "successful deployment exited $code"; }
+[[ $code -eq 0 ]] || { cat "$out" >&2; fail "successful deployment exited $code"; }
 grep -Fq 'Successful isolated deployment' "$out" || fail "success message missing"
 [[ $(last_journal_outcome) == verified_success ]] || fail "journal did not record verified_success"
 [[ $(journal_line_count) -eq 2 ]] || fail "expected exactly 2 journal lines (started, exit)"
