@@ -204,6 +204,27 @@ def inspect(config, state, themes, live):
         record("Ghostty", "FAIL", f"unknown profile {choice}")
     file_match("Steam CSS", source / "steam.css", config / "AdwSteamGtk/custom.css")
     record("Steam renderer", "UNVERIFIED", "explicit skin application/restart may be needed")
+    firefox = themes.parent / "firefox"
+    adoption = firefox / "adoption"
+    if adoption.exists():
+        try:
+            mode = adoption.read_text().strip()
+            manifest = json.loads((firefox / "native-host.json").read_text())
+            host = pathlib.Path(manifest["path"])
+            if (manifest["name"] != "org.helix.firefox_theme"
+                    or manifest["allowed_extensions"] != ["firefox-theme@helix.local"]
+                    or manifest["type"] != "stdio" or not host.is_absolute()
+                    or not host.is_file() or not os.access(host, os.X_OK)
+                    or mode not in ("signed", "pending-signing")):
+                raise ValueError("invalid native host registration or adoption state")
+            record("Firefox native host", "PASS", "installed registration; browser connection not verified")
+            record("Firefox extension", "UNVERIFIED" if mode == "signed" else "PENDING",
+                   "signed policy configured; inspect browser" if mode == "signed"
+                   else "Mozilla signing required; preview optional")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            record("Firefox native host", "FAIL", str(error))
+    else:
+        record("Firefox", "UNMANAGED", "native adapter not deployed")
     record("Signal", "LIMITED", "system dark preference; internal palette not verified")
     record("hamTunes / RGB", "UNMANAGED", "future adapters")
     if not live:

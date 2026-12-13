@@ -230,8 +230,22 @@ AUTH_SPEC = importlib.util.spec_from_file_location(
 )
 AUTH = importlib.util.module_from_spec(AUTH_SPEC)
 AUTH_SPEC.loader.exec_module(AUTH)
+FIREFOX_SPEC = importlib.util.spec_from_file_location(
+    "firefox_host", ROOT / "config/theme/firefox/host.py"
+)
+FIREFOX = importlib.util.module_from_spec(FIREFOX_SPEC)
+FIREFOX_SPEC.loader.exec_module(FIREFOX)
 for name in names:
-    assert AUTH.read_contract(generated / name, name)["id"] == name
+    contract = AUTH.read_contract(generated / name, name)
+    assert contract["id"] == name
+    mapping = FIREFOX.theme_from_palette(contract)["colors"]
+    assert mapping["tab_line"] == contract["colors"]["accent"]
+    assert mapping["frame"] == contract["colors"]["background"]
+    assert mapping["toolbar"] == contract["colors"]["surface"]
+    if name != "hotdog":
+        assert mapping == {key: contract["colors"][role] for key, role in FIREFOX.ROLES.items()}
+    else:
+        assert mapping["toolbar_text"] == contract["colors"]["background"]
 assert AUTH.portal_scheme("v u 1") == 1
 assert AUTH.portal_scheme("v v u 2") == 2
 assert AUTH.portal_scheme("v s 1") is None

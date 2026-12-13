@@ -162,3 +162,8 @@ require_executable "$system_closure/sw/bin/helix-desktop-prime"
 "$system_closure/sw/bin/helix-desktop-prime" --help | grep -qF -- '--login'
 require_readable "$system_closure/etc/xdg/autostart/helix-desktop-prime.desktop"
 require_contains "$system_closure/etc/xdg/autostart/helix-desktop-prime.desktop" 'helix-desktop-prime --login'
+
+printf 'Checking Firefox Appearance Authority registration...\n'
+require_readable "$system_closure/etc/helix/firefox/native-host.json"
+require_readable "$system_closure/etc/helix/firefox/adoption"
+require_contains "$system_closure/etc/helix/firefox/native-host.json" 'firefox-theme@helix.local'
