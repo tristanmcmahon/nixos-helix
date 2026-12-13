@@ -9,7 +9,7 @@ import "../code/activity.js" as Activity
 //
 // A consumer of the existing loopback Netdata child, not a monitoring system: one small context query per lamp
 // every five seconds (the child's own collection cadence), no chart catalogue, no discovery, no daemon, no
-// exposed port. Colours are inherited from the Plasma theme (the Appearance Authority's native channel).
+// exposed port.
 //
 //   CPU  system.cpu                          busy time: every returned dimension except iowait and guest*
 //   GPU  nvidia_smi.gpu_utilization          the single GPU's utilisation, not allocated VRAM
@@ -18,9 +18,11 @@ import "../code/activity.js" as Activity
 //                                            model nor an available server is evidence of inference. It can miss
 //                                            requests shorter than a sample and fully GPU-bound decoding at low CPU.
 //
-// Unknown (stale sample, missing chart, HTTP error) is a hollow ring, distinct from idle (a dim dot).
+// Lamps are softly shaded glass beads: lit = muted celadon with a faint halo, idle = dark glass with a faint
+// highlight, unknown (stale sample, missing chart, HTTP error) = a flatter, darker, more transparent bead with no highlight.
 PlasmoidItem {
     id: root
+
     // Plasma sizes a panel applet from the Layout hints on the root PlasmoidItem, not from the compact item: without
     // these it allots a square icon cell (about 32 px) and the three lamps overflow into their neighbours.
     Layout.minimumWidth: 3 * lampSize + 12
@@ -123,27 +125,58 @@ PlasmoidItem {
                 spacing: 6
                 Repeater {
                     model: 3
-                    delegate: Rectangle {
+                    delegate: Item {
                         id: lamp
                         required property int index
                         readonly property var value: root.values[index]
                         readonly property bool known: value !== null
                         readonly property bool active: known && root.lit[index]
-                        readonly property color ink: Kirigami.Theme.textColor
                         width: root.lampSize
                         height: width
-                        radius: width / 2
-                        color: Kirigami.Theme.backgroundColor
-                        border.width: 1
-                        border.color: active ? Kirigami.Theme.focusColor : Qt.rgba(ink.r, ink.g, ink.b, known ? 0.30 : 0.18)
-                        // Idle: a dim dot. Active: the theme accent. Unknown: no dot at all (a hollow ring).
-                        Rectangle {
+                        // Active: soft celadon. Idle: dark glass with a faint highlight. Unknown: flatter, darker, more
+                        // transparent, with no highlight at all.
+                        Item {
+                            id: jewel
                             anchors.centerIn: parent
-                            visible: lamp.known
-                            width: parent.width * 0.45
-                            height: width
-                            radius: width / 2
-                            color: lamp.active ? Kirigami.Theme.focusColor : Qt.rgba(lamp.ink.r, lamp.ink.g, lamp.ink.b, 0.20)
+                            readonly property real d: Math.round(root.lampSize * 0.68)
+                            width: d
+                            height: d
+                            // A softly shaded glass bead: no outline, no rings; a vertical tone gradient, a faint specular, and (only when
+                            // lit) a very soft halo. Drawn directly: a custom component type, inline or in a separate file, stops these
+                            // applets from loading under Plasma.
+                            readonly property color toneTop: lamp.active ? "#9cc0bd" : (lamp.known ? "#3c4348" : "#2b3135")
+                            readonly property color toneBottom: lamp.active ? "#5a827f" : (lamp.known ? "#21272a" : "#1b2023")
+                            readonly property real glowAmount: lamp.active ? 0.7 : 0
+                            readonly property real specAmount: lamp.active ? 0.16 : (lamp.known ? 0.10 : 0)
+                            readonly property real bodyAlpha: lamp.active ? 0.92 : (lamp.known ? 0.9 : 0.6)
+                            Rectangle {
+                                anchors.centerIn: parent
+                                visible: jewel.glowAmount > 0
+                                width: jewel.d * 1.55
+                                height: width
+                                radius: width / 2
+                                color: jewel.toneBottom
+                                opacity: Math.min(0.18, jewel.glowAmount * 0.15)
+                            }
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: width / 2
+                                opacity: jewel.bodyAlpha
+                                gradient: Gradient {
+                                    GradientStop { position: 0.0; color: jewel.toneTop }
+                                    GradientStop { position: 1.0; color: jewel.toneBottom }
+                                }
+                            }
+                            Rectangle {
+                                visible: jewel.specAmount > 0
+                                x: jewel.d * 0.24
+                                y: jewel.d * 0.13
+                                width: jewel.d * 0.40
+                                height: jewel.d * 0.24
+                                radius: height / 2
+                                color: "white"
+                                opacity: jewel.specAmount * jewel.bodyAlpha
+                            }
                         }
                         MouseArea {
                             anchors.fill: parent

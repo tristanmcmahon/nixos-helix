@@ -121,9 +121,11 @@ the loopback Netdata child's v2 data API by context: no chart catalogue (4.9 MB 
   (`/api/ps` is residency; the journal logs only completed requests; the hamLLM usage log is opt-in and
   completion-only). It misses requests shorter than a sample and could miss GPU-bound decoding at low CPU. Observed
   during real inference: GPU 95%, ollama.service about 449% of one core, idle about 0%.
-- Unknown (stale beyond 15 s, missing, error) is a hollow ring, distinct from idle (a dim dot). Two consecutive samples
-  light a lamp; three consecutive samples below the lower band extinguish it. Colours come from the Plasma theme
-  (accent for active), not from hex values.
+- Look: softly shaded glass beads (drawn directly in each applet): no outlines or rings. Lit = muted celadon with a
+  barely perceptible halo; idle = dark smoked glass with a faint highlight; unknown (stale beyond 15 s, missing, error) = a flatter,
+  darker, more transparent bead with no highlight. hamStatus's pips use the same beads (celadon / muted amber / muted rosewood /
+  smoked glass); its on-demand popup keeps its own styling. Two consecutive samples
+  light a lamp; three consecutive samples below the lower band extinguish it. 
 
 `scripts/test-activity-lamps.cjs` runs the same `contents/code/activity.js` the panel imports, against captured
 real payloads (active and idle).
