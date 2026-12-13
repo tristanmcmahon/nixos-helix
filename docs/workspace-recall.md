@@ -115,3 +115,7 @@ subsequent login. Remove the temporary qualification entry before deploying
 and use the next normal login to verify the packaged entry. No extra reboot
 is required for promotion. Do not claim independent session-restorer race
 elimination or untested application rendering.
+
+### hamYak combined messaging slot — opt-in commissioning
+
+Candidate preserves all other slots, replaces Signal and Google Chat with the single exact app ID org.helix.hamYak at (1919,1532,1921,628). Eight canonical windows. Register the hamYak package from its independent checkout (`bash scripts/register-desktop.sh`), close the dev instance normally, launch the registered package, and verify encrypted history after a restart. Leave Plane mode, unload current script, run this branch's `bash scripts/workspace-recall.sh --preview-hamyak`. Close or move standalone messaging windows yourself; the loader never kills them. Meta+Pause should report eight aligned, zero failed; test Plane and missing-window relaunch. Existing `--preview` remains legacy. The packaged login loader uses the combined slot only if the operator creates ~/.config/helix/desktop-prime-hamyak after acceptance and the desktop entry exists. Remove marker and unload/reload to return to legacy. No reboot needed for preview; permanent use requires normal isolated deployment of this branch after qualification. No changes to application state, recovery, or other slots.
