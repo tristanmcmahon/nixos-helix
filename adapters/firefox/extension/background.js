@@ -1,5 +1,5 @@
 "use strict";
-let port=null,pending=false,last="",apply=Promise.resolve();
+let port=null,pending=false,last="",apply=Promise.resolve(),sentAt=0;
 async function reportInitial(){
   try{const t=await browser.theme.getCurrent();console.info("Helix Appearance: initial native/theme colors",t.colors||{});}catch(_){}
 }
@@ -26,7 +26,8 @@ function connect(){
 }
 function poll(){
   connect();
+  if(port&&pending&&Date.now()-sentAt>10000){const old=port;port=null;pending=false;old.disconnect();connect();}
   if(!port||pending)return;
-  try{pending=true;port.postMessage({op:"palette"});}catch(_){pending=false;port=null;}
+  try{pending=true;sentAt=Date.now();port.postMessage({op:"palette"});}catch(_){pending=false;port=null;}
 }
 reportInitial().finally(()=>{poll();setInterval(poll,2000);});
