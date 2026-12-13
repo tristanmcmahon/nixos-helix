@@ -251,6 +251,34 @@ ShadowStrength 180, OutlineIntensity 35) and the panel at x=1919.
 above; making all accepted appearance changes declarative (the style and tray list are partly repo-owned, the tray `hiddenItems` and
 live theme are session state); the owner's visual acceptance of everything.
 
+
+### UPDATE 5 (2026-12-14, late): PANEL ACCEPTED; Plane mode qualified live; seam cleaned
+- **The owner accepted the panel** ("accept the panel") and **`accept-preview` was run**: panel `2` is now the ONLY panel (KWin: one dock
+  at `1919,0,1921x49`), the old left panel is retired, 8 pins kept, `~/.config/helix/panel.json` = `{"output":"DP-3","width":1921,
+  "topInset":49}`, `active.json` cleared. **`undo-preview` no longer applies.** Rollback is now OFFLINE: stop plasmashell (leave the
+  session), copy `plasma-org.kde.plasma.desktop-appletsrc` and `plasmashellrc` from `~/.local/state/helix/panel-preview/
+  1797194393887899795` (pristine original) or `...1797204615730791573` (just before retirement) back over `~/.config/`, delete
+  `~/.config/helix/panel.json`, log in. The tray's `hiddenItems`, the Helix theme and the prototype widget are separate (see UPDATE 3/4).
+- **The Planes controller had never loaded on the owner's KWin**: object spread (`{...rect}`, recall.js line 492) is a syntax error in
+  KWin's script engine (journal: `error: Unexpected token '...'`), which Node fixtures cannot see. Fixed on `desktop/named-planes`
+  (`d8f4413`) with a CI guard (`scripts/test-ghostty-identity.cjs`, 13 checks) that refuses object spread/rest, optional chaining and
+  nullish coalescing. Always read `journalctl --user -b | grep error:` after loading a KWin script.
+- **Live controller:** loaded from a clone of `desktop/named-planes` with `scripts/workspace-recall.sh --preview` (it refuses to replace
+  a loaded one: run `--unload` first, only with Plane mode OFF). Shortcuts now `Meta+Num+1` recall, `Meta+Num+0` Plane mode. Gaze/Games
+  are not configured (no `gaze.json`/`games.json`). It is session state, not declarative: it will not survive a login.
+- **Plane mode qualified live (owner pressed Meta+Num+0):** log `plane on` and `verified 5 aligned, 0 failed`, no `skip ghostty`;
+  Ghostty's title bar and icon are gone and its content starts directly under the panel. **Not yet confirmed:** that pressing
+  Meta+Num+0 again restores Ghostty's decorations without restarting it (the fixture says yes; the owner has not yet tried it live).
+- **Seam:** the Helix Plasma Style now also replaces `widgets/panel-background.svg` (generator): square corners, solid fill (default is
+  85 % opaque), shadow parts off, every hint untouched. Verified at 4x: clean straight vertical boundary at the half, square panel
+  corner, no shadow on the terminal. Remaining and not Helix's to change: Firefox draws its own window buttons (+ and the chevrons and
+  close) in its tab strip; hiding them is a Firefox profile change (userChrome.css), not done. Firefox's tab strip bottom edge (y~44)
+  and the panel's (y=49) differ by ~5 px: fixed by Firefox's own density, or by changing the approved panel height (not done).
+- **Still open:** owner to press Meta+Num+0 again and confirm Ghostty's decorations return; promote or discard the Helix Tasks widget;
+  make the controller and theme declarative (login autostart already exists in the repo for the controller; deployment is the owner's
+  rebuild); Gaze and Games; reconcile `desktop/named-planes` onto `desktop/panel-consolidation`; refresh the hamLife assessment at
+  closure (hamLife PRs #5 and #7 are merged).
+
 ## 6. Background findings (do not repeat these investigations)
 
 - **Live topology** (read-only inventory): bottom panel 2 (kickoff, pager, task manager with 6 pins, separator, tray, clock,
