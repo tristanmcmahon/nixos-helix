@@ -39,6 +39,7 @@ let
         "research.py"
         "reviews.py"
         "paths.py"
+        "provenance.py"
         "storage.py"
         "sources/__init__.py"
         "sources/github.py"

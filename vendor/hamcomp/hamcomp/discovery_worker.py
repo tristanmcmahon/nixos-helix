@@ -23,7 +23,7 @@ from .paths import DISCOVERY_MOUNT, DISCOVERY_SOURCE
 from .storage import StorageError, _directory
 from .sources import github
 from .local_advice import advise
-from . import research, reviews
+from . import provenance, research, reviews
 
 TOPICS = github.DEFAULT_TOPICS
 REPO = re.compile(r"(?!\.{1,2}(?:/|$))[A-Za-z0-9_.-]{1,100}/(?!\.{1,2}(?:/|$))[A-Za-z0-9_.-]{1,100}")
@@ -160,7 +160,8 @@ def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, 
             existing.pop("research_attempts", None)
         entries[key] = {**existing, "repo": item.repo, "note": note,
                         "url": "https://github.com/" + item.repo, "seen": timestamp,
-                        "stars": item.stars, "updated_at": item.updated_at}
+                        "stars": item.stars, "updated_at": item.updated_at,
+                        "created_at": item.created_at, "forks": item.forks}
     if adviser is not None:
         # Failed local inference is deferred, not escalated to a cloud model.
         pending = sorted((v for v in entries.values()
@@ -174,7 +175,7 @@ def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, 
                                   "reason": result.reason}
     if researcher is not None:
         def needs_research(v):
-            if v.get("research_attempts", 0) >= 2:
+            if v.get("research_attempts", 0) >= 2 or v.get("provenance", {}).get("verdict") == "suspect":
                 return False
             found = v.get("research")
             # Ambiguity gets one deeper pass with more evidence, never a guess.
@@ -189,6 +190,14 @@ def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, 
                     source, digest = research.depth_evidence(item["repo"], fetch)
                 else:
                     source, digest = research.readme(item["repo"], fetch)
+                    item["provenance"] = provenance.screen(
+                        item["repo"], stars=item.get("stars"), forks=item.get("forks"),
+                        created_at=item.get("created_at", ""), readme=source)
+                    if item["provenance"]["verdict"] == "suspect":
+                        # Never hand a lure README to a model, and never show it as a game.
+                        item["research_attempts"] = 2
+                        save_state(directory, state)
+                        continue
                     # Repository name and description are public metadata evidence too;
                     # a README that never spells the game out often relies on them.
                     source = (f"Repository: {item['repo']}\nDescription: {item.get('note', '')}"
@@ -204,12 +213,26 @@ def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, 
                 item["research_attempts"] = item.get("research_attempts", 0) + 1
             # Checkpoint each investigation even if the service times out later.
             save_state(directory, state)
+    # Entries researched before provenance screening existed get a README-only
+    # check (no model), a couple per tick.
+    unscreened = sorted((v for v in entries.values() if "provenance" not in v and v.get("research")),
+                        key=lambda v: (-(v.get("stars") or 0), v["repo"].lower()))
+    for item in unscreened[:2]:
+        try:
+            text, _ = research.readme(item["repo"], fetch)
+            item["provenance"] = provenance.screen(
+                item["repo"], stars=item.get("stars"), forks=item.get("forks"),
+                created_at=item.get("created_at", ""), readme=text)
+        except (OSError, ValueError, KeyError, TypeError):
+            item["provenance"] = {"verdict": "unchecked", "flags": []}
+        save_state(directory, state)
     if reviewer is not None:
         # Review scores only for identified, playable games, and only once.
         wanted = sorted((v for v in entries.values()
                          if isinstance(v.get("research"), dict)
                          and v["research"].get("kind") in research.PLAYABLE
                          and v["research"].get("title") and "review" not in v
+                         and v.get("provenance", {}).get("verdict") != "suspect"
                          and v.get("review_attempts", 0) < 2),
                         key=lambda v: (-(v.get("stars") or 0), v["repo"].lower()))
         for item in wanted[:MAX_REVIEWS]:
