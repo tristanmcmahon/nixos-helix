@@ -23,6 +23,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Named Plane controller fixture
         run: node scripts/test-named-planes.cjs
+      - name: Ghostty identity fixture
+        run: node scripts/test-ghostty-identity.cjs
       # Nixpkgs comes from the repository pin (nixpkgs.json), so CI evaluates
       # exactly the tree Helix builds.
       - uses: cachix/install-nix-action@v31
