@@ -37,6 +37,7 @@ let
         "discovery_worker.py"
         "local_advice.py"
         "research.py"
+        "reviews.py"
         "paths.py"
         "storage.py"
         "sources/__init__.py"
@@ -55,12 +56,12 @@ let
     flush table inet hamcomp_discovery
     table inet hamcomp_discovery {
       # Filled by hamcomp-discovery-egress-refresh from DNS; entries expire.
-      set github4 {
+      set egress4 {
         type ipv4_addr
         flags timeout
         timeout 30m
       }
-      set github6 {
+      set egress6 {
         type ipv6_addr
         flags timeout
         timeout 30m
@@ -74,8 +75,8 @@ let
         ${lib.optionalString cfg.inference.enable ''oifname "lo" ip daddr 127.0.0.1 tcp dport ${toString hc.ollamaPort} accept''}
         ip daddr ${hc.resolver} udp dport 53 accept
         ip daddr ${hc.resolver} tcp dport 53 accept
-        ip daddr @github4 tcp dport 443 accept
-        ip6 daddr @github6 tcp dport 443 accept
+        ip daddr @egress4 tcp dport 443 accept
+        ip6 daddr @egress6 tcp dport 443 accept
         counter drop
       }
     }
@@ -90,7 +91,7 @@ let
       nftables
     ];
     text = ''
-      host=${lib.escapeShellArg hc.githubHost}
+      hosts=(${lib.escapeShellArgs hc.egressHosts})
     ''
     + builtins.readFile ../scripts/hamcomp-discovery-egress-refresh.sh;
   };
@@ -204,6 +205,7 @@ let
       gid=${toString hc.gid}
       mountpoint=${lib.escapeShellArg hc.mountPoint}
       resolver=${lib.escapeShellArg hc.resolver}
+      egress_hosts=(${lib.escapeShellArgs hc.egressHosts})
       inference=${inference}
       ollama_port=${toString hc.ollamaPort}
     ''

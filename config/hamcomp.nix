@@ -23,14 +23,19 @@ rec {
   qualificationMarker = "${stateDirectory}/discovery-qualified";
   changeFreeze = "${stateDirectory}/change-freeze";
 
-  # Only the pinned resolver and the addresses api.github.com resolves to
+  # Only the pinned resolver and the addresses the egress hosts resolve to
   # right now are reachable. GitHub's API sits on rotating cloud addresses (a
   # static range list failed the first attended probe: DNS returned
   # 4.237.22.34), so the egress set is refreshed from DNS by root before each
   # start, restricted to public addresses, and expires. A resolution failure
   # leaves the set empty and the worker defers.
   resolver = infernalnexus.host;
-  githubHost = "api.github.com";
+  # GitHub for discovery and README research; Wikipedia for cited review scores
+  # (owner-approved 2026-12-13). Each resolves to a timeout-bound allow-set.
+  egressHosts = [
+    "api.github.com"
+    "en.wikipedia.org"
+  ];
   ollamaPort = 11434;
 
   # Admission thresholds. The worker defers rather than disrupt the owner.

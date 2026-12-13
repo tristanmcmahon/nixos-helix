@@ -24,11 +24,12 @@ cat >"$work/bin/nft" <<STUB
 echo "\$*" >>"$work/nft.log"
 STUB
 chmod +x "$work/bin/getent" "$work/bin/nft"
-export host=api.github.com
+# The Nix wrapper prepends the hosts array; the test does the same.
+run_refresh() { bash -c 'hosts=(api.github.com en.wikipedia.org); source "$1"' _ "$script"; }
 
-PATH="$work/bin:$PATH" "$script" >"$work/out" 2>&1
-grep -q 'github4 { 140.82.112.5,4.237.22.34 }' "$work/nft.log"
-grep -q 'github6 { 2606:50c0:8000::154 }' "$work/nft.log"
+PATH="$work/bin:$PATH" run_refresh >"$work/out" 2>&1
+grep -q 'egress4 { 140.82.112.5,4.237.22.34 }' "$work/nft.log"
+grep -q 'egress6 { 2606:50c0:8000::154 }' "$work/nft.log"
 [[ $(grep -c 'add element' "$work/nft.log") == 2 ]]
 # Exactly the two public IPv4 and one public IPv6 address, nothing else.
 elements=$(sed -n 's/.*{ \(.*\) }/\1/p' "$work/nft.log" | tr ',' '\n' | sort | tr '\n' ' ')
@@ -45,7 +46,7 @@ for tool in bash env awk sort head; do
   ln -s "$(command -v "$tool")" "$work/min/$tool"
 done
 ln -sf "$work/bin/nft" "$work/min/nft"
-out=$(PATH="$work/min" "$script" 2>&1) && {
+out=$(PATH="$work/min" run_refresh 2>&1) && {
   echo "refresh must fail when getent is missing" >&2
   exit 1
 }
