@@ -1,4 +1,5 @@
-// Desktop Prime — operator recapture 2026-12-12. No KDE source modifications.
+// Desktop Prime — operator recapture 2026-12-13. No KDE source modifications.
+const combined = typeof desktopPrimeHamYak !== "undefined" && desktopPrimeHamYak;
 const layout = [
   {
     "name": "heroic",
@@ -36,6 +37,15 @@ const layout = [
     "height": 676,
     "minimized": false
   },
+  ...(combined ? [{
+    "name": "hamyak",
+    "app": "org.helix.hamYak",
+    "x": 1919,
+    "y": 1532,
+    "width": 1921,
+    "height": 628,
+    "minimized": false
+  }] : [
   {
     "name": "signal",
     "app": "signal",
@@ -53,7 +63,8 @@ const layout = [
     "width": 898,
     "height": 631,
     "minimized": false
-  },
+  }
+  ]),
   {
     "name": "zed",
     "app": "dev.zed.Zed",
@@ -81,7 +92,15 @@ const layout = [
     "height": 856,
     "minimized": false
   }
-];
+].map(spec => {
+    // Combined messaging layout: exact halves of the 3840px output.
+    // Preserve the separately qualified legacy layout when not opted in.
+    if (!combined) return spec;
+    return Object.assign({}, spec, {
+        x: spec.x === 0 ? 0 : 1920,
+        width: 1920
+    });
+});
 
 let plane = false;
 let busy = false;
@@ -118,7 +137,21 @@ function matches(spec) {
     const aligned = found.filter(w => w.output === ctx.output &&
         (w.onAllDesktops || w.desktops.includes(ctx.desktop)) &&
         Object.keys(expected).every(k => Math.abs(w.frameGeometry[k] - expected[k]) < 0.51));
-    return aligned.length === 1 ? aligned : found;
+    if (aligned.length === 1) return aligned;
+    // One-time migration from the captured 1919/1921 split. This exact
+    // previous frame identifies the primary Ghostty even when another
+    // minimized terminal is present. No guessing if both/neither match.
+    if (combined && aligned.length === 0) {
+        const previous = Object.assign({}, expected, {
+            x: ctx.output.geometry.x + 1919, width: 1921
+        });
+        const prior = found.filter(w => w.output === ctx.output &&
+            (w.onAllDesktops || w.desktops.includes(ctx.desktop)) &&
+            !w.minimized &&
+            Object.keys(previous).every(k => Math.abs(w.frameGeometry[k] - previous[k]) < 0.51));
+        if (prior.length === 1) return prior;
+    }
+    return found;
 }
 function targetRect(spec, ctx) {
     return {
@@ -140,7 +173,12 @@ verify.timeout.connect(function () {
     for (const spec of layout) {
         const found = matches(spec);
         if (found.length !== 1) {
-            if (!verifyVisibleOnly) failed++;
+            const visible = found.some(w => !w.minimized && w.output === ctx.output &&
+                (w.onAllDesktops || w.desktops.includes(ctx.desktop)));
+            if (!verifyVisibleOnly || (combined && visible)) {
+                failed++;
+                console.warn("DESKTOP_PRIME: verification skipped " + spec.name + ": " + found.length + " matches");
+            }
             continue;
         }
         const w = found[0];
@@ -150,7 +188,7 @@ verify.timeout.connect(function () {
         const g = w.frameGeometry;
         const actual = {x: g.x, y: g.y, width: g.width, height: g.height};
         const aligned = Object.keys(expected).every(k =>
-            Math.abs(expected[k] - actual[k]) < 0.51);
+            Math.abs(expected[k] - actual[k]) < (combined ? 0.01 : 0.51));
         const state = (verifyVisibleOnly || w.minimized === spec.minimized) &&
             (!plane || w.noBorder);
         if (aligned && state) pass++;
