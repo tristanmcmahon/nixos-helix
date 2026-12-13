@@ -32,8 +32,7 @@ done | tee "$stage/revisions.txt"
     source scripts/release-environment.sh
     nix-build -E 'import ./packages/helix-theme-family.nix { pkgs = import <nixpkgs> {}; }' \
         -o "$stage/theme-assets"
-    python3 scripts/test-theme-settings.py
-    node config/theme/chatgpt-plane/test.cjs
+    nix-shell -p python3 nodejs --run 'python3 scripts/test-theme-settings.py && node config/theme/chatgpt-plane/test.cjs'
     cd "$stage/hamYak"
     nix-build desktop/package.nix -o "$stage/hamyak-package"
 )
