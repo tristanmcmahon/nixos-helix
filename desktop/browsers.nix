@@ -1,4 +1,4 @@
-_:
+{ pkgs, ... }:
 
 let
   palette = (import ../config/theme/palettes.nix).base;
@@ -24,6 +24,7 @@ in
 
   programs.firefox = {
     enable = true;
+    nativeMessagingHosts.packages = [ (import ../packages/helix-firefox-native-host.nix { inherit pkgs; }) ];
     preferences = {
       "browser.theme.content-theme" = 0;
       "browser.theme.toolbar-theme" = 0;

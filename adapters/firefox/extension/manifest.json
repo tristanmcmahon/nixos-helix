@@ -1,0 +1,28 @@
+{
+  "manifest_version": 2,
+  "name": "Helix Appearance",
+  "version": "0.1.1",
+  "description": "Follow the local Helix Appearance Authority palette.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "helix-appearance@helix.local",
+      "strict_min_version": "157.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  },
+  "permissions": [
+    "theme",
+    "nativeMessaging"
+  ],
+  "background": {
+    "scripts": [
+      "palette.js",
+      "background.js"
+    ],
+    "persistent": true
+  }
+}
