@@ -108,6 +108,8 @@ grep -qF -- '--adw-accent-rgb: 103, 184, 122' "$system_closure/etc/helix/theme/s
 require_contains "$helix_theme" 'gsettings set org.gnome.desktop.interface color-scheme "$preference" 2>/dev/null || true'
 require_contains "$helix_theme" 'kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor 0'
 require_contains "$helix_theme" 'kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled false'
+require_contains "$helix_theme" 'kwriteconfig6 --file kwinrc --group Plugins --key screenedgeEnabled --type bool false'
+require_contains "$helix_theme" 'busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects unloadEffect s screenedge'
 require_contains "$helix_theme" 'kwriteconfig6 --file kwinrc --group Compositing --key AllowTearing true'
 require_contains "$helix_theme" 'balooctl6 disable'
 # Validate the installed Ghostty baseline, not merely the repository source,
