@@ -185,6 +185,26 @@ changes on restart; find it with `pgrep -a plasmashell`, not by name match) used
 **Not yet done:** watching the LLM/CPU/GPU lamps change state during real activity (all three were idle at the check), threshold
 tuning with the owner, and the owner's visual acceptance.
 
+
+### UPDATE 2 (appearance pass, 2026-12-14 afternoon): geometry APPROVED by the owner; aesthetics in progress
+- **Owner approved the panel geometry.** Lamp aesthetics and panel theming were then requested: jewel-like lamps (smaller, dimmer,
+  cooler, smoked glass and muted celadon; no rings, outlines or conspicuous glow) and a panel that reads as Helix, not stock KDE.
+- **Lamps done and live:** both banks (hamStatus pips and activity lamps) are softly shaded beads drawn *directly in each delegate*.
+  A custom component type, inline (`component X:`) or as a sibling `.qml` file, makes these applets fall back to their package icon
+  (found by bisection); do not reintroduce one. Palette: idle/unknown smoked glass, healthy/active muted celadon, degraded muted amber,
+  down muted rosewood. hamStatus's on-demand popup keeps its own styling.
+- **Panel surface: root cause found.** The Plasma Style was `breeze-dark`, which ships a fixed `colors` file (Window bg 32,35,38,
+  blue-grey) that overrides the active Helix scheme (Oxide Window bg 29,25,23) on every Plasma surface; the plain `default` style
+  has no such file and follows the scheme. New repo-owned style `config/plasma/desktoptheme/helix/` (no `colors` file; overrides only
+  `widgets/tasks.svg`, scaling the idle/minimised/hover/focus opacities by 0.30/0.40/0.50/0.55 so task chrome is quiet). Packaged and
+  applied in `desktop/theme.nix` (`plasma-apply-desktoptheme helix || ... breeze-dark`), checked in `scripts/checks/desktop.sh`
+  (must exist, must not ship `colors`), documented in `docs/theme.md`.
+- **Live state:** the style was applied to the running session only (`plasma-apply-desktoptheme helix`, theme copied to
+  `~/.local/share/plasma/desktoptheme/helix`). **Helix's login script still applies `breeze-dark` until this branch is deployed**, so the
+  next login reverts the look; deployment is the owner's rebuild. Revert immediately with `plasma-apply-desktoptheme breeze-dark`.
+- Not yet done: the owner's look at the themed panel; `panelOpacity` is still adaptive (check it never turns translucent); the
+  tray/clock chrome is untouched (bright for legibility).
+
 ## 6. Background findings (do not repeat these investigations)
 
 - **Live topology** (read-only inventory): bottom panel 2 (kickoff, pager, task manager with 6 pins, separator, tray, clock,

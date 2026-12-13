@@ -47,7 +47,16 @@ compatibility command.
 
 Plasma, Qt applications, Dolphin, settings, dialogs, panel surfaces, launcher,
 tray, notifications, and task states use the active `Helix Graphite` KDE colour
-scheme with Breeze Dark rendering. Breeze also remains the icon, cursor, widget,
+scheme with Breeze rendering.
+
+Plasma's own surfaces come from the **Helix Plasma Style** (`config/plasma/desktoptheme/helix`, applied at login). It
+replaces `breeze-dark` because that style ships a fixed `colors` file (Window background `#202326`, a blue-grey) which
+overrides the active scheme on every Plasma surface, so the panel looked like stock KDE whatever palette was chosen. The
+Helix style has no `colors` file, so the panel, popups and tooltips take the active palette's own surface, text and
+highlight colours (warm graphite under Oxide, and so on); a static check requires that it stays that way. It also quiets
+the task-button chrome: idle running tasks are nearly flat, hover and the focused window are soft washes in the
+palette's hover and focus colours rather than heavy blocks. It overrides only `widgets/tasks`; everything else falls
+back to Plasma's default style. Breeze also remains the icon, cursor, widget,
 and KWin decoration family. Active windows gain the selected theme's restrained
 blend/focus cue, inactive windows recede, and Breeze uses a small border with
 conservative outline and shadow settings. The existing Plasma panel layout
