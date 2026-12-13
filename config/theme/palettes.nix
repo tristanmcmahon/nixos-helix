@@ -93,6 +93,7 @@
     rosewood = {
       name = "Rosewood";
       description = "neutral graphite with muted warm rosewood";
+      background = "#171719";
       random = true;
       accent = "#C48782";
       accentBright = "#DEA49E";
