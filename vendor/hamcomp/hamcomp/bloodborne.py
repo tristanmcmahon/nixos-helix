@@ -139,6 +139,13 @@ def save(directory, state):
 
 
 def validate_findings(answer, evidence):
+    """Keep each finding whose quote is a literal substring of the evidence.
+
+    One altered character in one quote (smart punctuation, non-breaking hyphens)
+    must not discard five grounded findings, but nothing ungrounded survives.
+    Returns the cleaned answer (with a count of dropped findings), or None when
+    the structure is wrong or a candidate route has no grounded finding at all.
+    """
     if not isinstance(answer, dict) or set(answer) != {"route", "findings"}:
         return None
     if answer["route"] not in ("native", "emulator", "support-tool", "unrelated", "unknown"):
@@ -146,13 +153,16 @@ def validate_findings(answer, evidence):
     findings = answer["findings"]
     if not isinstance(findings, list) or len(findings) > 12:
         return None
+    kept = []
     for f in findings:
-        if (not isinstance(f, dict) or set(f) != {"topic", "claim", "quote"}
-                or not all(isinstance(v, str) for v in f.values())
-                or f["topic"] not in TOPICS or not 0 < len(f["claim"]) <= 300
-                or not 15 <= len(f["quote"]) <= 400 or f["quote"] not in evidence):
-            return None
-    return answer
+        if (isinstance(f, dict) and set(f) == {"topic", "claim", "quote"}
+                and all(isinstance(v, str) for v in f.values())
+                and f["topic"] in TOPICS and 0 < len(f["claim"]) <= 300
+                and 15 <= len(f["quote"]) <= 400 and f["quote"] in evidence):
+            kept.append(f)
+    if not kept and answer["route"] in ("native", "emulator", "support-tool"):
+        return None
+    return {"route": answer["route"], "findings": kept, "dropped_findings": len(findings) - len(kept)}
 
 
 def _ask_alias(executable, alias, system, payload, env):
@@ -229,10 +239,10 @@ def inspect(repo, get, infer):
     evidence = "README at " + revision + ":\n" + text[:6500] + "\nRelease notes:\n" + release_text[:2500]
     answer = infer(SYSTEM, {"repo": repo, "evidence": evidence})
     if not answer:
-        return {**record, "state": "deferred"}
+        return {**record, "state": "deferred", "reason": "no local model answer"}
     findings = validate_findings(answer[0], evidence)
     if findings is None:
-        return {**record, "state": "deferred"}
+        return {**record, "state": "deferred", "reason": "no grounded findings in the model answer"}
     return {**record, **findings, "model": answer[1],
             "evidence_sha256": hashlib.sha256(evidence.encode()).hexdigest(),
             "state": "researched"}
