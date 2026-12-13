@@ -38,8 +38,8 @@ A detection false positive defers inference rather than harms a game.
 The root-owned gaming inhibitor prevents systemd from starting Ollama again
 while playing. The root gate defers hamComp ticks. On release, the arbiter
 restores Ollama if it was running before gaming; hamComp resumes on its
-existing timer, not by replaying a killed inference request. The runtime
-restoration intent survives arbiter restarts. Direct clients receive connection
+existing timer, not by replaying a killed inference request. The model loader may repeat its normal start-time tag checks after restoration.
+The runtime restoration intent survives arbiter restarts. Direct clients receive connection
 failure while the local server is stopped; transparent queuing is not provided.
 
 Status: helix-resources status (idle, draining, gaming, restoring, error).

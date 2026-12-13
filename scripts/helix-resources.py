@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import fcntl
-import os
 from pathlib import Path
 import pwd
 import subprocess
@@ -19,6 +18,8 @@ BUSY = {"gamescope", "retroarch", "pcsx2-qt", "rpcs3", "shadps4",
 
 
 def publish(root: Path, value: str) -> None:
+    if status(root) == value:
+        return
     tmp = root / ".status"
     tmp.write_text(value + "\n")
     tmp.chmod(0o644)
@@ -76,10 +77,10 @@ class Controller:
                 self.resume.touch()
             publish(self.root, "draining")
             self.hold.touch()
-        if self.worker and self.state(WORKER) not in {"inactive", "failed"}:
-            self.ctl("stop", WORKER)
-        if self.state(OLLAMA) not in {"inactive", "failed"}:
-            self.ctl("stop", OLLAMA)
+        units = [unit for unit in ([WORKER] if self.worker else []) + [OLLAMA]
+                 if self.state(unit) != "inactive"]
+        if units:
+            self.ctl("stop", *units)
         if self.state(OLLAMA) != "inactive":
             raise RuntimeError("Ollama did not stop cleanly")
         if self.worker and self.state(WORKER) != "inactive":
@@ -142,6 +143,17 @@ def launch(root: Path, command: list[str]) -> int:
         return 75
 
 
+def admit(root: Path, state=active) -> bool:
+    # A missing or transitional authority never grants background access.
+    try:
+        with (root / "lease").open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return (status(root) == "idle" and not (root / "gaming").exists()
+                    and state("helix-resource-arbiter.service") == "active")
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="mode", required=True)
@@ -158,15 +170,7 @@ def main() -> int:
     elif args.mode == "status":
         print(status(ROOT))
     elif args.mode == "admit":
-        # Non-blocking: a new lease, transitional state or missing daemon
-        # defers autonomous work. A later gaming lease cancels admitted work.
-        try:
-            with (ROOT / "lease").open("rb") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return int(status(ROOT) != "idle"
-                           or active("helix-resource-arbiter.service") != "active")
-        except (OSError, subprocess.SubprocessError):
-            return 1
+        return int(not admit(ROOT))
     else:
         return launch(ROOT, args.command)
     return 0

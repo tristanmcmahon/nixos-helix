@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Offline fixtures for the gaming-first controller."""
+import fcntl
 import importlib.util
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -21,13 +23,14 @@ class ResourceTest(unittest.TestCase):
         self.actions = []
         self.c = r.Controller(self.root, True, self.ctl, self.states.__getitem__)
 
-    def ctl(self, verb, unit):
-        self.actions.append((verb, unit))
-        if verb == "stop":
-            self.assertTrue(self.c.hold.exists())
-        if verb == "start":
-            self.assertFalse(self.c.hold.exists())
-        self.states[unit] = "inactive" if verb == "stop" else "active"
+    def ctl(self, verb, *units):
+        for unit in units:
+            self.actions.append((verb, unit))
+            if verb == "stop":
+                self.assertTrue(self.c.hold.exists())
+            if verb == "start":
+                self.assertFalse(self.c.hold.exists())
+            self.states[unit] = "inactive" if verb == "stop" else "active"
 
     def test_preempt_then_restore(self):
         self.c.gaming()
@@ -50,6 +53,28 @@ class ResourceTest(unittest.TestCase):
         self.c.gaming()
         self.c.idle()
         self.assertEqual(self.actions, [])
+
+    def test_admission_fails_closed_and_honours_shared_lease(self):
+        (self.root / "lease").touch()
+        running = lambda _: "active"
+        self.assertFalse(r.admit(self.root, running))
+        r.publish(self.root, "idle")
+        self.assertTrue(r.admit(self.root, running))
+        with (self.root / "lease").open("rb") as lease:
+            fcntl.flock(lease, fcntl.LOCK_SH)
+            self.assertFalse(r.admit(self.root, running))
+        self.assertTrue(r.admit(self.root, running))
+        self.c.hold.touch()
+        self.assertFalse(r.admit(self.root, running))
+
+    def test_detect_steam_game_but_not_steam_client(self):
+        proc = self.root / "123"
+        proc.mkdir()
+        (proc / "comm").write_text("steam")
+        (proc / "environ").write_bytes(b"SteamAppId=0\0")
+        self.assertFalse(r.detected_game(os.getuid(), self.root))
+        (proc / "environ").write_bytes(b"SteamAppId=12345\0")
+        self.assertTrue(r.detected_game(os.getuid(), self.root))
 
     def test_no_ready_if_stop_fails(self):
         self.c.ctl = lambda *_: None

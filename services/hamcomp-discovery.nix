@@ -400,7 +400,12 @@ in
             "network-online.target"
           ];
           wants = [ "network-online.target" ];
-          unitConfig.RequiresMountsFor = hc.mountPoint;
+          unitConfig = {
+            RequiresMountsFor = hc.mountPoint;
+          }
+          // lib.optionalAttrs config.helix.resources.enable {
+            ConditionPathExists = "!/run/helix-resources/gaming";
+          };
           serviceConfig = sandbox // {
             Type = "oneshot";
             # Independent gate: root, from the store, evaluated before anything
@@ -442,6 +447,9 @@ in
             SuccessExitStatus = 2;
             StandardOutput = "journal";
             StandardError = "journal";
+          }
+          // lib.optionalAttrs config.helix.resources.enable {
+            TimeoutStopSec = "15s";
           };
         };
 

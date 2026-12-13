@@ -74,6 +74,9 @@ in
     # Stop the server rather than freeze its process: freezing retains VRAM.
     # Prevent direct loopback clients or service start requests from reopening
     # it while the root-owned gaming inhibitor exists.
-    systemd.services.ollama.unitConfig.ConditionPathExists = "!/run/helix-resources/gaming";
+    systemd.services.ollama = {
+      unitConfig.ConditionPathExists = "!/run/helix-resources/gaming";
+      serviceConfig.TimeoutStopSec = "15s";
+    };
   };
 }
