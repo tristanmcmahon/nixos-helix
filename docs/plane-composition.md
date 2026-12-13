@@ -10,7 +10,7 @@ The combined hamYak candidate (#196) establishes the exact DP-3 3840 x 2160 latt
 
 - Appearance Authority is the only colour source. This branch refines the existing Rosewood roles; other six palettes and the v1 contract are unchanged. Use surface for content, surfaceRaised for navigation/header, border for hairlines, text/textSecondary/textMuted for hierarchy, accent for focus, selection for selected surfaces. Keep semantic warnings/errors and artwork intact.
 - Native application interface family Noto Sans (already installed and qualified in hamTunes), terminal JetBrains Mono (existing installed family). Verify availability through the pinned package set and local fontconfig. Do not change the user's explicit Ghostty profile without an opt-in. Do not change terminal contents or process state.
-- Suggested logical spacing 4/8/12/16/24; 1 logical pixel separators, 32 logical pixel existing headers where feasible, 14 logical pixel body, 12 secondary, 20–24 main headings. Tune against actual 43-inch display and existing scaling; these are starting values, not forced across external pages.
+- Logical spacing 4/8/12/16/24; 1 logical pixel separators. Second-pass native header target: 44 logical pixels high, 16px horizontal inset, 8px item gap, Noto Sans 16px semibold title, 14px secondary/control text, raised surface with border hairline. Native conversation body 16–17px; preserve music artwork and large track-title hierarchy. Tune against actual 43-inch display and existing scaling; these are starting values, not forced across external pages.
 - Square external edges, no duplicate borders, no shadows between tiled surfaces. Keep native focus indication and keyboard accessibility. No new persistent bar in the first pass. Align text baselines and existing internal headers where possible without fabricating redundant chrome.
 
 ## Implementation sequence
@@ -34,3 +34,7 @@ settings are written. The generated music-mock.sh accepts any of the seven
 palette IDs and runs against isolated XDG paths; it never starts Soloist.
 The retained package can be inspected independently.
 This is preparation, not a claim that the live desktop has been changed.
+
+## Second visual pass
+
+The 13 December live screenshot establishes that the window lattice is satisfactory. Preserve it. The music and messaging candidates now share the native header treatment above; hamYak increases native message and status readability and makes its empty history state explicit without changing history semantics. Google Chat retains the existing accepted compact presentation adapter; no arbitrary website typography or recolouring. Firefox's existing native chrome mapping remains on #195, pending its installation qualification. Do not confuse website appearance, artwork or terminal output with controlled desktop chrome.
