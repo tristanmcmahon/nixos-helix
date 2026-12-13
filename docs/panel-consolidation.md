@@ -130,6 +130,34 @@ the loopback Netdata child's v2 data API by context: no chart catalogue (4.9 MB 
 `scripts/test-activity-lamps.cjs` runs the same `contents/code/activity.js` the panel imports, against captured
 real payloads (active and idle).
 
+## Quiet default state (at rest: launchers, seven lamps, clock, one chevron)
+- **Task buttons:** the Helix Plasma Style (`scripts/generate-helix-plasma-style.py` regenerates
+  `config/plasma/desktoptheme/helix/widgets/tasks.svg` from Plasma's default artwork) removes the tile fill; running apps keep only
+  a thin faint marker, hover adds a whisper of fill, and the focused window gets a soft wash and a marker in the scheme's focus
+  colour (rosewood under Oxide). No colours are defined by the style, so the active palette still decides them.
+- **Icon size:** Plasma sizes task icons in fixed steps (22, 32, 48), so a 32 px box is as close as the infrastructure allows;
+  most artwork fills about 28 px of it. A true 26-28 px box would need a custom task widget. The `PanelIcons` setting does not
+  reach the task manager (tested, reverted).
+- **Tray:** every item except notifications is set to *always hidden* in the system tray's own configuration, which moves it
+  into the chevron's drawer (Plasma's standard, themed popup: smooth reveal, dismissed by clicking outside). Notifications stay on
+  *automatic*, so unread or urgent ones still surface inline. Items: the 16 plugin entries plus three app icons
+  (`steam`, `Heroic Games Launcher_status_icon_1`, `1Password_status_icon_1`). New app icons appear in the drawer when "automatic"
+  is their only setting, so a newly installed app can reappear inline until it is added to the list.
+
+  Apply (on panel 2's systemtray; originally `hiddenItems` and `shownItems` were both empty):
+
+      var tray = panelById(2).widgets("org.kde.plasma.systemtray")[0];
+      tray.currentConfigGroup = ["General"];
+      var known = String(tray.readConfig("knownItems", "")).split(",").filter(function(x){return x.length;});
+      tray.writeConfig("hiddenItems", known.filter(function(id){return id !== "org.kde.plasma.notifications";})
+          .concat(["steam", "Heroic Games Launcher_status_icon_1", "1Password_status_icon_1"]));
+      tray.reloadConfig();
+
+  Restore: `tray.writeConfig("hiddenItems", []); tray.reloadConfig();`. `undo-preview` does **not** touch this setting.
+- **Show-desktop and the pager** are plain panel widgets, not tray items, so Plasma cannot place them in the drawer. They are
+  left in place. Show-desktop's function also exists as `Meta+D` ("Peek at Desktop") and there is one virtual desktop; retiring
+  both at acceptance is an owner decision.
+
 ## Remaining work
 
 Not yet done, and not claimable without the attended session:

@@ -205,6 +205,12 @@ tuning with the owner, and the owner's visual acceptance.
 - Not yet done: the owner's look at the themed panel; `panelOpacity` is still adaptive (check it never turns translucent); the
   tray/clock chrome is untouched (bright for legibility).
 
+### UPDATE 3 (restraint pass): quiet default state, live
+Tiles removed (thin markers only), tray consolidated behind the chevron (config in `docs/panel-consolidation.md`, "Quiet default
+state"; **`undo-preview` does not restore the tray's `hiddenItems`**), icon box stays 32 px (Plasma steps; `PanelIcons` tested and
+reverted), show-desktop and pager left in place. The chevron drawer was **not click-tested by me** (no input injection): the owner
+should click it, click outside, and confirm a notification still surfaces inline. Open: whether to retire show-desktop/pager.
+
 ## 6. Background findings (do not repeat these investigations)
 
 - **Live topology** (read-only inventory): bottom panel 2 (kickoff, pager, task manager with 6 pins, separator, tray, clock,
