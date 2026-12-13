@@ -36,6 +36,15 @@ const layout = [
     "height": 676,
     "minimized": false
   },
+  ...((typeof desktopPrimeHamYak !== "undefined" && desktopPrimeHamYak) ? [{
+    "name": "hamyak",
+    "app": "org.helix.hamYak",
+    "x": 1919,
+    "y": 1532,
+    "width": 1921,
+    "height": 628,
+    "minimized": false
+  }] : [
   {
     "name": "signal",
     "app": "signal",
@@ -53,7 +62,8 @@ const layout = [
     "width": 898,
     "height": 631,
     "minimized": false
-  },
+  }
+  ]),
   {
     "name": "zed",
     "app": "dev.zed.Zed",
