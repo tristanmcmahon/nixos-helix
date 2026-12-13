@@ -88,6 +88,7 @@ const gazeConfig = typeof helixGazeConfig === "undefined" ? null : helixGazeConf
 const gazeSlots = gazeConfig ? gazeConfig.slots : [];
 let activePlane = "Prime";
 let gazeSnapshot = null;
+const panelInset = typeof helixPanelInset === "undefined" ? 0 : helixPanelInset;
 let plane = false;
 let busy = false;
 let deadline = 0;
@@ -135,11 +136,12 @@ function matches(spec) {
     return aligned.length === 1 ? aligned : found;
 }
 function targetRect(spec, ctx) {
+    const inset = spec.x === 1919 && spec.y === 0 ? panelInset : 0;
     return {
         x: ctx.output.geometry.x + spec.x,
-        y: ctx.output.geometry.y + (plane && spec.name === "google-chat" ? 1532 : spec.y),
+        y: ctx.output.geometry.y + (plane && spec.name === "google-chat" ? 1532 : spec.y) + inset,
         width: spec.width,
-        height: plane && spec.name === "google-chat" ? 628 : spec.height
+        height: (plane && spec.name === "google-chat" ? 628 : spec.height) - inset
     };
 }
 const verify = new QTimer();
@@ -307,7 +309,7 @@ function gazeRect(index, ctx) {
         layout.find(s => s.name === "ghostty"),
         layout.find(s => s.name === "hamtunes"),
         {x:1919,y:1532,width:1921,height:628}][index];
-    const inset = index === 1 ? gazeConfig.topInset : 0;
+    const inset = index === 1 ? panelInset : 0;
     return {x:ctx.output.geometry.x+source.x,
         y:ctx.output.geometry.y+source.y+inset,
         width:source.width,height:source.height-inset};
@@ -322,7 +324,7 @@ function geometryOf(w) {
 function enterGaze() {
     const ctx=context();
     if (!ctx || busy || activePlane !== "Prime" || !gazeConfig ||
-        gazeSlots.length !== 4 || workspace.currentDesktop !== ctx.desktop) return false;
+        gazeSlots.length !== 4 || panelInset <= 0 || workspace.currentDesktop !== ctx.desktop) return false;
     // Do not disrupt fullscreen games or any other fullscreen window.
     if (workspace.windowList().some(w => onCanonical(w,ctx) && !w.minimized && w.fullScreen)) {
         console.warn("HELIX_PLANES: fullscreen window; Gaze refused");

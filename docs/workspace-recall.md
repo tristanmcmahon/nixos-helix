@@ -131,13 +131,12 @@ Netdata parent. The service-health portal is https://home.alienrobot.org.
 
 Run `bash scripts/workspace-capture.sh --all` locally. This includes window
 titles; do not publish the capture. Configure
-`~/.config/helix/gaze.json` with `topInset` equal to the measured panel
-reservation and exactly four `slots` in left, top-right, middle-right,
+`~/.config/helix/gaze.json` with exactly four `slots` in left, top-right, middle-right,
 bottom-right order. Each slot has `app` (resourceClass), and at least one
 of `caption` or `resourceName` (exact captured values). Use stable unique
 identities; if captions change, rebind rather than guess. Gaze windows are
 excluded from Prime's app matching. No automatic launch is attempted.
-The optional config is data-only and validated using jq.
+The optional config is data-only and validated using jq. Gaze shares the accepted panel.json reservation with Prime; it will not load before that reservation exists.
 
 Leave Plane mode before unloading the old controller. Load this candidate
 with `bash scripts/workspace-recall.sh --preview`. Meta+F10 switches
