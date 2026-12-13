@@ -232,16 +232,16 @@ be compared; promotion = remove `icontasks`, move `helixtasks` into its slot, ca
 to load and Plasma shows the package icon. Everything is drawn directly in the delegate. Also: re-adding a widget under an id that
 already failed once can reuse a cached failed instance; iterate with fresh probe ids or restart plasmashell.
 
-**Ghostty in Plane mode: root cause found, fix NOT yet made (do it on #204's branch, which has the fixtures).** The controller already sets
+**Ghostty in Plane mode: root cause found and the FIX IS NOW COMMITTED on #204's branch (`desktop/named-planes` `1fa8643`, with `scripts/test-ghostty-identity.cjs`, 9 checks, in CI; the existing 28 Plane checks are unchanged). It is NOT live-qualified, and #202's `recall.js` does not have it (the two branches must be reconciled when #204 is rebased onto #202).** The controller already sets
 `noBorder = true` on every managed window in Plane mode and restores each window's prior state on exit (`savedBorders`/
 `restoreBorders()`); that is why Firefox, Heroic, Steam and hamTunes are borderless while Ghostty keeps its title bar. The log says
 `skip ghostty: 2 matches`: there are two Ghostty windows (the visible one and a minimised one at ~1195,679 1674x887), and `matches()`
 only accepts a single window within 0.51 px of the canonical rectangle. Ghostty snaps to character cells (live: x=1920 y=49 1920x807
-against a 1921x856 target), so it can NEVER match, and is skipped as ambiguous. Fix: identify the canonical terminal by containment, not
+against a 1921x856 target), so it can NEVER match, and is skipped as ambiguous. Fix (as implemented): identify the canonical terminal by containment, not
 equality: not minimised, on the canonical output and desktop, frame inside the target expanded by 1 px, and at least ~80 % of the target
 area; accept it only if exactly one window qualifies; and give `verify` the same tolerance for Ghostty (its right and bottom edges
-within one cell). Add fixtures for: two Ghostty windows (one minimised) with a snapped terminal; the snapped terminal alone; two
-qualifying windows (must still refuse). Then qualify live: toggle Plane mode with the owner present (recall REPOSITIONS windows),
+within one cell). Fixtures cover: a snapped terminal beside a minimised second Ghostty, two qualifying windows (refused), an off-slot window (not
+canonical), Plane mode stripping and restoring decorations. Remaining: qualify live: toggle Plane mode with the owner present (recall REPOSITIONS windows),
 confirm Ghostty loses its title bar and icon, its content begins directly under the panel, and that leaving Plane mode restores the
 decorations without restarting Ghostty. The Firefox/panel/Ghostty seam (one clean vertical boundary, no shadows or bevels) was NOT
 worked on: candidates are the canonical 1 px overlap (left slots 0..1919, right slots 1919..3840), KWin shadows (`breezerc`
