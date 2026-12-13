@@ -6,11 +6,13 @@ PlasmoidItem {
     id: root
     readonly property string base: "http://127.0.0.1:19999/api/v1/"
     property string gpuChart: ""
+    property string llmChart: ""
+    property bool llmLegacy: false
     property var values: [null, null, null]
     property var pending: null
     property double nextDiscovery: 0
     readonly property var names: ["Local LLM", "CPU", "GPU"]
-    readonly property var thresholds: [0, 10, 5]
+    readonly property var thresholds: [5, 10, 5]
     readonly property int lampSize: 18
     toolTipMainText: "Helix activity"
     toolTipSubText: "Local Netdata · five-second sampling"
@@ -71,15 +73,23 @@ PlasmoidItem {
                     if (!valid(row[i])) { done(null); return }
                     sum += row[i]; count++
                 }
-                done(count && sum <= 100.5 ? Math.min(sum,100) : null)
+                done(count && (chart !== "system.cpu" || sum <= 100.5) ?
+                     (chart === "system.cpu" ? Math.min(sum,100) : sum) : null)
             } else {
                 var j = p.labels.indexOf(dimension)
                 done(j > 0 && valid(row[j]) ? row[j] : null)
             }
         })
     }
+    function pollLlm() {
+        if (!llmChart) { setValue(0, null); return }
+        readMetric(llmChart, "ollama", !llmLegacy, function(v) {
+            setValue(0, v)
+            if (v === null) llmChart = ""
+        })
+    }
     function pollGpu() {
-        if (!gpuChart && Date.now() >= nextDiscovery) {
+        if ((!gpuChart || !llmChart) && Date.now() >= nextDiscovery) {
             nextDiscovery = Date.now() + 60000
             query("charts", function(p) {
                 var ids = p && p.charts ? Object.keys(p.charts).filter(function(k) {
@@ -87,6 +97,15 @@ PlasmoidItem {
                 }) : []
                 // Helix has one GPU. Ambiguous discovery remains unknown.
                 gpuChart = ids.length === 1 ? ids[0] : ""
+                var charts = p && p.charts ? p.charts : {}
+                var llm = Object.keys(charts).filter(function(k) {
+                    var c = charts[k]
+                    return c.context === "app.cpu_utilization" && c.chart_labels &&
+                           c.chart_labels.app_group === "ollama"
+                })
+                llmLegacy = llm.length !== 1 && charts["apps.cpu"] &&
+                    charts["apps.cpu"].dimensions && charts["apps.cpu"].dimensions.ollama
+                llmChart = llm.length === 1 ? llm[0] : llmLegacy ? "apps.cpu" : ""
                 pollGpu()
             })
             return
@@ -94,13 +113,11 @@ PlasmoidItem {
         readMetric(gpuChart, "gpu", false, function(v) {
             setValue(2, v !== null && v <= 100 ? v : null)
             if (v === null) gpuChart = ""
+            pollLlm()
         })
     }
     function poll() {
         if (pending) return
-        // No inference chart is assumed. Until commissioned, the LLM lamp
-        // is unknown rather than falsely reporting idle or GPU activity.
-        setValue(0, null)
         readMetric("system.cpu", "", true, function(v) {
             setValue(1, v)
             pollGpu()
@@ -155,9 +172,9 @@ PlasmoidItem {
                         anchors.fill: parent
                         hoverEnabled: true
                         QQC2.ToolTip.visible: containsMouse
-                        QQC2.ToolTip.text: root.names[parent.index] + " · " +
+                        QQC2.ToolTip.text: root.names[parent.index] + (parent.index === 0 ? " (Ollama CPU proxy)" : "") + " · " +
                             (parent.value === null ? "unavailable / unqualified" :
-                             Math.round(parent.value) + "%")
+                             Math.round(parent.value) + (parent.index === 0 ? "% of one core" : "%"))
                     }
                 }
             }

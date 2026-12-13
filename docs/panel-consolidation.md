@@ -45,12 +45,27 @@ for retained functions, recall geometry, full-screen games and login.
 A second preview or retirement fails closed when the original topology is
 absent. No login hook; Plasma persists the accepted configuration.
 
+## Automated attended preview
+
+Install the activity package, then run:
+
+    python3 scripts/panel-consolidate.py plan
+    python3 scripts/panel-consolidate.py auto-preview
+
+The planner uses the live containment inventory and read-only Desktop Prime capture.
+It measures the terminal's actual top gap and fails if the geometry is not qualified.
+It merges the two known task-manager launcher lists (bottom manager retained)
+and moves unique right-panel applets. Ambiguous duplicate plugins cause refusal,
+not deletion. The preview leaves the old right panel and its redundant task
+manager intact until explicitly accepted. Review the preview and use retire as
+above. The activity applet is placed immediately after hamStatus.
+
 ## Remaining work
 
 This candidate is the bounded migration mechanism, not physical acceptance.
 Live API behavior and screen geometry have not been tested remotely.
 The current panel configuration is not in Git. Do not guess IDs or height.
-Implement the three activity lamps using the existing loopback Netdata
+Qualify the activity lamps using the existing loopback Netdata
 child at 127.0.0.1:19999 and its five-second sample cadence. Discover and
 qualify chart IDs, freshness, and actual LLM inference semantics; no extra
 NVIDIA sampler or daemon. Unknown is distinct from idle. Panel layout

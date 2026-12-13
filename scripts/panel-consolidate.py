@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Attended Plasma panel consolidation: inventory, reversible move, retirement."""
 import argparse
+import sys
 import json
 import os
 from pathlib import Path
@@ -16,18 +17,98 @@ var report = panels().map(function(p) {
         widgets:p.widgets().map(function(w) {
             w.currentConfigGroup = ["General"];
             return {id:w.id, type:w.type, index:w.index,
-                launchers:w.readConfig("launchers", "")};
+                launchers:w.readConfig("launchers", [])};
         })};
 });
 print(JSON.stringify({panels:report, screens:screenCount}));
 """
 def evaluate(js):
-    result = subprocess.run(["busctl", "--user", "call", "org.kde.plasmashell",
-        "/PlasmaShell", "org.kde.PlasmaShell", "evaluateScript", "s", js],
-        check=True, text=True, capture_output=True, timeout=20)
-    print(result.stdout, end="")
+    result = subprocess.run(["busctl", "--user", "--json=short", "call",
+        "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell",
+        "evaluateScript", "s", js], check=True, text=True, capture_output=True,
+        timeout=20)
+    reply = json.loads(result.stdout)
+    if reply.get("type") != "s" or len(reply.get("data", [])) != 1:
+        raise RuntimeError("Unexpected Plasma scripting response")
+    output = reply["data"][0]
     if result.stderr:
-        print(result.stderr, end="")
+        print(result.stderr, file=sys.stderr)
+    return output
+
+def inventory():
+    return json.loads(evaluate(INVENTORY))
+
+TASKS = {"org.kde.plasma.icontasks", "org.kde.plasma.taskmanager"}
+ACTIVITY = "org.alienrobot.helixactivity"
+HEALTH = "org.alienrobot.hamstatus"
+
+def make_plan(report, height):
+    panels = report["panels"]
+    if len(panels) != 2 or report["screens"] != 1:
+        raise ValueError("Expected precisely two panels and one screen")
+    by_location = {p["location"]: p for p in panels}
+    if set(by_location) != {"bottom", "right"}:
+        raise ValueError("Expected bottom and right panels")
+    bottom, right = by_location["bottom"], by_location["right"]
+    if bottom["screen"] != right["screen"]:
+        raise ValueError("Panels are on different screens")
+    left = bottom["widgets"]
+    other = right["widgets"]
+    all_widgets = left + other
+    if sum(w["type"] == HEALTH for w in all_widgets) != 1:
+        raise ValueError("Expected exactly one existing hamStatus")
+    if any(w["type"] == ACTIVITY for w in all_widgets):
+        raise ValueError("Activity widget already present; use manual review")
+    drop, move, merge = [], [], None
+    task_left = [w for w in left if w["type"] in TASKS]
+    task_right = [w for w in other if w["type"] in TASKS]
+    if len(task_left) > 1 or len(task_right) > 1:
+        raise ValueError("Ambiguous task manager responsibilities")
+    if task_left and task_right:
+        a, b = task_left[0], task_right[0]
+        if not all(isinstance(w["launchers"], list) and
+                   all(isinstance(x, str) for x in w["launchers"])
+                   for w in (a,b)):
+            raise ValueError("Cannot safely decode launcher lists")
+        # Prefer the bottom's established general-purpose task manager.
+        pins = list(dict.fromkeys(a["launchers"] + b["launchers"]))
+        merge = {"id": a["id"], "old": a["launchers"], "new": pins,
+                 "source": b["id"], "sourcePins": b["launchers"]}
+        drop.append(b["id"])
+    for w in other:
+        if w["id"] in drop:
+            continue
+        # No implicit disposal of arbitrary plugins or their settings.
+        if any(x["type"] == w["type"] for x in left):
+            raise ValueError(f"Duplicate {w['type']} requires explicit review")
+        move.append(w["id"])
+    return {"bottom":bottom["id"],"right":right["id"],"height":height,
+            "width":1921,"move":move,"drop":drop,"merge":merge}
+
+def measure_gap():
+    capture = subprocess.run(["bash", str(Path(__file__).with_name("workspace-capture.sh"))],
+                             check=True, text=True, capture_output=True, timeout=30)
+    data = json.loads(capture.stdout)
+    output = data["output"]
+    if not output or output["name"] != "DP-3":
+        raise ValueError("Canonical output unavailable")
+    origin = output["geometry"]
+    if (origin["width"],origin["height"]) != (3840,2160):
+        raise ValueError("Canonical output size unavailable")
+    windows = [w for w in data["windows"] if w["app"].lower() ==
+               "com.mitchellh.ghostty" and w["output"] == "DP-3" and
+               not w["minimized"] and w["geometry"]["x"] == origin["x"]+1919
+               and w["geometry"]["width"] == 1921]
+    if len(windows) != 1:
+        raise ValueError("Cannot identify the canonical visible terminal")
+    gap = windows[0]["geometry"]["y"]-origin["y"]
+    if not 20 <= gap <= 100:
+        raise ValueError(f"Measured top-right gap is {gap}px; geometry needs qualification")
+    return gap
+
+def plan_preview(plan):
+    return preview(plan["bottom"], plan["right"], plan["height"], plan["width"],
+                   plan["move"], plan["drop"], plan.get("merge"), True)
 
 def backup():
     state = Path(os.environ.get("XDG_STATE_HOME", Path.home()/".local/state"))/"helix"/"panel-preview"
@@ -43,11 +124,11 @@ def backup():
     print(f"Pre-change on-disk backup: {target}", flush=True)
     return target
 
-def preview(bottom, right, height, width, ids, drop):
+def preview(bottom, right, height, width, ids, drop, merge=None, activity=False):
     # Move existing applets, never clone them or discard settings. Explicit
     # IDs make choices reviewable against the inventory rather than guessing.
     plan = json.dumps(dict(bottom=bottom, right=right, height=height,
-                           width=width, move=ids, drop=drop))
+                           width=width, move=ids, drop=drop, merge=merge, activity=activity))
     return "var plan = "+plan+";\n"+r"""
 var ps = panels();
 var b = panelById(plan.bottom), r = panelById(plan.right);
@@ -68,6 +149,17 @@ var g = screenGeometry(b.screen);
 if (g.width !== 3840 || g.height !== 2160 ||
     plan.width > Math.ceil(g.width/2) + 1 || plan.height < 20 || plan.height > 100)
     throw Error("Unexpected screen geometry or panel dimensions");
+if (plan.activity && !knownWidgetTypes.includes("org.alienrobot.helixactivity"))
+    throw Error("Install the activity applet before preview");
+if (plan.merge) {
+    var target = b.widgetById(plan.merge.id), source = r.widgetById(plan.merge.source);
+    if (!target || !source) throw Error("Task manager identity changed");
+    target.currentConfigGroup = ["General"];
+    source.currentConfigGroup = ["General"];
+    if (JSON.stringify(target.readConfig("launchers", [])) !== JSON.stringify(plan.merge.old) ||
+        JSON.stringify(source.readConfig("launchers", [])) !== JSON.stringify(plan.merge.sourcePins))
+        throw Error("Launcher list changed since inventory");
+}
 b.location = "top";
 b.alignment = "right";
 b.offset = 0;
@@ -79,6 +171,16 @@ plan.move.forEach(function(id){
     var w = r.widgetById(id);
     b.addWidget(w);
 });
+if (plan.merge) {
+    target.writeConfig("launchers", plan.merge.new);
+    target.reloadConfig();
+}
+if (plan.activity) {
+    var status = b.widgets("org.alienrobot.hamstatus")[0];
+    var activity = b.addWidget("org.alienrobot.helixactivity");
+    if (!activity) throw Error("Activity widget creation failed");
+    activity.index = status.index + 1;
+}
 print("Preview requested. Original right panel and its remaining widgets retained.");
 """
 def retire(target, source, ids):
@@ -100,6 +202,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     commands = p.add_subparsers(dest="command", required=True)
     commands.add_parser("inventory")
+    for name in ("plan", "auto-preview"):
+        a = commands.add_parser(name)
+        a.add_argument("--height", type=int, help="Explicit measured gap override")
     a = commands.add_parser("preview")
     a.add_argument("--bottom", type=int, required=True)
     a.add_argument("--right", type=int, required=True)
@@ -114,12 +219,19 @@ def main():
     b.add_argument("--accept", action="store_true", required=True)
     args = p.parse_args()
     if args.command == "inventory":
-        evaluate(INVENTORY)
+        print(json.dumps(inventory(), indent=2))
+    elif args.command in ("plan", "auto-preview"):
+        plan = make_plan(inventory(), args.height if args.height is not None else measure_gap())
+        print(json.dumps(plan, indent=2), flush=True)
+        if args.command == "auto-preview":
+            backup()
+            print(evaluate(plan_preview(plan)))
+            print(json.dumps(inventory(), indent=2))
     elif args.command == "preview":
         backup()
-        evaluate(preview(args.bottom,args.right,args.height,args.width,args.move,args.duplicate))
+        print(evaluate(preview(args.bottom,args.right,args.height,args.width,args.move,args.duplicate)))
     else:
         backup()
-        evaluate(retire(args.target,args.source,args.duplicate))
+        print(evaluate(retire(args.target,args.source,args.duplicate)))
 if __name__ == "__main__":
     main()
