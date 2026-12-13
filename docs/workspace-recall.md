@@ -5,17 +5,17 @@ Desktop 1, nine canonical window slots. Captured integer geometry is canonical.
 Heroic, Steam and Firefox overlap on the left in that proposed order.
 Ghostty receives focus. Zed and Dolphin are minimized on recall.
 
-- Meta+Pause: recall canonical geometry and decorations; request one launch
+- Meta+Num+1: recall canonical geometry and decorations; request one launch
   for each missing normal-window identity, wait at most 30 seconds for new
   windows, then settle once. Existing windows are reused. Ambiguous matches
   are skipped. Repeated presses during launch qualification are ignored.
-- Meta+ScrollLock: toggle Plane mode for currently visible managed windows
+- Meta+Num+0: toggle Plane mode for currently visible managed windows
   on the canonical desktop/output. Save their original noBorder values,
   remove compositor decorations, and align Google Chat to y=1532, height=628.
   Exit Plane mode to restore decorations and normal canonical geometry.
   Google Chat's Firefox-owned toolbar remains; it is not a KWin decoration.
-- Meta+Shift+R remains owned by Spectacle. Preview fails closed if either
-  new shortcut is already registered.
+- Meta+Shift+R remains owned by Spectacle. Preview fails closed if any enabled
+  keypad shortcut is already registered.
 - Missing monitor/desktop or ambiguous windows are not guessed at.
   App/client-side decoration and geometry constraints may prevent exact
   alignment. No unrelated windows are moved or closed.
@@ -86,7 +86,7 @@ Spotify application is uninstalled or closed by this change.
 To qualify without rebuilding the system, leave Plane mode, unload the
 current Desktop Prime script, then run this checkout's
 `scripts/workspace-recall.sh --preview`. Start hamTunes manually with its
-remembered key, close or move the old Spotify window, press Meta+Pause, and
+remembered key, close or move the old Spotify window, press Meta+Num+1, and
 verify the hamTunes geometry in KWin's read-back report. Test reversible
 Plane mode. The user-local desktop entry currently requests a terminal;
 automatic missing-window launch and cold-login behavior passed the attended

@@ -88,11 +88,12 @@ panel_inset=""
 if [[ -f $panel_file ]]; then
   panel_inset=$(jq -er 'if .output=="DP-3" and .width==1921 and (.topInset|type=="number" and .>=20 and .<=100 and floor==.) then .topInset else error("invalid panel reservation") end' "$panel_file")
 fi
+# Match QKeySequence Meta+Num: MetaModifier | KeypadModifier | digit.
 # Fail closed on any conflict or unsupported registry query.
-for key in 0x01000008 0x01000026; do
+for key in 0x31 0x30; do
   if [[ $(busctl --user call org.kde.kglobalaccel /kglobalaccel \
     org.kde.KGlobalAccel globalShortcutAvailable '(ai)s' \
-    4 "$((key | 0x10000000))" 0 0 0 "") != 'b true' ]]; then
+    4 "$((key | 0x10000000 | 0x20000000))" 0 0 0 "") != 'b true' ]]; then
     printf 'Desktop Prime shortcut occupied or unavailable: %s\n' "$key" >&2
     exit 1
   fi
@@ -187,4 +188,4 @@ fi
 loaded=true
 busctl --user call org.kde.KWin "/Scripting/Script${BASH_REMATCH[1]}" org.kde.kwin.Script run
 success=true
-printf 'Desktop Prime loaded. Meta+Pause: recall; Meta+ScrollLock: Plane mode.\n'
+printf 'Desktop Prime loaded. Meta+Num+1: recall; Meta+Num+0: Plane mode.\n'

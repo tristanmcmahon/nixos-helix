@@ -288,8 +288,8 @@ function togglePlane() {
     console.warn("DESKTOP_PRIME: plane " + (plane ? "on" : "off"));
 }
 // Shell loader checks the actual global shortcut registry before loading.
-registerShortcut("HelixDesktopPrimeRecall", "Helix Desktop Prime Recall", "Meta+Pause", recall);
-registerShortcut("HelixDesktopPrimePlane", "Helix Desktop Prime Plane Mode", "Meta+ScrollLock", togglePlane);
+registerShortcut("HelixDesktopPrimeRecall", "Helix Desktop Prime Recall", "Meta+Num+1", recall);
+registerShortcut("HelixDesktopPrimePlane", "Helix Desktop Prime Plane Mode", "Meta+Num+0", togglePlane);
 
 // The packaged login loader opts in to a single initial recall. Manual
 // preview loads never launch anything until the operator presses the key.
