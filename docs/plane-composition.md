@@ -23,3 +23,14 @@ The combined hamYak candidate (#196) establishes the exact DP-3 3840 x 2160 latt
 6. Compare actual before/after screenshots at the same geometry and scale. Test both existing shortcuts and return from Plane; verify geometry readback, no lost sessions, controls, keyboard access and helix-theme --check. Test another civilised palette then restore Rosewood. Record mismatches and actual evidence. No reboot, GC, deploy, merge, or golden changes merely for preview.
 
 This branch refines Rosewood, parameterizes the shared canvas in generated assets, and adds a Main-profile Ghostty split divider and baseline padding refinement. Existing explicit Ghostty profiles remain selected. Independent hamTunes and hamYak candidates live on aesthetics/plane-composition in their respective repositories; local builds and physical acceptance are outstanding. Firefox chrome remains on its separate candidate. The separate optional ChatGPT dark-page preview is in config/theme/chatgpt-plane (its README documents the temporary add-on). It follows the existing Firefox native theme without a second palette source or native host; actual page tokens and rendering are not qualified.
+
+## Coordinated local preparation
+
+From a clean checkout of this candidate, run `bash scripts/plane-preview.sh`.
+This creates a fresh private directory under ~/Projects, records three exact
+revisions, builds the theme family and hamYak package, and runs the Helix
+palette fixtures, page adapter fixtures and hamTunes offscreen tests. No live
+settings are written. The generated music-mock.sh accepts any of the seven
+palette IDs and runs against isolated XDG paths; it never starts Soloist.
+The retained package and temporary extension can be inspected independently.
+This is preparation, not a claim that the live desktop has been changed.
