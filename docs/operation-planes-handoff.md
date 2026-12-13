@@ -166,6 +166,20 @@ Single output DP-3 3840x2160, KDE Plasma 6.8 Wayland. The session predates this 
    owner's visual acceptance, login (real logout/login) persistence, rollback exercised after acceptance, launcher/tray/clock/
    hamStatus popup functional checks on the new panel, Prime recall against the accepted reservation.
 
+### UPDATE (later the same session): the lamp-rendering defect is diagnosed and fixed in the repo, not yet visually accepted
+Root causes, found by bisecting against hamStatus with throwaway probe packages: (1) the package needs a real
+`contents/config/main.xml` (with at least one entry) plus `config.qml` and `configGeneral.qml`; (2) a `preferredRepresentation`
+line was unwanted; (3) **Plasma sizes a panel applet from `Layout.*` hints on the root `PlasmoidItem`, not from the compact
+item**: without them it allots a ~32 px square cell, so three lamps (66 px) and hamStatus's four pips (about 116 px) overflowed
+into their neighbours. hamStatus had never been sized for a horizontal panel. Fixes committed: root Layout hints in both
+`helixactivity` and `hamstatus` (compact size defined once), config files added. Probes showed both applets allotted the full
+width with a gap between the banks. Also: re-adding a widget under the SAME plugin id after edits can reuse a stale cached
+instance; restart plasmashell (`plasmashell --replace`) or test under a fresh probe id.
+Live state at the end: both fixed packages are installed (== repo), plasmashell was restarted a third time, panel 2 order is
+kickoff, pager, tasks, separator, hamStatus(77), helixactivity(79), clock, show-desktop, tray; compositor dock `1919,0,1921x49`.
+**Not yet done:** a final visual check of the unlabelled seven lamps (crop the panel strip: lamps sit near x=1290-1620 of the
+panel), the LLM/CPU/GPU live behaviour, overhead measurement, and the owner's acceptance.
+
 ## 6. Background findings (do not repeat these investigations)
 
 - **Live topology** (read-only inventory): bottom panel 2 (kickoff, pager, task manager with 6 pins, separator, tray, clock,
@@ -231,7 +245,7 @@ Single output DP-3 3840x2160, KDE Plasma 6.8 Wayland. The session predates this 
    `node scripts/test-activity-lamps.cjs` (expect 22 and 10). Verify the live state with `inventory` and
    `bash scripts/panel-geometry.sh` (expect the dock at `1919,0,1921x49` and the side dock). **Do not re-run `auto-preview`**:
    the preview is already live and `active.json` exists.
-2. Fix the activity-lamp rendering defect (section 5, hypotheses a-e). Test with a throwaway widget *appended* to panel 2,
+2. (Lamp rendering fixed in the repo; see the UPDATE in section 5.) Visually verify the seven lamps and their spacing. Test with a throwaway widget *appended* to panel 2,
    screenshot-crop the panel strip (`spectacle -b -n -f -o file`, then crop with `nix shell nixpkgs#imagemagick -c magick`),
    delete the capture afterwards. Remove any test widget when done. Then re-add the real applet immediately after hamStatus
    (`widget.index = hamStatus.index + 1`, then verify the order in `inventory`).

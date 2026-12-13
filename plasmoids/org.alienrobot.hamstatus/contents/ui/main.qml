@@ -8,6 +8,20 @@ import org.kde.plasma.plasmoid
 PlasmoidItem {
     id: root
 
+    // The compact size, defined once. Plasma sizes a panel applet from the Layout hints on the root PlasmoidItem, not
+    // from the compact item's implicit size: without them it allots a square icon cell, which only ever suited the
+    // narrow vertical panel and made the four pips overflow into their neighbours in a horizontal panel.
+    readonly property real compactWidth: verticalPanel
+        ? Math.ceil(pipSize + 2 * compactSidePadding)
+        : Math.ceil(groups.length * pipSize + (groups.length - 1) * horizontalGap + 2 * compactSidePadding)
+    readonly property real compactHeight: verticalPanel
+        ? Math.ceil(groups.length * pipSize + (groups.length - 1) * verticalGap + 8 * verticalScale)
+        : Math.ceil(pipSize + 8 * verticalScale)
+    Layout.minimumWidth: compactWidth
+    Layout.preferredWidth: compactWidth
+    Layout.minimumHeight: compactHeight
+    Layout.preferredHeight: compactHeight
+
     readonly property real horizontalScale: Math.max(0.5, Math.min(2.0,
         plasmoid.configuration.horizontalScalePercent / 100.0))
     readonly property real verticalScale: Math.max(0.5, Math.min(2.0,
@@ -231,16 +245,8 @@ PlasmoidItem {
 
     compactRepresentation: Component {
         Item {
-            implicitWidth: root.verticalPanel
-                ? Math.ceil(root.pipSize + 2 * root.compactSidePadding)
-                : Math.ceil(root.groups.length * root.pipSize
-                    + (root.groups.length - 1) * root.horizontalGap
-                    + 2 * root.compactSidePadding)
-            implicitHeight: root.verticalPanel
-                ? Math.ceil(root.groups.length * root.pipSize
-                    + (root.groups.length - 1) * root.verticalGap
-                    + 8 * root.verticalScale)
-                : Math.ceil(root.pipSize + 8 * root.verticalScale)
+            implicitWidth: root.compactWidth
+            implicitHeight: root.compactHeight
 
             Flow {
                 anchors.centerIn: parent

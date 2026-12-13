@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls as QQC2
+import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.plasmoid
 import "../code/activity.js" as Activity
@@ -20,6 +21,12 @@ import "../code/activity.js" as Activity
 // Unknown (stale sample, missing chart, HTTP error) is a hollow ring, distinct from idle (a dim dot).
 PlasmoidItem {
     id: root
+    // Plasma sizes a panel applet from the Layout hints on the root PlasmoidItem, not from the compact item: without
+    // these it allots a square icon cell (about 32 px) and the three lamps overflow into their neighbours.
+    Layout.minimumWidth: 3 * lampSize + 12
+    Layout.preferredWidth: 3 * lampSize + 12
+    Layout.minimumHeight: lampSize + 8
+    Layout.preferredHeight: lampSize + 8
     readonly property string base: "http://127.0.0.1:19999/api/v2/data"
     readonly property var names: ["Local LLM (Ollama service CPU, a process-activity proxy)", "CPU", "GPU"]
     readonly property var units: ["% of one core", "%", "%"]
@@ -87,7 +94,6 @@ PlasmoidItem {
     }
 
     // The lamps are the panel face; a click opens a plain readout with the labels the lamps deliberately omit.
-    preferredRepresentation: compactRepresentation
     fullRepresentation: Component {
         Item {
             implicitWidth: Kirigami.Units.gridUnit * 22
