@@ -1,6 +1,6 @@
 {
-  "release": "nixos-26.11.743.3fa8acbc070d",
-  "revision": "3fa8acbc070dd90e4fca0ddf94ed5d7a891c889b",
-  "url": "https://releases.nixos.org/nixos/26.11/nixos-26.11.743.3fa8acbc070d/nixexprs.tar.xz",
-  "sha256": "0a70hs5rk1fgarb2b0clw629i49jmrs8j36nznf7dyd31ryk00ha"
+  "release": "nixos-26.11.2320.ff8c1669a92f",
+  "revision": "ff8c1669a92f2e940794464130164ea73ed8c9a6",
+  "url": "https://releases.nixos.org/nixos/26.11/nixos-26.11.2320.ff8c1669a92f/nixexprs.tar.xz",
+  "sha256": "15w0h0d72rawk3ac264vav8wwbkymn1hn7w1f7zbhg7qya3z2w66"
 }
