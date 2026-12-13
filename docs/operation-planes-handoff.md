@@ -177,8 +177,13 @@ width with a gap between the banks. Also: re-adding a widget under the SAME plug
 instance; restart plasmashell (`plasmashell --replace`) or test under a fresh probe id.
 Live state at the end: both fixed packages are installed (== repo), plasmashell was restarted a third time, panel 2 order is
 kickoff, pager, tasks, separator, hamStatus(77), helixactivity(79), clock, show-desktop, tray; compositor dock `1919,0,1921x49`.
-**Not yet done:** a final visual check of the unlabelled seven lamps (crop the panel strip: lamps sit near x=1290-1620 of the
-panel), the LLM/CPU/GPU live behaviour, overhead measurement, and the owner's acceptance.
+**Verified afterwards (2026-12-14 ~10:04 NZDT):** a panel-only crop shows all seven unlabelled lamps: four green hamStatus pips,
+a clear gap, three idle (dim-dot) activity lamps, then the clock with no overlap. Overhead: the restarted plasmashell (pid
+changes on restart; find it with `pgrep -a plasmashell`, not by name match) used 0 CPU-seconds over a 60 s window, RSS 393 MB
+(baseline 348 MB, but that was a 39 h-old process; the comparison is confounded), 17 threads. One lamp query: about 10 ms,
+11 KB; 36 queries per minute in total.
+**Not yet done:** watching the LLM/CPU/GPU lamps change state during real activity (all three were idle at the check), threshold
+tuning with the owner, and the owner's visual acceptance.
 
 ## 6. Background findings (do not repeat these investigations)
 
