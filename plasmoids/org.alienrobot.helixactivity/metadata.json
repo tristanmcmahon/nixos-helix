@@ -1,0 +1,13 @@
+{
+  "KPlugin": {
+    "Id": "org.alienrobot.helixactivity",
+    "Name": "Helix Activity",
+    "Description": "Local LLM, CPU and GPU activity lamps",
+    "Version": "0.1.0",
+    "License": "MIT",
+    "Category": "System Information",
+    "Icon": "utilities-system-monitor"
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}
