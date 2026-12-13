@@ -489,7 +489,7 @@ function enterGames() {
         for (const name of ["hamcade","heroic","steam"]) {
             const w=chosen.find(s=>s.name===name).w;
             w.noBorder=true;
-            w.frameGeometry={...rect};
+            w.frameGeometry=Object.assign({},rect);
             w.minimized=false;
             workspace.raiseWindow(w);
         }
