@@ -63,6 +63,8 @@ def mutate(js, sentinel):
 
 TASKS = {"org.kde.plasma.icontasks", "org.kde.plasma.taskmanager"}
 ACTIVITY = "org.alienrobot.helixactivity"
+# Helix prototypes that may sit in the preview panel alongside the stock widgets; undo removes them.
+PROTOTYPES = {"org.alienrobot.helixtasks"}
 HEALTH = "org.alienrobot.hamstatus"
 
 ICON = "org.kde.plasma.icon"
@@ -432,7 +434,7 @@ def validate_preview(plan, report):
         raise ValueError("Unexpected right-panel applets")
     old = {p["id"]:p for p in plan["original"]["panels"]}
     expected = {w["id"] for w in old[plan["bottom"]]["widgets"]} | set(plan["move"])
-    actual = {w["id"] for w in target["widgets"] if w["type"] != ACTIVITY}
+    actual = {w["id"] for w in target["widgets"] if w["type"] != ACTIVITY and w["type"] not in PROTOTYPES}
     if expected != actual or sum(w["type"] == ACTIVITY for w in target["widgets"]) != 1:
         raise ValueError("Retained applets or activity widget differ from plan")
     if plan["merge"]:
@@ -463,9 +465,10 @@ var oldR = originals.find(function(p){return p.id===r.id;});
 var oldIds = oldB.widgets.concat(oldR.widgets).map(function(w){return w.id;});
 var all = b.widgets().concat(r.widgets());
 if (!oldIds.every(function(id){return all.some(function(w){return w.id===id;});}) ||
-    all.some(function(w){return !oldIds.includes(w.id) && w.type!=="org.alienrobot.helixactivity";}))
+    all.some(function(w){return !oldIds.includes(w.id) && w.type!=="org.alienrobot.helixactivity" && w.type!=="org.alienrobot.helixtasks";}))
     throw Error("Applet identity changed; use offline backup");
 for (var w of b.widgets("org.alienrobot.helixactivity")) w.remove();
+for (var w of b.widgets("org.alienrobot.helixtasks")) w.remove();
 for (var id of plan.move) {
     if (b.widgetIds.includes(id)) r.addWidget(b.widgetById(id));
 }

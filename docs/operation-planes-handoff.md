@@ -211,6 +211,46 @@ state"; **`undo-preview` does not restore the tray's `hiddenItems`**), icon box 
 reverted), show-desktop and pager left in place. The chevron drawer was **not click-tested by me** (no input injection): the owner
 should click it, click outside, and confirm a notification still surfaces inline. Open: whether to retire show-desktop/pager.
 
+
+### UPDATE 4: custom task widget prototype, indicators on the top edge, and the real Ghostty/Plane finding
+**Indicators (done, live):** the Helix Plasma Style now draws no tile or bottom highlight in any state; state is a 2 px line on the
+panel's TOP edge (muted focus-colour/rosewood = focused, much dimmer neutral = running/minimised, brighter neutral = hover, none =
+launcher not running; urgent keeps its colour). `scripts/generate-helix-plasma-style.py` regenerates it and verifies every non-top
+frame part is fully transparent. This styles the STOCK task manager.
+
+**Icon desaturation: feasible, prototype live alongside the stock widget (NOT replacing it).** Stock icons are drawn in compiled
+Plasma code and cannot be recoloured; but `QtQuick.Effects.MultiEffect` works inside plasmashell (verified with a probe). New package
+`plasmoids/org.alienrobot.helixtasks` is built on Plasma's own `org.kde.taskmanager` `TasksModel` (same engine as the stock task
+manager), draws 28 px icons in a 42 px cell, desaturates locally (saturation -0.88, contrast +0.10; dims by opacity so dark icons keep
+their shape; hover brightens), and draws the same top-edge state lines itself. Implemented: pins (config `launchers`, default = the
+live pins), application grouping (click on a group activates its first window), launch (click a launcher / middle-click), activate
+and toggle-minimise, urgent colour, tooltip, context menu (New window, Pin/Unpin, Close). **Missing versus the stock widget:**
+drag-to-reorder, a group window popup, the full context menu (move to desktop, keep above, etc.), thumbnails, audio/progress badges,
+jump lists, `Meta+number` task shortcuts, a settings UI. It currently sits at the END of panel 2 (after the tray chevron) so the two can
+be compared; promotion = remove `icontasks`, move `helixtasks` into its slot, carry the pins over. `undo-preview` removes it.
+**Hard rule learned:** applets must not define custom component types (inline `component X:` or a sibling `.qml`): they then fail
+to load and Plasma shows the package icon. Everything is drawn directly in the delegate. Also: re-adding a widget under an id that
+already failed once can reuse a cached failed instance; iterate with fresh probe ids or restart plasmashell.
+
+**Ghostty in Plane mode: root cause found, fix NOT yet made (do it on #204's branch, which has the fixtures).** The controller already sets
+`noBorder = true` on every managed window in Plane mode and restores each window's prior state on exit (`savedBorders`/
+`restoreBorders()`); that is why Firefox, Heroic, Steam and hamTunes are borderless while Ghostty keeps its title bar. The log says
+`skip ghostty: 2 matches`: there are two Ghostty windows (the visible one and a minimised one at ~1195,679 1674x887), and `matches()`
+only accepts a single window within 0.51 px of the canonical rectangle. Ghostty snaps to character cells (live: x=1920 y=49 1920x807
+against a 1921x856 target), so it can NEVER match, and is skipped as ambiguous. Fix: identify the canonical terminal by containment, not
+equality: not minimised, on the canonical output and desktop, frame inside the target expanded by 1 px, and at least ~80 % of the target
+area; accept it only if exactly one window qualifies; and give `verify` the same tolerance for Ghostty (its right and bottom edges
+within one cell). Add fixtures for: two Ghostty windows (one minimised) with a snapped terminal; the snapped terminal alone; two
+qualifying windows (must still refuse). Then qualify live: toggle Plane mode with the owner present (recall REPOSITIONS windows),
+confirm Ghostty loses its title bar and icon, its content begins directly under the panel, and that leaving Plane mode restores the
+decorations without restarting Ghostty. The Firefox/panel/Ghostty seam (one clean vertical boundary, no shadows or bevels) was NOT
+worked on: candidates are the canonical 1 px overlap (left slots 0..1919, right slots 1919..3840), KWin shadows (`breezerc`
+ShadowStrength 180, OutlineIntensity 35) and the panel at x=1919.
+
+**Still open from the latest commission:** promote or discard the task widget after the owner's look; the Ghostty fix and seam work
+above; making all accepted appearance changes declarative (the style and tray list are partly repo-owned, the tray `hiddenItems` and
+live theme are session state); the owner's visual acceptance of everything.
+
 ## 6. Background findings (do not repeat these investigations)
 
 - **Live topology** (read-only inventory): bottom panel 2 (kickoff, pager, task manager with 6 pins, separator, tray, clock,
