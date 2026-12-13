@@ -1,8 +1,8 @@
 /* Graphite + Fern overrides for Adwaita-for-Steam. */
 :root {
-  --adw-bg-rgb: 11, 13, 12;
+  --adw-bg-rgb: @background:rgb_spaced@;
   --adw-window-bg-rgb: @surface:rgb_spaced@;
-  --adw-view-bg-rgb: 11, 13, 12;
+  --adw-view-bg-rgb: @background:rgb_spaced@;
   --adw-headerbar-bg-rgb: @surface:rgb_spaced@;
   --adw-sidebar-bg-rgb: @surfaceRaised:rgb_spaced@;
   --adw-secondary-sidebar-bg-rgb: @surfaceRaised:rgb_spaced@;
