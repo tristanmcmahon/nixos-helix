@@ -95,7 +95,7 @@ for key in PALETTES["order"]:
     for template in sorted(TEMPLATES.iterdir()):
         name = template.name.replace("HelixGraphite.", f"{scheme}.")
         text = template.read_text(encoding="utf-8")
-        (destination / name).write_text(render(text, theme, scheme), encoding="utf-8")
+        (destination / name).write_text(render(text, colors | {"name": theme["name"]}, scheme), encoding="utf-8")
 
 # Retain the legacy dark baseline assets for compatibility.
 for filename in ("gtk-3.0-settings.ini", "gtk-4.0-settings.ini"):
