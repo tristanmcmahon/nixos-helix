@@ -155,30 +155,39 @@ def validate_findings(answer, evidence):
     return answer
 
 
+def _ask_alias(executable, alias, system, payload, env):
+    model = subprocess.run([str(executable), "resolve", "--host", LOCAL_HOST, alias],
+                           env=env, capture_output=True, text=True, check=True,
+                           timeout=12).stdout.strip()
+    if model not in LOCAL_MODELS:
+        return None
+    output = subprocess.run([str(executable), "run", "--host", LOCAL_HOST, "--model", alias,
+                             "--timeout", "40", "--num-ctx", "12288", "--system", system, "--json"],
+                            input=json.dumps(payload), env=env, capture_output=True,
+                            text=True, check=True, timeout=45).stdout
+    if len(output) > 16000:
+        return None
+    reply = json.loads(output)
+    if reply["model"] != model:
+        return None
+    return research.parse_response(reply["response"]), model
+
+
 def ask(executable, system, payload):
+    """Local models only: gpt-oss first, gemma as the second opinion; never remote."""
     if not executable.is_absolute():
         return None
     env = {k: os.environ[k] for k in ("HOME", "PATH", "LANG", "LC_ALL", "HAMLLM_STATE_DIR")
            if k in os.environ}
     env.update({"HAMLLM_HOST": LOCAL_HOST, "OLLAMA_HOST": LOCAL_HOST, "HAMLLM_KEEP_ALIVE": "0"})
-    try:
-        model = subprocess.run([str(executable), "resolve", "--host", LOCAL_HOST, "code"],
-                               env=env, capture_output=True, text=True, check=True,
-                               timeout=12).stdout.strip()
-        if model not in LOCAL_MODELS:
-            return None
-        output = subprocess.run([str(executable), "run", "--host", LOCAL_HOST, "--model", "code",
-                                 "--timeout", "40", "--num-ctx", "12288", "--system", system, "--json"],
-                                input=json.dumps(payload), env=env, capture_output=True,
-                                text=True, check=True, timeout=45).stdout
-        if len(output) > 16000:
-            return None
-        reply = json.loads(output)
-        if reply["model"] != model:
-            return None
-        return research.parse_response(reply["response"]), model
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
-        return None
+    for alias in research.ALIASES:
+        try:
+            answer = _ask_alias(executable, alias, system, payload, env)
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+            continue
+        if answer:
+            return answer
+    return None
 
 
 def inspect(repo, get, infer):

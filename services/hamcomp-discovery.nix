@@ -405,7 +405,11 @@ in
             ]
             ++ lib.optional cfg.inference.enable "+${stageProfiles}/bin/hamcomp-discovery-stage-profiles";
             ExecStart = lib.concatStringsSep " " (
-              lib.optionals cfg.bloodborne.enable [ "${pkgs.coreutils}/bin/timeout" "--kill-after=5s" "600s" ]
+              lib.optionals cfg.bloodborne.enable [
+                "${pkgs.coreutils}/bin/timeout"
+                "--kill-after=5s"
+                "600s"
+              ]
               ++ [
                 "${python}/bin/python3"
                 "-m"
@@ -419,9 +423,14 @@ in
             );
             # General catalogue discovery always runs first. A campaign step
             # is serialized in the same sandbox and cannot make discovery fail.
-            ExecStartPost = lib.optional cfg.bloodborne.enable
-              "-${pkgs.coreutils}/bin/timeout --kill-after=5s 105s ${python}/bin/python3 -m hamcomp.bloodborne --hamllm ${hamllm}/bin/hamllm";
-            TimeoutStartSec = if cfg.bloodborne.enable then 720 else if cfg.inference.enable then 600 else 150;
+            ExecStartPost = lib.optional cfg.bloodborne.enable "-${pkgs.coreutils}/bin/timeout --kill-after=5s 105s ${python}/bin/python3 -m hamcomp.bloodborne --hamllm ${hamllm}/bin/hamllm";
+            TimeoutStartSec =
+              if cfg.bloodborne.enable then
+                720
+              else if cfg.inference.enable then
+                600
+              else
+                150;
             # Exit 2 is a recorded deferral (NAS down, fetch failed, model
             # declined): silent by contract, inspectable in the journal.
             SuccessExitStatus = 2;
