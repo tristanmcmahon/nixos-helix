@@ -32,7 +32,7 @@ done | tee "$stage/revisions.txt"
     source scripts/release-environment.sh
     nix-build -E 'import ./packages/helix-theme-family.nix { pkgs = import <nixpkgs> {}; }' \
         -o "$stage/theme-assets"
-    nix-shell -p python3 nodejs --run 'python3 scripts/test-theme-settings.py && node config/theme/chatgpt-plane/test.cjs'
+    nix-shell -p python3 --run 'python3 scripts/test-theme-settings.py'
     cd "$stage/hamYak"
     nix-build desktop/package.nix -o "$stage/hamyak-package"
 )
@@ -66,5 +66,4 @@ chmod 700 "$stage/music-mock.sh"
 printf '\nPREPARATION PASSED. No system activation, live palette publication, app restart or desktop registration.\n'
 printf 'Preview music (mock): %q rosewood\n' "$stage/music-mock.sh"
 printf 'Candidate hamYak package (live; close existing instance normally first): %q\n' "$stage/hamyak-package/bin/hamYak"
-printf 'Optional ChatGPT temporary extension: %s\n' "$stage/nixos-helix/config/theme/chatgpt-plane/manifest.json"
 printf 'Full desktop acceptance still requires an attended candidate activation and live app checks.\n'
