@@ -218,6 +218,7 @@ def snapshot(paths) -> Snapshot:
         except (OSError, RuntimeError, ValueError):
             storage_ready = False
         pending_research = 0
+        suspect = 0
         for key in sorted(set(catalogue) | set(by_repo)):
             raw = catalogue.get(key, {})
             if not isinstance(raw, dict) or not REPO.fullmatch(key):
@@ -227,6 +228,9 @@ def snapshot(paths) -> Snapshot:
             if ARCADE.search(key + " " + note):
                 continue
             identity = raw.get("research")
+            if not m and isinstance(raw.get("provenance"), dict) and raw["provenance"].get("verdict") == "suspect":
+                suspect += 1
+                continue
             if not m:
                 if not isinstance(identity, dict) or identity.get("kind") == "unknown":
                     pending_research += 1
@@ -254,6 +258,10 @@ def snapshot(paths) -> Snapshot:
                 hit = re.search(r"\[stars (\d+)\]$", note)
                 stars = int(hit.group(1)) if hit else None
             status, assets = "Research complete" if not m else "Unreviewed", "Not checked"
+            prov = raw.get("provenance") if isinstance(raw.get("provenance"), dict) else {}
+            if not m and prov.get("verdict") == "caution":
+                status = "Research complete · unvetted"
+                note += "\nProvenance caution: " + ", ".join(str(f) for f in prov.get("flags", []))[:200]
             maturity = "Unknown"
             if not m:
                 assets = _assets_label(identity.get("assets"))
@@ -299,6 +307,8 @@ def snapshot(paths) -> Snapshot:
                 library.append(row)
             else:
                 rows.append(row)
+        if suspect:
+            warnings.append(f"{suspect} projects hidden: suspicious provenance (new, star-heavy or installer-lure repositories).")
         if pending_research:
             warnings.append(f"{pending_research} projects awaiting game identification (hidden until researched).")
     return Snapshot(tuple(library), tuple(rows), tuple(warnings))

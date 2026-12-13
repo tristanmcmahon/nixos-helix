@@ -36,6 +36,8 @@ class Found:
     note: str
     stars: int | None = None
     updated_at: str = ""
+    created_at: str = ""
+    forks: int | None = None
 
 
 def http_fetch(url: str, headers: dict[str, str]) -> bytes:
@@ -87,6 +89,8 @@ def search_topic(topic: str, fetch: Fetch = http_fetch, pages: int = 2,
                 note=f"{description} [stars {item.get('stargazers_count', 0)}]".strip(),
                 stars=item.get("stargazers_count"),
                 updated_at=item.get("pushed_at") or item.get("updated_at") or "",
+                created_at=item.get("created_at") or "",
+                forks=item.get("forks_count"),
             ))
         if len(items) < 50:
             break
