@@ -85,6 +85,11 @@ const layout = [
 
 // One accepted panel reservation applies to both presentation modes.
 const panelInset = typeof helixPanelInset === "undefined" ? 0 : helixPanelInset;
+// An optional, locally commissioned named composition. No virtual desktops.
+const gazeConfig = typeof helixGazeConfig === "undefined" ? null : helixGazeConfig;
+const gazeSlots = gazeConfig ? gazeConfig.slots : [];
+let activePlane = "Prime";
+let gazeSnapshot = null;
 let plane = false;
 let busy = false;
 let deadline = 0;
@@ -106,9 +111,18 @@ function context() {
     }
     return {output, desktop};
 }
+function gazeIdentity(w, spec) {
+    return w.normalWindow &&
+        String(w.resourceClass).toLowerCase() === spec.app.toLowerCase() &&
+        (!spec.resourceName || String(w.resourceName) === spec.resourceName) &&
+        (!spec.caption || String(w.caption) === spec.caption);
+}
+function gazeOwns(w) {
+    return gazeSlots.some(spec => gazeIdentity(w, spec));
+}
 function matches(spec) {
     const found = workspace.windowList().filter(w => w.normalWindow &&
-        String(w.resourceClass).toLowerCase() === spec.app.toLowerCase());
+        String(w.resourceClass).toLowerCase() === spec.app.toLowerCase() && !gazeOwns(w));
     // The 12 Dec capture included two additional small Ghostty windows.
     // With duplicates, identify the canonical terminal only by its exact
     // captured frame on the canonical output/desktop. Otherwise fail closed:
@@ -231,6 +245,7 @@ function finishRecall() {
 }
 function recall() {
     if (busy || !context()) return;
+    if (activePlane === "Gaze" && !leaveGaze()) return;
     settle.stop();
     restoreBorders();
     plane = false;
@@ -272,7 +287,7 @@ settle.timeout.connect(function () {
     }
 });
 function togglePlane() {
-    if (busy || !context()) return;
+    if (busy || !context() || activePlane !== "Prime") return;
     settle.stop();
     if (plane) {
         restoreBorders();
@@ -287,9 +302,138 @@ function togglePlane() {
     settle.start();
     console.warn("DESKTOP_PRIME: plane " + (plane ? "on" : "off"));
 }
+
+// Gaze uses the same left/top-right/middle-right/bottom-right lattice.
+// Explicit local identities are required. Never guess browser tabs or titles.
+function gazeRect(index, ctx) {
+    const source = [layout.find(s => s.name === "firefox"),
+        layout.find(s => s.name === "ghostty"),
+        layout.find(s => s.name === "hamtunes"),
+        {x:1919,y:1532,width:1921,height:628}][index];
+    const inset = index === 1 ? gazeConfig.topInset : 0;
+    return {x:ctx.output.geometry.x+source.x,
+        y:ctx.output.geometry.y+source.y+inset,
+        width:source.width,height:source.height-inset};
+}
+function onCanonical(w, ctx) {
+    return w.output === ctx.output && (w.onAllDesktops || w.desktops.includes(ctx.desktop));
+}
+function geometryOf(w) {
+    const g=w.frameGeometry;
+    return {x:g.x,y:g.y,width:g.width,height:g.height};
+}
+function enterGaze() {
+    const ctx=context();
+    if (!ctx || busy || activePlane !== "Prime" || !gazeConfig ||
+        gazeSlots.length !== 4 || workspace.currentDesktop !== ctx.desktop) return false;
+    // Do not disrupt fullscreen games or any other fullscreen window.
+    if (workspace.windowList().some(w => onCanonical(w,ctx) && !w.minimized && w.fullScreen)) {
+        console.warn("HELIX_PLANES: fullscreen window; Gaze refused");
+        return false;
+    }
+    const gaze=[];
+    for (const [index,spec] of gazeSlots.entries()) {
+        const found=workspace.windowList().filter(w=>gazeIdentity(w,spec));
+        if (found.length!==1 || gaze.some(s=>s.w===found[0])) {
+            console.warn("HELIX_PLANES: missing or ambiguous Gaze slot "+index);
+            return false;
+        }
+        const w=found[0];
+        if (!onCanonical(w,ctx) || !w.moveable || !w.resizeable ||
+            w.fullScreen || w.maximizeMode!==0 || w.tile || w.minimizeable===false) {
+            console.warn("HELIX_PLANES: constrained Gaze slot "+index);
+            return false;
+        }
+        gaze.push({w,rect:geometryOf(w),border:w.noBorder,minimized:w.minimized,index});
+    }
+    const prime=[];
+    for (const spec of layout) {
+        const found=matches(spec).filter(w=>onCanonical(w,ctx) && !w.minimized);
+        if (found.length>1 || found.some(w=>w.minimizeable===false)) {
+            console.warn("HELIX_PLANES: ambiguous or constrained Prime slot "+spec.name);
+            return false;
+        }
+        if (found.length===1 && !prime.includes(found[0])) prime.push(found[0]);
+    }
+    settle.stop();
+    verify.stop();
+    const snap={prime,gaze,focus:workspace.activeWindow};
+    try {
+        for (const w of prime) w.minimized=true;
+        for (const slot of gaze) {
+            slot.w.noBorder=true;
+            slot.w.frameGeometry=gazeRect(slot.index,ctx);
+            slot.w.minimized=false;
+            workspace.raiseWindow(slot.w);
+        }
+        workspace.activeWindow=gaze[0].w;
+        gazeSnapshot=snap;
+        activePlane="Gaze";
+        gazeVerify.start();
+        console.warn("HELIX_PLANES: Gaze");
+        return true;
+    } catch (e) {
+        restoreGaze(snap,true);
+        console.warn("HELIX_PLANES: Gaze transition failed: "+e);
+        return false;
+    }
+}
+function restoreGaze(snap, rollback) {
+    const live=workspace.windowList();
+    for (const s of snap.gaze) {
+        if (!live.includes(s.w)) continue;
+        s.w.noBorder=s.border;
+        s.w.frameGeometry=s.rect;
+        s.w.minimized=rollback ? s.minimized : true;
+    }
+    for (const w of snap.prime) {
+        if (live.includes(w)) w.minimized=false;
+    }
+    if (snap.focus && live.includes(snap.focus) && !snap.focus.minimized)
+        workspace.activeWindow=snap.focus;
+}
+function leaveGaze() {
+    if (activePlane !== "Gaze" || !gazeSnapshot) return false;
+    const ctx=context();
+    if (!ctx || workspace.currentDesktop!==ctx.desktop) return false;
+    gazeVerify.stop();
+    try {
+        restoreGaze(gazeSnapshot,false);
+        gazeSnapshot=null;
+        activePlane="Prime";
+        console.warn("HELIX_PLANES: Prime");
+        return true;
+    } catch(e) {
+        console.warn("HELIX_PLANES: return failed: "+e);
+        return false;
+    }
+}
+const gazeVerify=new QTimer();
+gazeVerify.singleShot=true;
+gazeVerify.interval=800;
+gazeVerify.timeout.connect(function() {
+    const ctx=context();
+    if (activePlane!=="Gaze" || !gazeSnapshot || !ctx) return;
+    const live=workspace.windowList();
+    const ok=gazeSnapshot.gaze.every(s=>{
+        if (!live.includes(s.w) || s.w.minimized || !s.w.noBorder) return false;
+        const actual=geometryOf(s.w), expected=gazeRect(s.index,ctx);
+        return Object.keys(expected).every(k=>Math.abs(actual[k]-expected[k])<0.51);
+    });
+    if (!ok) {
+        console.warn("HELIX_PLANES: geometry failed; restoring Prime");
+        leaveGaze();
+    }
+});
+function toggleGaze() {
+    if (activePlane==="Gaze") leaveGaze();
+    else enterGaze();
+}
+
 // Shell loader checks the actual global shortcut registry before loading.
 registerShortcut("HelixDesktopPrimeRecall", "Helix Desktop Prime Recall", "Meta+Num+1", recall);
 registerShortcut("HelixDesktopPrimePlane", "Helix Desktop Prime Plane Mode", "Meta+Num+0", togglePlane);
+if (gazeConfig) registerShortcut("HelixNamedPlaneGaze", "Helix Named Plane: Prime / Gaze", "Meta+F10", toggleGaze);
 
 // The packaged login loader opts in to a single initial recall. Manual
 // preview loads never launch anything until the operator presses the key.

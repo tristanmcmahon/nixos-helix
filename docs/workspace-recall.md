@@ -115,3 +115,42 @@ subsequent login. Remove the temporary qualification entry before deploying
 and use the next normal login to verify the packaged entry. No extra reboot
 is required for promotion. Do not claim independent session-restorer race
 elimination or untested application rendering.
+
+## Named Plane candidate: Gaze (#203)
+
+Gaze is a second composition on the same KDE desktop. It does not create
+virtual desktops or Activities, launch extra browser profiles, or change
+the permanent panel. The existing Prime shortcuts and default login remain.
+With no local Gaze configuration the old behavior is unchanged.
+
+After panel #201 is physically qualified, open four existing monitoring
+windows: central Netdata household overview, Helix compute/inference,
+hamFence services, and network/events (initial suggested content; use the
+actual existing dashboards). The existing Helix Monitor launcher opens the
+Netdata parent. The service-health portal is https://home.alienrobot.org.
+
+Run `bash scripts/workspace-capture.sh --all` locally. This includes window
+titles; do not publish the capture. Configure
+`~/.config/helix/gaze.json` with `topInset` equal to the measured panel
+reservation and exactly four `slots` in left, top-right, middle-right,
+bottom-right order. Each slot has `app` (resourceClass), and at least one
+of `caption` or `resourceName` (exact captured values). Use stable unique
+identities; if captions change, rebind rather than guess. Gaze windows are
+excluded from Prime's app matching. No automatic launch is attempted.
+The optional config is data-only and validated using jq.
+
+Leave Plane mode before unloading the old controller. Load this candidate
+with `bash scripts/workspace-recall.sh --preview`. Meta+F10 switches
+between Prime and Gaze. Meta+Pause returns to Prime and recalls it.
+Meta+ScrollLock retains its Prime-only presentation toggle. Gaze refuses
+missing/ambiguous windows, fullscreen games, a wrong desktop/output, or
+constrained monitoring windows. It saves Gaze window geometry and border
+state, minimizes visible uniquely matched Prime windows, and restores Prime
+without restarting anything. It checks Gaze geometry after settling and
+returns to Prime on mismatch. Exit Gaze before unloading the controller.
+No permanent panel change is made by this controller.
+
+This is an unqualified candidate: physical window identity, stacking,
+panel reservation, fullscreen behavior, actual monitoring content and
+return-state preservation need attended verification before merge. No
+claim is made that the existing panel has already been commissioned.

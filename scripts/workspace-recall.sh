@@ -28,7 +28,7 @@ remove_units() {
 # Remove only our action IDs, never an arbitrary binding.
 clear_shortcuts() {
   local action
-  for action in HelixDesktopPrimeRecall HelixDesktopPrimePlane; do
+  for action in HelixDesktopPrimeRecall HelixDesktopPrimePlane HelixNamedPlaneGaze; do
     busctl --user call org.kde.kglobalaccel /kglobalaccel \
       org.kde.KGlobalAccel unregister ss kwin "$action" >/dev/null
   done
@@ -88,9 +88,17 @@ panel_inset=""
 if [[ -f $panel_file ]]; then
   panel_inset=$(jq -er 'if .output=="DP-3" and .width==1921 and (.topInset|type=="number" and .>=20 and .<=100 and floor==.) then .topInset else error("invalid panel reservation") end' "$panel_file")
 fi
+# Optional local composition. Validate before embedding data in KWin code.
+gaze_file=${HELIX_GAZE_LAYOUT:-${XDG_CONFIG_HOME:-$HOME/.config}/helix/gaze.json}
+gaze_json=""
+if [[ -f $gaze_file ]]; then
+  gaze_json=$(jq -ce 'if type=="object" and (.topInset|type=="number" and .>=0 and .<=100 and floor==.) and (.slots|type=="array" and length==4 and all(.[]; type=="object" and (.app|type=="string" and length>0) and (((.caption // "")|type=="string") and ((.resourceName // "")|type=="string")) and (((.caption // "")|length>0) or ((.resourceName // "")|length>0)))) then {topInset, slots:[.slots[]|{app,caption,resourceName}]} else error("invalid Gaze layout") end' "$gaze_file")
+fi
 # Match QKeySequence Meta+Num: MetaModifier | KeypadModifier | digit.
 # Fail closed on any conflict or unsupported registry query.
-for key in 0x31 0x30; do
+shortcut_keys=(0x31 0x30)
+if [[ -n $gaze_json ]]; then shortcut_keys+=(0x01000039); fi
+for key in "${shortcut_keys[@]}"; do
   if [[ $(busctl --user call org.kde.kglobalaccel /kglobalaccel \
     org.kde.KGlobalAccel globalShortcutAvailable '(ai)s' \
     4 "$((key | 0x10000000 | 0x20000000))" 0 0 0 "") != 'b true' ]]; then
@@ -171,11 +179,12 @@ for key in "${keys[@]}"; do
   } > "$runtime/helix-prime-preview-$key.service"
 done
 systemctl --user daemon-reload
-if [[ $login == true || -n $panel_inset ]]; then
+if [[ $login == true || -n $panel_inset || -n $gaze_json ]]; then
   generated_script=$(mktemp "$XDG_RUNTIME_DIR/helix-prime-login.XXXXXX.js")
   {
     if [[ $login == true ]]; then printf 'const desktopPrimeLogin = true;\n'; fi
     if [[ -n $panel_inset ]]; then printf 'const helixPanelInset = %s;\n' "$panel_inset"; fi
+    if [[ -n $gaze_json ]]; then printf 'const helixGazeConfig = %s;\n' "$gaze_json"; fi
     cat "$source_script"
   } > "$generated_script"
   source_script=$generated_script
@@ -189,3 +198,4 @@ loaded=true
 busctl --user call org.kde.KWin "/Scripting/Script${BASH_REMATCH[1]}" org.kde.kwin.Script run
 success=true
 printf 'Desktop Prime loaded. Meta+Num+1: recall; Meta+Num+0: Plane mode.\n'
+if [[ -n $gaze_json ]]; then printf 'Gaze configured. Meta+F10: switch Prime / Gaze.\n'; fi
