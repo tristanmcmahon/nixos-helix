@@ -16,6 +16,14 @@ const makeWindow = (app, rect, minimized = false) => ({normalWindow: true, resou
 const code = fs.readFileSync(path.join(__dirname, "../config/workspace/recall.js"), "utf8");
 const ctx = vm.createContext({workspace, QTimer, registerShortcut: () => {}, callDBus: () => {}, console: {warn() {}, log() {}},
     helixPanelInset: 40, helixGazeConfig: {slots: []}, helixGamesConfig: {}, makeWindow, windows, assert});
+// KWin's script engine rejects syntax Node accepts, so these fixtures cannot see it by running. Object spread made the whole
+// controller fail to load on the Helix host ("Unexpected token '...'"), silently registering no shortcuts. Refuse it here.
+// (Array spread in calls and arrays, and rest parameters, are fine; only object spread/rest is the problem.)
+const noComments = code.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+assert.ok(!/\{\s*\.\.\./.test(noComments), "object spread is not supported by KWin's script engine; use Object.assign");
+assert.ok(!/\.\.\.\w+\s*\}/.test(noComments), "object rest is not supported by KWin's script engine");
+assert.ok(!/\?\./.test(noComments.replace(/"[^"]*"|'[^']*'/g, "")), "optional chaining is not supported by KWin's script engine");
+assert.ok(!/\?\?/.test(noComments.replace(/"[^"]*"|'[^']*'/g, "")), "nullish coalescing is not supported by KWin's script engine");
 vm.runInContext(code, ctx);
 
 // The live geometry from the Helix host: a cell-snapped terminal (1920x807 at x=1920) and a minimised second Ghostty.
@@ -23,7 +31,7 @@ const snapped = makeWindow("com.mitchellh.ghostty", {x: 1920, y: 40, width: 1920
 const minimisedOther = makeWindow("com.mitchellh.ghostty", {x: 1195, y: 679, width: 1674, height: 887}, true);
 windows.push(snapped, minimisedOther);
 ctx.snapped = snapped; ctx.minimisedOther = minimisedOther;
-let checks = 0;
+let checks = 4;
 const ok = (cond, msg) => { assert.ok(cond, msg); checks++; };
 
 ok(vm.runInContext(`matches(layout.find(s => s.name === "ghostty")).length`, ctx) === 1, "the snapped terminal is the one canonical Ghostty");
