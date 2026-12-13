@@ -83,6 +83,11 @@ elif [[ $state != 'b false' ]]; then
 fi
 clear_shortcuts
 remove_units
+panel_file=${XDG_CONFIG_HOME:-$HOME/.config}/helix/panel.json
+panel_inset=""
+if [[ -f $panel_file ]]; then
+  panel_inset=$(jq -er 'if .output=="DP-3" and .width==1921 and (.topInset|type=="number" and .>=20 and .<=100 and floor==.) then .topInset else error("invalid panel reservation") end' "$panel_file")
+fi
 # Fail closed on any conflict or unsupported registry query.
 for key in 0x01000008 0x01000026; do
   if [[ $(busctl --user call org.kde.kglobalaccel /kglobalaccel \
@@ -165,9 +170,13 @@ for key in "${keys[@]}"; do
   } > "$runtime/helix-prime-preview-$key.service"
 done
 systemctl --user daemon-reload
-if [[ $login == true ]]; then
+if [[ $login == true || -n $panel_inset ]]; then
   generated_script=$(mktemp "$XDG_RUNTIME_DIR/helix-prime-login.XXXXXX.js")
-  { printf 'const desktopPrimeLogin = true;\n'; cat "$source_script"; } > "$generated_script"
+  {
+    if [[ $login == true ]]; then printf 'const desktopPrimeLogin = true;\n'; fi
+    if [[ -n $panel_inset ]]; then printf 'const helixPanelInset = %s;\n' "$panel_inset"; fi
+    cat "$source_script"
+  } > "$generated_script"
   source_script=$generated_script
 fi
 reply=$("${dbus[@]}" loadScript ss "$source_script" "$tag")

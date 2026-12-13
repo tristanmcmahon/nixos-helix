@@ -63,7 +63,12 @@ After physical inspection, use `python3 scripts/panel-consolidate.py accept-prev
 to verify retained identities, pins, geometry and retire the remaining panel, or
 `python3 scripts/panel-consolidate.py undo-preview` to restore the original
 layout and settings while both containments still exist. The plan and backups
-remain local. Post-retirement restoration uses the offline backup as above.
+remain local. Acceptance writes ~/.config/helix/panel.json, the single measured
+right-half reservation consumed by the KWin recall loader on reload/login.
+Leave Plane mode before unloading the old controller and preview this checkout's
+workspace-recall.sh. Verify Prime recall and Plane mode against the accepted panel.
+Post-retirement restoration uses the offline backup as above and removes the
+accepted panel.json reservation before reloading the previous controller.
 
 ## Remaining work
 

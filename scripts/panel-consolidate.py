@@ -205,6 +205,18 @@ if (JSON.stringify(actual) !== JSON.stringify(expected))
 r.remove();
 print("Retirement requested; run inventory again to verify.");
 """
+def write_reservation(plan):
+    cfg = Path(os.environ.get("XDG_CONFIG_HOME", Path.home()/".config"))/"helix"
+    cfg.mkdir(parents=True, exist_ok=True)
+    path = cfg/"panel.json"
+    if path.exists():
+        raise ValueError("An accepted panel reservation already exists")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump({"output":"DP-3","width":plan["width"],"topInset":plan["height"]},f)
+        f.write("\n")
+    print(f"Accepted panel reservation: {path}")
+
 def active_plan():
     path = state_dir()/"active.json"
     if not path.is_file():
@@ -329,6 +341,9 @@ def main():
         active.unlink()
     elif args.command == "accept-preview":
         active, plan = active_plan()
+        reservation = Path(os.environ.get("XDG_CONFIG_HOME", Path.home()/".config"))/"helix"/"panel.json"
+        if reservation.exists():
+            raise ValueError("An accepted panel reservation already exists")
         validate_preview(plan, inventory())
         backup()
         print(evaluate(retire(plan["bottom"],plan["right"],plan["drop"])))
@@ -336,6 +351,7 @@ def main():
         print(json.dumps(report, indent=2))
         if len(report["panels"]) != 1 or report["panels"][0]["id"] != plan["bottom"]:
             raise ValueError("Retirement readback failed; retain backup")
+        write_reservation(plan)
         active.unlink()
     elif args.command == "preview":
         backup()

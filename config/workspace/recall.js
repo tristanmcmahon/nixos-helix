@@ -83,6 +83,8 @@ const layout = [
   }
 ];
 
+// One accepted panel reservation applies to both presentation modes.
+const panelInset = typeof helixPanelInset === "undefined" ? 0 : helixPanelInset;
 let plane = false;
 let busy = false;
 let deadline = 0;
@@ -121,11 +123,12 @@ function matches(spec) {
     return aligned.length === 1 ? aligned : found;
 }
 function targetRect(spec, ctx) {
+    const inset = spec.x === 1919 && spec.y === 0 ? panelInset : 0;
     return {
         x: ctx.output.geometry.x + spec.x,
-        y: ctx.output.geometry.y + (plane && spec.name === "google-chat" ? 1532 : spec.y),
+        y: ctx.output.geometry.y + (plane && spec.name === "google-chat" ? 1532 : spec.y) + inset,
         width: spec.width,
-        height: plane && spec.name === "google-chat" ? 628 : spec.height
+        height: (plane && spec.name === "google-chat" ? 628 : spec.height) - inset
     };
 }
 const verify = new QTimer();
