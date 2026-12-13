@@ -67,7 +67,7 @@ integrate, verify and retire methodology. Refresh the estate assessment at closu
 | Item | State |
 |---|---|
 | Issues | #201 (panel), #203 (Planes): both open |
-| PR #202 `desktop/panel-consolidation` (draft) | base `main`. Head after this checkpoint: see section 9. Prior head `1055896` (my planner/rollback/plasmoid commit), before that `643b9c7` |
+| PR #202 `desktop/panel-consolidation` (draft) | base `main`. Head after this checkpoint: `89aa355` (this document's commit). Before it `1055896` (my planner/rollback/plasmoid commit), before that `643b9c7` |
 | PR #204 `desktop/named-planes` (draft) | stacked on #202, head `558ecff`; **not touched by me**; it contains `643b9c7` and the Plane controller |
 | `main` | unchanged |
 | Owner's deploy worktree | `~/Projects/nixos-helix-prep` (detached): **do not edit** |
