@@ -54,8 +54,8 @@ replaces `breeze-dark` because that style ships a fixed `colors` file (Window ba
 overrides the active scheme on every Plasma surface, so the panel looked like stock KDE whatever palette was chosen. The
 Helix style has no `colors` file, so the panel, popups and tooltips take the active palette's own surface, text and
 highlight colours (warm graphite under Oxide, and so on); a static check requires that it stays that way. It also quiets
-the task-button chrome: idle running tasks are nearly flat, hover and the focused window are soft washes in the
-palette's hover and focus colours rather than heavy blocks. It overrides only `widgets/tasks`; everything else falls
+the task-button chrome: no tiles at all; state is a 2 px line on the panel's top edge (muted focus colour for the focused window,
+a much dimmer neutral line for running ones, nothing for launchers that are not running). It overrides only `widgets/tasks`; everything else falls
 back to Plasma's default style. Breeze also remains the icon, cursor, widget,
 and KWin decoration family. Active windows gain the selected theme's restrained
 blend/focus cue, inactive windows recede, and Breeze uses a small border with

@@ -131,10 +131,13 @@ the loopback Netdata child's v2 data API by context: no chart catalogue (4.9 MB 
 real payloads (active and idle).
 
 ## Quiet default state (at rest: launchers, seven lamps, clock, one chevron)
-- **Task buttons:** the Helix Plasma Style (`scripts/generate-helix-plasma-style.py` regenerates
-  `config/plasma/desktoptheme/helix/widgets/tasks.svg` from Plasma's default artwork) removes the tile fill; running apps keep only
-  a thin faint marker, hover adds a whisper of fill, and the focused window gets a soft wash and a marker in the scheme's focus
-  colour (rosewood under Oxide). No colours are defined by the style, so the active palette still decides them.
+- **Task buttons / state indicators:** the Helix Plasma Style (`scripts/generate-helix-plasma-style.py` regenerates
+  `config/plasma/desktoptheme/helix/widgets/tasks.svg` from Plasma's default artwork) draws **no tile and no bottom-edge highlight
+  in any state**. The only thing left is a 2 px line along the panel's **top edge**, so it reads as part of the panel and not as
+  a decoration of the icon: the focused window gets a muted rosewood line (the scheme's focus colour), a running or minimised one a
+  much dimmer neutral line, hover a slightly brighter neutral one, and a launcher that is not running nothing at all. Urgent
+  (attention) keeps its own colour. The frame geometry is identical in every state, so nothing moves when focus changes. No
+  colours are defined by the style, so the active palette decides them.
 - **Icon size:** Plasma sizes task icons in fixed steps (22, 32, 48), so a 32 px box is as close as the infrastructure allows;
   most artwork fills about 28 px of it. A true 26-28 px box would need a custom task widget. The `PanelIcons` setting does not
   reach the task manager (tested, reverted).
