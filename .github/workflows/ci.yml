@@ -25,6 +25,8 @@ jobs:
         run: node scripts/test-named-planes.cjs
       - name: Activity lamp fixture
         run: node scripts/test-activity-lamps.cjs
+      - name: Ghostty identity fixture
+        run: node scripts/test-ghostty-identity.cjs
       # Nixpkgs comes from the repository pin (nixpkgs.json), so CI evaluates
       # exactly the tree Helix builds.
       - uses: cachix/install-nix-action@v31

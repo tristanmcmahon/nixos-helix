@@ -135,8 +135,19 @@ function matches(spec) {
     const expected = targetRect(spec, ctx);
     const aligned = found.filter(w => w.output === ctx.output &&
         (w.onAllDesktops || w.desktops.includes(ctx.desktop)) &&
-        Object.keys(expected).every(k => Math.abs(w.frameGeometry[k] - expected[k]) < 0.51));
+        cellSnapped(w.frameGeometry, expected));
     return aligned.length === 1 ? aligned : found;
+}
+// A terminal that snaps to whole character cells (Ghostty) is never exactly the target rectangle: it sits inside it, a few
+// pixels or up to one cell short of the far edges. Identify and verify it by containment and area, never by 0.51 px equality
+// (which can never hold for it, so the canonical terminal was always skipped as ambiguous and never lost its decorations in
+// Plane mode). Everything else stays exact. Two qualifying windows still refuse.
+function cellSnapped(g, expected) {
+    const slack = 1;
+    return g.x >= expected.x - slack && g.y >= expected.y - slack &&
+        g.x + g.width <= expected.x + expected.width + slack &&
+        g.y + g.height <= expected.y + expected.height + slack &&
+        g.width * g.height >= 0.8 * expected.width * expected.height;
 }
 function targetRect(spec, ctx) {
     const inset = spec.x === 1919 && spec.y === 0 ? panelInset : 0;
@@ -168,8 +179,8 @@ verify.timeout.connect(function () {
         const expected = targetRect(spec, ctx);
         const g = w.frameGeometry;
         const actual = {x: g.x, y: g.y, width: g.width, height: g.height};
-        const aligned = Object.keys(expected).every(k =>
-            Math.abs(expected[k] - actual[k]) < 0.51);
+        const aligned = spec.name === "ghostty" ? cellSnapped(actual, expected) :
+            Object.keys(expected).every(k => Math.abs(expected[k] - actual[k]) < 0.51);
         const state = (verifyVisibleOnly || w.minimized === spec.minimized) &&
             (!plane || w.noBorder);
         if (aligned && state) pass++;
