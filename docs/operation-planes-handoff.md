@@ -1,0 +1,254 @@
+# Operation Planes: handoff checkpoint (2026-12-14, NZDT)
+
+Written so a fresh Claude session can resume **without the originating conversation**. Read it fully before acting.
+Nothing here is a claim of acceptance: the permanent panel is **not** physically accepted, the activity lamps do
+**not** render yet, and nothing is deployed or merged.
+
+## 0. Hard rules for whoever resumes
+
+- **Do not touch `~/Projects/nixos-helix-prep`.** It is the owner's clean deploy worktree. Develop in a fresh clone
+  (suggested: `git clone https://github.com/tristanmcmahon/nixos-helix.git ~/Projects/helix-planes-work`).
+- **Do not merge #202 or #204, do not close #201 or #203, and do not run `accept-preview` or `retire`** until the owner
+  has given visual acceptance. Merges need the owner's explicit word ("merge").
+- **Do not restart or disturb the working desktop** unless the owner asks. The live panel is in preview (section 4).
+  Never overwrite `~/.config/plasma-org.kde.plasma.desktop-appletsrc` or `plasmashellrc` while plasmashell runs.
+- hamLife stays **read-only**: no new hamLife polling, daemon or widget. hamFence remains the service-health authority,
+  hamStatus its presentation.
+- No new daemon, no new telemetry subsystem, no exposed ports. Reuse the loopback Netdata child (`127.0.0.1:19999`).
+- Keep application sessions intact (terminals, Firefox, Steam). Panel changes never kill apps; a plasmashell restart
+  does not either (done once, section 4).
+- Another agent (Codex, using the owner's git identity) was pushing to the `desktop/*` branches at the same time. **Always
+  `git fetch` and fast-forward only; never force-push.**
+- Private data: screenshots of the owner's screen contain private content (browser tabs, chat). Keep captures local,
+  crop to the panel, delete after use, never commit. `~/.local/state/helix/panel-preview/` holds private config backups.
+
+## 1. Objectives and acceptance (from the owner's commission)
+
+**Engagement #201, first.** Replace the bottom general panel and the second launcher/hamStatus panel with **one
+permanent, compact, horizontal panel in the unused strip above the top-right Desktop Prime terminal**, on DP-3,
+**constrained to the right half**, filling only the measured strip. Graphite/Rosewood via the Appearance Authority
+(inherit the Plasma theme; no new palette). One launcher/task mechanism; preserve unique pinned applications; keep the
+system tray, clock and any other genuinely distinct function. Keep hamStatus's four health lamps, in order, **without
+permanent labels** (group popups and tooltips preserved). Add **three adjacent local activity lamps, fixed order LLM,
+CPU, GPU**, no permanent labels, hover identifies resource and activity, a small gap between the health and activity
+banks, same lamp scale/theme, no animated graphs. Seven unlabeled lamps total.
+
+Lamp semantics: **LLM must mean actual inference, not a loaded model, an available server, or generic GPU use**; if only
+a process-activity proxy exists it must be declared as such. **CPU = utilisation deltas, not load average. GPU = actual
+utilisation, not allocated VRAM.** Use Netdata first (existing loopback child, 5 s cadence, no extra sampler/daemon, no
+privileged collector, no port exposure). Unknown is distinct from idle. Bounded sampling, quiet transitions.
+
+Engineering/qualification: bounded reversible preview with backed-up state; keep the old panels until verified or have
+tested restoration; capture before/after; test launchers, task switching, tray, clock, hamStatus feed/popups, every
+retained function, normal and Plane modes, Desktop Prime recall, **login persistence**, recovery and rollback; no app
+overlap or dead space; no abandoned preview artifacts afterwards. One PR with tests and docs; **close #201 only after
+physical acceptance**. Acceptance: exactly one permanent panel at the top right; unique responsibilities preserved,
+duplicates removed; approved window layout preserved; repeatable and reversible; **attended visual acceptance**; clean CI.
+
+**Engagement #203, only after #201 is physically qualified.** Generalise Desktop Prime into **named Planes on one KDE
+desktop** (no virtual desktops, no Activities, no duplicated app sessions, no new telemetry). Prime = the existing canonical
+composition. **Gaze** uses the same measured lattice with a household-wide monitoring focus. **Games**: keep Prime's
+right-hand windows and the permanent panel exactly; replace the left overlapping region with Steam, Heroic and hamCade
+(reuse existing launchers and the ES-DE frontend); temporarily hide Firefox and restore its prior state. The permanent
+panel and **hamShell are independent of Plane selection**. Switching = explicit named action or dedicated shortcut; only
+minimise/reveal *uniquely identified* managed windows; preserve sessions and prior minimised/border state; never move
+unrelated or fullscreen game windows; never change desktop/activity; recoverable. Sequence: qualify #201, generalise and
+test against fixtures, preview Gaze locally, verify reversible switching and session continuity, qualify login/recovery,
+merge one accepted change, reconcile via hamLife. No automatic activation.
+
+**Owner's later shortcut instruction (relayed from the owner's ChatGPT session):** Meta+Numpad 1 = Prime, 2 = Gaze,
+3 = Games, 0 = Plane mode, Meta+Space = hamShell. This replaces the older `Meta+Pause` / `Meta+ScrollLock`; the
+"Move Plane shortcuts to Meta plus numeric keypad" commits implement it and are therefore **authorised**, not a defect.
+Also: "Obtain my visual acceptance before permanent promotion." "Complete the engagement through hamLife's preserve,
+integrate, verify and retire methodology. Refresh the estate assessment at closure. hamLife itself remains read-only."
+
+## 2. Branches, commits, PRs, worktrees
+
+| Item | State |
+|---|---|
+| Issues | #201 (panel), #203 (Planes): both open |
+| PR #202 `desktop/panel-consolidation` (draft) | base `main`. Head after this checkpoint: see section 9. Prior head `1055896` (my planner/rollback/plasmoid commit), before that `643b9c7` |
+| PR #204 `desktop/named-planes` (draft) | stacked on #202, head `558ecff`; **not touched by me**; it contains `643b9c7` and the Plane controller |
+| `main` | unchanged |
+| Owner's deploy worktree | `~/Projects/nixos-helix-prep` (detached): **do not edit** |
+| Dev clone | `~/Projects/nixos-helix-dev` (branch `vendor-partial`, owner's/earlier dev; not used for this work) |
+| `~/Projects/helix-panel-preview` | a stale, clean, detached clone at `59a708b` (appeared today, not mine, no unique work). **Remove at closure** ("no abandoned preview artifacts") after confirming it is clean |
+| My scratch clone | `/tmp/.../scratchpad/hx` (branch `work/panel`); disposable, everything is pushed |
+
+Commits on #202 beyond the original author's work (all mine): `1055896` (planner for the real topology; mutation
+sentinels and automatic rollback; plasmoid rewritten onto Netdata v2 context queries with tested logic) and the checkpoint
+commit that adds this document, `scripts/panel-geometry.sh`, rendered-geometry verification, exact rollback and the plasmoid
+`fullRepresentation`/`Component` changes.
+
+hamLife (separate repo, `~/Projects/hamLife`): PR #5 (engagement 004) is open and unmerged, CI green. Merged earlier: #1-#4.
+The estate assessment refresh at the end of Planes is still owed (`hamlife reconcile`).
+
+## 3. What exists in the code (candidate state, not deployed)
+
+- `scripts/panel-consolidate.py`: `inventory`, `plan`, `auto-preview`, `accept-preview --accept`, `undo-preview`, manual
+  `preview`/`retire`. Read-only: `inventory`, `plan`. Live mutation: `auto-preview`, `accept-preview`, `undo-preview`.
+  - Plans the **real** topology: bottom panel + a **left-edge vertical** panel whose launchers are single-icon widgets
+    (not a second task manager). Icons fold into the surviving task manager's pins in on-screen order; an icon is a
+    duplicate only if already pinned, directly or via a `preferred://` pin resolved as KDE does (kdeglobals, else MIME
+    default); unresolvable pins make it refuse. Duplicate kickoff/separator retire only if their General config is
+    identical. hamStatus moves. The pager is left in place (owner decision pending).
+  - Every mutating Plasma call must return its success sentinel (errors come back as plain text). A failed or
+    mismatching preview is **rolled back automatically** and the active record is cleared only after the readback matches.
+  - **Verification is rendered, not configured:** `scripts/panel-geometry.sh` asks KWin for every dock window; the tool
+    requires exactly one top-edge panel window at the planned rectangle (`x=1919, y=0, 1921x49`, non-floating) and the
+    side panel still present, polling until the layout settles. Plasma's own `length` property is **not** trustworthy.
+  - Undo restores both panels (properties incl. min/max/floating/length) and the exact widget order via an `arrange()`
+    that re-reads the real order after each single move (a plain `index` write does not converge).
+- `scripts/test-panel-consolidate.py` (22 tests, offline): planner fixtures built from the real inventory, rendered
+  geometry (including the full-screen-width failure), rollback, mutation sentinels.
+- `plasmoids/org.alienrobot.helixactivity/`: three label-free lamps; logic in `contents/code/activity.js` (pure; imported by
+  QML); `scripts/test-activity-lamps.cjs` (10 checks against real captured Netdata payloads; run `node` on it; CI step added).
+  Queries: `systemd.service.cpu.utilization` instance `systemd_ollama.cpu` (LLM), `system.cpu` (CPU: all dims except
+  iowait/guest), `nvidia_smi.gpu_utilization` (GPU), via `/api/v2/data?contexts=...&scope_instances=...&format=json2`. No
+  catalogue pull (the old design re-downloaded a 4.9 MB catalogue every minute forever). Hysteresis, unknown = hollow ring,
+  colours from `Kirigami.Theme` (accent = `focusColor`). LLM is a declared **process-activity proxy**.
+- `docs/panel-consolidation.md` (updated for all of the above). CI: `scripts/test-panel-consolidate.py` runs from
+  `scripts/checks/static.sh`; the node fixture has its own `ci.yml` step.
+
+## 4. Live Helix state right now (do not disturb)
+
+Single output DP-3 3840x2160, KDE Plasma 6.8 Wayland. The session predates this work (up since 2026-12-12 evening).
+
+- **The preview is LIVE.** `~/.local/state/helix/panel-preview/active.json` exists (private; contains the original
+  inventory and rendered-geometry baseline).
+  - Panel `2`: **top edge, right aligned, height 49, non-floating, min=max length 1921, hiding none**. KWin reports it at
+    `x=1919 y=0 1921x49`. Widgets in order: kickoff(3), pager(4), icontasks(5; **8 pins** = the original 6 + hamCade + Obsidian),
+    separator(6), hamStatus(77), clock(19), show-desktop(20), system tray(7).
+  - Panel `48`: the original **left-edge vertical** panel is still present (kickoff 49, separator 52, icons 78/71/72/73/74/75)
+    with `hiding=dodgewindows`. It is to be retired only on acceptance (drop list: 49,52,71,72,73,74,75,78).
+  - **No activity applet is currently in the panel** (the test instance was removed; see section 5 for why).
+  - The installed package `~/.local/share/plasma/plasmoids/org.alienrobot.helixactivity` equals the repo working tree
+    (the real QML, not any debug copy).
+- plasmashell was **restarted once** (`plasmashell --replace`) to test login-like persistence of the layout; no
+  application window or process was affected. The layout (position, size, order) persisted.
+- Known cosmetic state: after the move, hamStatus's lamps sat very close to the clock until the shell restart (it kept a
+  vertical-panel width); after the restart the spacing was normal. Re-check once the lamps exist.
+- `~/.config/helix/panel.json` (the accepted reservation) does **not** exist; it is written only by `accept-preview`.
+- The recall controller is not loaded from this branch; the live Prime layout was not changed by me. The terminal sits at
+  `y=49, height=807` (bottom edge 856), i.e. there is a 49 px strip above it. Its **cause is not established** (a
+  cell-snapping client would leave slack at the bottom, not the top; this controller requests `y=0` without a reservation).
+- Appearance: Oxide palette (accent `#BE7A55`, background `#0B0D0C`), published at `~/.config/helix/theme/current/palette.json`.
+
+## 5. Physical qualification: results so far
+
+1. **First preview: FAILED visual acceptance.** The panel spanned the entire screen width (launchers covered Firefox's tab
+   bar). Cause: for a custom-length panel Plasma uses `minimumLength`/`maximumLength` (both were 3840); `length` was ignored,
+   and my readback checked `length`, so it falsely passed. Rolled back with the tool's undo.
+2. **Undo exactness defects found and fixed** (length of the side panel, widget order not converging).
+3. **Second preview: containment PASSES** (compositor rectangle `1919,0,1921x49` and pixel inspection: Firefox's tab bar
+   fully clear, panel only in the right half, launchers at its left end, hamStatus, clock, tray on its right). Survived a
+   plasmashell restart.
+4. **OPEN DEFECT: the activity lamps do not render.** The widget instantiates and is allotted ~35 px of panel width (the
+   tray shifted left when it was appended) but draws nothing. Findings, in order:
+   - Even a trivial `Rectangle { color: "red" }` compact representation (no imports beyond QtQuick/plasmoid) draws nothing,
+     whether positioned after hamStatus or appended at the end. So this is **not** my lamp QML, theme colours, the JS
+     import, or the `update` name clash (all ruled out by experiment).
+   - A stock `org.kde.plasma.digitalclock` added by the same scripting path renders; a **second `org.alienrobot.hamstatus`**
+     (also a local kpackage) renders. So scripted adds and local packages work.
+   - No QML error text anywhere in the journal (`journalctl --user -b`), including plasmashell's own PID. `plasmawindowed
+     org.alienrobot.helixactivity` opens a blank window and prints nothing (no full representation then).
+   - Package-level differences from hamStatus: hamStatus has `contents/config/main.xml` and `contents/config/config.qml`
+     (+ configGeneral.qml) and an `install.sh`; the activity package has none of these. Directory/file permissions and
+     ownership are identical; both are installed with `kpackagetool6`.
+   - **Hypotheses to test next, cheapest first** (change the *installed* copy, then replace the widget with
+     `panelById(2).addWidget(...)` appended at the end, then crop the panel strip from a screenshot):
+     (a) add `contents/config/main.xml` (an empty `<kcfg>` with a General group) and `contents/config/config.qml`;
+     (b) metadata parity with hamStatus (`Authors`, `Website`); (c) clear plasmashell's QML cache
+     (`~/.cache/plasmashell/qmlcache`) and `kbuildsycoca6`, then replace the widget; (d) add `Plasmoid.constraintHints`/
+     `Layout.minimumWidth` on the root; (e) read how hamStatus declares `Plasmoid.*` at its root and mirror it.
+     Use hamStatus as the known-good control and bisect against it.
+5. Not yet done: any measurement of the panel's own overhead after the lamps exist (baseline recorded, section 7), the
+   owner's visual acceptance, login (real logout/login) persistence, rollback exercised after acceptance, launcher/tray/clock/
+   hamStatus popup functional checks on the new panel, Prime recall against the accepted reservation.
+
+## 6. Background findings (do not repeat these investigations)
+
+- **Live topology** (read-only inventory): bottom panel 2 (kickoff, pager, task manager with 6 pins, separator, tray, clock,
+  show-desktop; floating, 44 thick renders as a 60 px window) and side panel 48 (location *left*, vertical, 285 long custom,
+  kickoff, separator, six single-launcher icons: Firefox, Ghostty, Steam, Obsidian, hamCade, **hamCade again**, plus hamStatus).
+  Firefox/Ghostty/Steam are already reachable from the survivor's pins (Firefox via `preferred://browser`: MIME default is
+  `firefox.desktop`, file manager `org.kde.dolphin.desktop`); **hamCade and Obsidian are the only unique launchers**.
+- **Telemetry** (Netdata child v2.12.3, 3466 charts, 5 s cadence): no inference-specific chart exists. Ollama's `/api/ps`
+  is residency only, `/metrics` is 404, the journal logs only completed requests, the hamLLM usage log is opt-in and
+  completion-only. Chosen LLM signal: `ollama.service` cgroup CPU as percent of one core (a declared proxy; misses
+  requests shorter than a sample and could miss GPU-bound decoding at low CPU). **Observed during real inference:** GPU 95 %,
+  ollama.service about 449 % of one core; idle about 0 %. Desktop-only GPU use idles at 2-7 %, hence the GPU on-threshold
+  of 15 % with hysteresis. `system.cpu` has no usable `idle` dimension; busy = non-iowait dimensions. Query costs 1-23 ms,
+  1.6-11 KB. Initial thresholds (tunable, to be tuned at acceptance): on above 25 / 25 / 15, off below 10 / 15 / 8 for
+  LLM / CPU / GPU, two samples to light, three to extinguish, freshness 15 s.
+- **Code review of #202/#204** (a read-only fork, all findings actioned unless listed here): Gaze/Games verification
+  tolerance is 0.51 px, which will revert on any cell-snapped window (#203, **open**); `restoreGaze` re-minimises every
+  Gaze window instead of restoring prior minimised state on normal exit (#203, **open**); Games needs Steam, Heroic and
+  Firefox already running and the ES-DE binding is local-only (`~/.config/helix/games.json`, no example in repo);
+  Gaze's "household-wide monitoring focus" is not represented (slots come from a local `gaze.json`); the hamStatus-colour
+  hard-coding is pre-existing; `evaluateScript` errors come back as text (fixed); `write_reservation` runs after the old panel
+  is removed (low, open); `workspace-recall.sh` validates `panel.json` only after clearing shortcuts (low, open);
+  `scripts/checks/static.sh` cannot run standalone (use `scripts/check.sh --quick`).
+- Rejected: (1) relying on Plasma's `length` readback; (2) full-catalogue chart discovery (4.9 MB per minute); (3) counting
+  iowait as busy CPU; (4) treating model residency or generic GPU use as inference; (5) a monitoring daemon; (6) merging the
+  two task managers (the side panel has none); (7) inferring the strip's cause from Ghostty cell snapping (withdrawn);
+  (8) a floating panel (renders with margins and would overlap the terminal); (9) moving the icon widgets across (they are
+  folded into pins instead).
+
+## 7. Backups, rollback, baselines
+
+- **State directory (private):** `~/.local/state/helix/panel-preview/`. Timestamped copies of
+  `plasma-org.kde.plasma.desktop-appletsrc` and `plasmashellrc`, taken before every mutation:
+  `1797194393887899795` = **the pristine original, before any preview**; `1797194623397401663` = immediately before the
+  current preview. (The others are pre-undo copies.) These are not transactional snapshots.
+- **Normal rollback (preferred):** from a checkout of this branch, `python3 scripts/panel-consolidate.py undo-preview`. It
+  restores both panels, the 6 pins, and the exact widget order, then verifies config and the compositor's view; it keeps
+  `active.json` if it cannot verify. Check afterwards with `inventory` and `bash scripts/panel-geometry.sh`.
+- **Offline rollback:** only with plasmashell stopped (leave the session), copy the two files from `...393887899795/` back
+  over `~/.config/`, log in again. Never overwrite them while plasmashell runs.
+- **Baselines (pre-work):** plasmashell RSS 348 MB, 118 CPU-s over 39 h (about 0.08 %), no measurable CPU in a 30 s window,
+  48 threads. After the lamps render, compare over a few minutes (`ps -o rss,cputimes,nlwp -p $(pgrep -f bin/plasmashell|head -1)`).
+- Package: remove with `kpackagetool6 --type Plasma/Applet --remove org.alienrobot.helixactivity`; reinstall from the repo with
+  `--upgrade plasmoids/org.alienrobot.helixactivity`. The package install is imperative (like hamStatus); declarative
+  installation remains to do.
+
+## 8. Decisions already made
+
+- Panel design: survivor = the bottom panel (moved to top, right-aligned, 1921 x 49 at x=1919, non-floating, hiding none);
+  the canonical right-hand slot is `x=1919, width=1921` (the controller's lattice and `panel.json` validation require
+  width 1921). Panel order: kickoff, pager, tasks, separator, **hamStatus then activity lamps**, then clock, show-desktop,
+  tray (the final tray position is cosmetic; revisit at acceptance).
+- hamCade and Obsidian are added to the task manager's pins (`applications:hamcade.desktop`, `applications:obsidian.desktop`).
+- The activity lamps use Netdata v2 context queries; no discovery; LLM proxy declared; unknown shown as a hollow ring.
+- Shortcuts follow the owner's ChatGPT instruction (section 1).
+- **Pending owner decisions:** retire the pager (a single virtual desktop makes it moot; deliberately left in place);
+  final tray/clock order; lamp thresholds after a real-use trial; whether hamStatus should be recreated rather than moved
+  if its width misbehaves on an accepted layout.
+
+## 9. Next steps, in dependency order
+
+1. Fresh clone, `git checkout desktop/panel-consolidation`, run `python3 scripts/test-panel-consolidate.py` and
+   `node scripts/test-activity-lamps.cjs` (expect 22 and 10). Verify the live state with `inventory` and
+   `bash scripts/panel-geometry.sh` (expect the dock at `1919,0,1921x49` and the side dock). **Do not re-run `auto-preview`**:
+   the preview is already live and `active.json` exists.
+2. Fix the activity-lamp rendering defect (section 5, hypotheses a-e). Test with a throwaway widget *appended* to panel 2,
+   screenshot-crop the panel strip (`spectacle -b -n -f -o file`, then crop with `nix shell nixpkgs#imagemagick -c magick`),
+   delete the capture afterwards. Remove any test widget when done. Then re-add the real applet immediately after hamStatus
+   (`widget.index = hamStatus.index + 1`, then verify the order in `inventory`).
+3. Confirm the lamps' behaviour live: unknown/idle/active (the research campaign provides real inference; hover tooltips);
+   tune thresholds with the owner; measure overhead against the baselines.
+4. Re-verify the compositor rectangle and take a panel-only crop for the owner. **Ask the owner for visual acceptance.**
+5. Only after acceptance: `python3 scripts/panel-consolidate.py accept-preview --accept` (verifies retained identities and pins,
+   retires panel 48, writes `~/.config/helix/panel.json`); inventory again; exactly one panel. Then reload the recall
+   controller with `scripts/workspace-recall.sh --preview` from this branch (leave Plane mode first), and verify Prime recall
+   against the accepted reservation (terminal at `y=49, height=807`).
+6. Qualify: launchers and task switching, tray controls, clock, hamStatus popups, no overlap or dead space, full-screen game
+   behaviour, **real logout/login persistence**, rollback drill. Then update `docs/panel-consolidation.md`, push, let CI pass,
+   mark #202 ready, and **wait for the owner's "merge"**. Close #201 only after physical acceptance. Delete
+   `~/Projects/helix-panel-preview` (clean) and any leftover scratch.
+7. **#203:** rebase #204 onto the accepted #202; fix the review findings (verification tolerance for cell-snapped windows;
+   restore prior minimised state on normal Gaze exit; document or exemplify `gaze.json`/`games.json` without private data;
+   represent the household-monitoring focus only from existing sources, no new telemetry); run `node scripts/test-named-planes.cjs`;
+   preview Gaze locally and verify reversible switching and session continuity; qualify login/recovery; one accepted change.
+8. Closure: refresh the hamLife estate assessment (`hamlife reconcile`), record the outcome in a hamLife engagement document,
+   and confirm hamLife PR #5 status. hamLife stays read-only.

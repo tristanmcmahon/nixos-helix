@@ -19,7 +19,9 @@ function general(w) {
 var report = panels().map(function(p) {
     return {id:p.id, screen:p.screen, location:p.location, length:p.length,
         lengthMode:p.lengthMode, height:p.height, alignment:p.alignment,
-        offset:p.offset, hiding:p.hiding,
+        offset:p.offset, hiding:p.hiding, minimumLength:p.minimumLength,
+        maximumLength:p.maximumLength,
+        floating:(typeof p.floating === "undefined" ? null : p.floating),
         widgets:p.widgets().map(function(w) {
             var g = general(w);
             w.currentConfigGroup = ["General"];
@@ -233,6 +235,18 @@ def preview(bottom, right, height, width, ids, drop, merge=None, activity=False,
                            width=width, move=ids, drop=drop, merge=merge, activity=activity))
     return "var plan = "+plan+";\n"+r"""
 var ps = panels();
+function arrange(p, wanted) {
+    // `index` is not a plain position write, so fix one position at a time and re-read the real order each time.
+    function current() {
+        return p.widgets().sort(function(a, c){return a.index - c.index;}).map(function(w){return w.id;});
+    }
+    for (var pass = 0; pass < 3; pass++) {
+        for (var i = 0; i < wanted.length; i++) {
+            if (current()[i] !== wanted[i]) p.widgetById(wanted[i]).index = i;
+        }
+        if (JSON.stringify(current()) === JSON.stringify(wanted)) return;
+    }
+}
 var b = panelById(plan.bottom), r = panelById(plan.right);
 if (ps.length !== 2 || !b || !r || b.id === r.id ||
     b.location !== "bottom" || r.location !== plan.side || b.screen !== r.screen)
@@ -277,8 +291,14 @@ b.location = "top";
 b.alignment = "right";
 b.offset = 0;
 b.height = plan.height;
+// A custom-length panel is constrained by its minimum and maximum, not by `length`: both were the full screen width.
+// Narrow the minimum first so the range never inverts. A floating panel renders with margins and would overlap
+// the terminal below the strip, so it must not float.
 b.lengthMode = "custom";
+b.minimumLength = plan.width;
+b.maximumLength = plan.width;
 b.length = plan.width;
+if (typeof b.floating !== "undefined") b.floating = false;
 b.hiding = "none";
 plan.move.forEach(function(id){
     var w = r.widgetById(id);
@@ -289,11 +309,23 @@ if (plan.merge) {
     target.reloadConfig();
 }
 if (plan.activity) {
-    var status = b.widgets("org.alienrobot.hamstatus")[0];
     var activity = b.addWidget("org.alienrobot.helixactivity");
     if (!activity) throw Error("Activity widget creation failed");
-    activity.index = status.index + 1;
 }
+// Final order: the bottom panel's own order, with hamStatus then the activity lamps just before the system tray
+// (or at the end if there is none). Indices shift as others are assigned, so repeat until it reads back.
+var health = b.widgets("org.alienrobot.hamstatus")[0];
+var lamps = b.widgets("org.alienrobot.helixactivity")[0];
+var existing = b.widgets().filter(function(w){return w !== health && w !== lamps;})
+    .sort(function(a, c){return a.index - c.index;});
+var tray = existing.filter(function(w){return w.type === "org.kde.plasma.systemtray";})[0];
+var order = [];
+existing.forEach(function(w){
+    if (w === tray) { order.push(health); if (lamps) order.push(lamps); }
+    order.push(w);
+});
+if (!tray) { order.push(health); if (lamps) order.push(lamps); }
+arrange(b, order.map(function(w){return w.id;}));
 print("Preview requested. Original right panel and its remaining widgets retained.");
 """
 def retire(target, source, ids, side="right"):
@@ -329,6 +361,54 @@ def active_plan():
         raise ValueError("No automatic preview plan found")
     return path, json.loads(path.read_text())
 
+def rendered_docks():
+    """The compositor's own placement of every dock window (Plasma panels), as KWin reports it."""
+    out = subprocess.run(["bash", str(Path(__file__).with_name("panel-geometry.sh"))],
+                         check=True, text=True, capture_output=True, timeout=30).stdout
+    data = json.loads(out)
+    data["docks"] = [d for d in data["docks"] if d["app"] == "plasmashell"]
+    return data
+
+def expected_dock(plan, origin):
+    """Where the permanent panel must be drawn: flush to the top of the canonical right-hand half."""
+    return {"x": origin["x"] + origin["width"] - plan["width"], "y": origin["y"],
+            "width": plan["width"], "height": plan["height"]}
+
+def verify_rendered(plan, settle=10.0, interval=0.5):
+    """Verify what is actually drawn, not what Plasma's configuration says. Polls until the layout settles.
+
+    Exactly one panel window must sit on the top edge, and it must be precisely the planned rectangle: contained in
+    the right-hand half, as tall as the measured strip (so it cannot overlap the terminal), not floating with margins.
+    """
+    deadline = time.time() + settle
+    while True:
+        data = rendered_docks()
+        origin = data["output"]["geometry"]
+        want = expected_dock(plan, origin)
+        top = [d for d in data["docks"] if d["geometry"]["y"] == origin["y"] and
+               d["geometry"]["width"] > d["geometry"]["height"]]
+        if len(top) == 1 and top[0]["geometry"] == want:
+            right_half = origin["x"] + origin["width"] - plan["width"]
+            if len(data["docks"]) == 2 and top[0]["geometry"]["x"] >= right_half:
+                return data
+        if time.time() >= deadline:
+            raise ValueError("Rendered panel geometry differs from the plan: expected %s on the top edge, KWin reports %s"
+                             % (want, [d["geometry"] for d in data["docks"]]))
+        time.sleep(interval)
+
+def docks_equal(before, after, tolerance=70):
+    """Whether two compositor views match. A 'fit' panel's long side follows its content, so allow that slack there."""
+    if len(before["docks"]) != len(after["docks"]):
+        return False
+    key = lambda d: (d["geometry"]["x"], d["geometry"]["y"])
+    for a, b in zip(sorted(before["docks"], key=key), sorted(after["docks"], key=key)):
+        ga, gb = a["geometry"], b["geometry"]
+        horizontal = ga["width"] > ga["height"]
+        short, long_ = ("height", "width") if horizontal else ("width", "height")
+        if (ga["x"], ga["y"], ga[short]) != (gb["x"], gb["y"], gb[short]) or abs(ga[long_] - gb[long_]) > tolerance:
+            return False
+    return True
+
 def validate_preview(plan, report):
     panels = {p["id"]:p for p in report["panels"]}
     if set(panels) != {plan["bottom"],plan["right"]}:
@@ -336,8 +416,16 @@ def validate_preview(plan, report):
     target, source = panels[plan["bottom"]], panels[plan["right"]]
     if (target["location"], target["alignment"], target["hiding"]) != ("top","right","none"):
         raise ValueError("Target is not permanent top-right")
-    if target["height"] != plan["height"] or target["length"] != plan["width"]:
+    # `length` follows the content in Plasma's report; the constraint is the minimum and maximum.
+    if target["height"] != plan["height"] or target.get("minimumLength") != plan["width"] \
+            or target.get("maximumLength") != plan["width"]:
         raise ValueError("Actual panel dimensions differ from plan")
+    if target.get("floating"):
+        raise ValueError("Panel is floating: it would render with margins and overlap the terminal")
+    order = sorted(target["widgets"], key=lambda w: w["index"])
+    kinds = [w["type"] for w in order]
+    if ACTIVITY not in kinds or HEALTH not in kinds or kinds.index(ACTIVITY) != kinds.index(HEALTH) + 1:
+        raise ValueError("The activity lamps are not adjacent to hamStatus")
     if source["location"] != plan["side"]:
         raise ValueError("Original side panel moved")
     if {w["id"] for w in source["widgets"]} != set(plan["drop"]):
@@ -354,6 +442,18 @@ def validate_preview(plan, report):
 
 def undo(plan):
     return "var plan = "+json.dumps(plan)+";\n"+r"""
+function arrange(p, wanted) {
+    // `index` is not a plain position write, so fix one position at a time and re-read the real order each time.
+    function current() {
+        return p.widgets().sort(function(a, c){return a.index - c.index;}).map(function(w){return w.id;});
+    }
+    for (var pass = 0; pass < 3; pass++) {
+        for (var i = 0; i < wanted.length; i++) {
+            if (current()[i] !== wanted[i]) p.widgetById(wanted[i]).index = i;
+        }
+        if (JSON.stringify(current()) === JSON.stringify(wanted)) return;
+    }
+}
 var b = panelById(plan.bottom), r = panelById(plan.right);
 if (panels().length !== 2 || !b || !r || b.id === r.id)
     throw Error("Original panels no longer exist; use offline backup");
@@ -375,13 +475,27 @@ if (plan.merge) {
     task.writeConfig("launchers",plan.merge.old);
     task.reloadConfig();
 }
-for (var prop of ["location","alignment","offset","height","lengthMode","length","hiding"])
-    b[prop]=oldB[prop];
+function restore(p, o) {
+    p.location = o.location;
+    p.height = o.height;
+    if (o.floating !== null && o.floating !== undefined && typeof p.floating !== "undefined") p.floating = o.floating;
+    p.lengthMode = o.lengthMode;
+    p.alignment = o.alignment;
+    p.offset = o.offset;
+    p.hiding = o.hiding;
+    if (o.minimumLength !== undefined && o.maximumLength !== undefined) {
+        // Widen before narrowing so the range never inverts.
+        p.maximumLength = Math.max(o.maximumLength, p.maximumLength);
+        p.minimumLength = o.minimumLength;
+        p.maximumLength = o.maximumLength;
+    }
+    if (o.lengthMode === "custom") p.length = o.length;
+}
+restore(b, oldB);
+restore(r, oldR);
 for (var p of [b,r]) {
     var original = originals.find(function(o){return o.id===p.id;});
-    original.widgets.slice().sort(function(a,b){return a.index-b.index;}).forEach(function(w){
-        p.widgetById(w.id).index=w.index;
-    });
+    arrange(p, original.widgets.slice().sort(function(a,b){return a.index-b.index;}).map(function(w){return w.id;}));
 }
 print("Original two-panel layout restoration requested.");
 """
@@ -398,11 +512,18 @@ def rollback(active, plan):
         raise ValueError("Rollback topology mismatch; retain backup")
     for key,panel in old.items():
         actual = new[key]
-        for prop in ("location","alignment","height","length","hiding","offset","lengthMode"):
+        for prop in ("location","alignment","height","hiding","offset","lengthMode") + (("length",) if panel["lengthMode"] == "custom" else ()):
             if panel[prop] != actual[prop]:
-                raise ValueError("Rollback panel geometry mismatch")
-        if sorted(panel["widgets"],key=lambda w:w["index"]) != sorted(actual["widgets"],key=lambda w:w["index"]):
+                raise ValueError(f"Rollback panel mismatch on {prop}: {panel[prop]!r} != {actual[prop]!r}")
+        strip = lambda ws: [(w["id"], w["type"], w["launchers"]) for w in sorted(ws, key=lambda w: w["index"])]
+        if strip(panel["widgets"]) != strip(actual["widgets"]):
             raise ValueError("Rollback applet settings/order mismatch")
+    if plan.get("rendered_before"):
+        deadline = time.time() + 10
+        while not docks_equal(plan["rendered_before"], rendered_docks()):
+            if time.time() >= deadline:
+                raise ValueError("Rollback rendered geometry differs from the original compositor view")
+            time.sleep(0.5)
     active.unlink()
 
 def main():
@@ -440,6 +561,7 @@ def main():
             if active.exists():
                 raise ValueError("An earlier preview is unresolved")
             plan["backup"] = str(backup())
+            plan["rendered_before"] = rendered_docks()
             fd = os.open(active, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w") as f:
                 json.dump(plan, f)
@@ -448,6 +570,7 @@ def main():
                 report = inventory()
                 print(json.dumps(report, indent=2))
                 validate_preview(plan, report)
+                verify_rendered(plan)
             except BaseException as exc:
                 print(f"Preview failed ({exc}); restoring the original layout automatically.", file=sys.stderr, flush=True)
                 try:

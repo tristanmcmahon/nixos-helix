@@ -139,3 +139,5 @@ Not yet done, and not claimable without the attended session:
 - Gaze and Games (#203) are separate and wait for acceptance of this panel.
 
 Keep hamLife read-only. Keep hamFence the service-health authority and hamStatus its presentation.
+
+> **Resuming?** Read `docs/operation-planes-handoff.md` first: it records the live preview state, the open lamp-rendering defect, backups and the ordered next steps.

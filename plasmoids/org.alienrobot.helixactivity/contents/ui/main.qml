@@ -31,7 +31,7 @@ PlasmoidItem {
     toolTipMainText: "Helix activity"
     toolTipSubText: "Local Netdata · five-second sampling"
 
-    function update(index, value) {
+    function applySample(index, value) {
         var v = values.slice(), l = lit.slice(), s = streak.slice()
         var next = Activity.step({lit: l[index], streak: s[index]}, value, Activity.BANDS[index])
         v[index] = value; l[index] = next.lit; s[index] = next.streak
@@ -50,7 +50,7 @@ PlasmoidItem {
             settled = true
             timeout.stop()
             pending = null
-            update(index, value)
+            applySample(index, value)
             poll(index + 1)
         }
         x.onreadystatechange = function() {
@@ -86,43 +86,67 @@ PlasmoidItem {
         onTriggered: callback()
     }
 
-    compactRepresentation: Item {
-        implicitWidth: 3 * root.lampSize + 12
-        implicitHeight: root.lampSize + 8
-        Row {
-            anchors.centerIn: parent
-            spacing: 6
-            Repeater {
-                model: 3
-                delegate: Rectangle {
-                    id: lamp
-                    required property int index
-                    readonly property var value: root.values[index]
-                    readonly property bool known: value !== null
-                    readonly property bool active: known && root.lit[index]
-                    readonly property color ink: Kirigami.Theme.textColor
-                    width: root.lampSize
-                    height: width
-                    radius: width / 2
-                    color: Kirigami.Theme.backgroundColor
-                    border.width: 1
-                    border.color: active ? Kirigami.Theme.focusColor : Qt.rgba(ink.r, ink.g, ink.b, known ? 0.30 : 0.18)
-                    // Idle: a dim dot. Active: the theme accent. Unknown: no dot at all (a hollow ring).
-                    Rectangle {
-                        anchors.centerIn: parent
-                        visible: lamp.known
-                        width: parent.width * 0.45
+    // The lamps are the panel face; a click opens a plain readout with the labels the lamps deliberately omit.
+    preferredRepresentation: compactRepresentation
+    fullRepresentation: Component {
+        Item {
+            implicitWidth: Kirigami.Units.gridUnit * 22
+            implicitHeight: Kirigami.Units.gridUnit * 6
+            Column {
+                anchors.centerIn: parent
+                spacing: Kirigami.Units.smallSpacing
+                Repeater {
+                    model: 3
+                    delegate: QQC2.Label {
+                        required property int index
+                        readonly property var value: root.values[index]
+                        text: root.names[index] + ": " + (value === null ? "unknown (no fresh Netdata sample)" :
+                              Math.round(value) + " " + root.units[index] + (root.lit[index] ? " · active" : " · idle"))
+                    }
+                }
+            }
+        }
+    }
+
+    compactRepresentation: Component {
+        Item {
+            implicitWidth: 3 * root.lampSize + 12
+            implicitHeight: root.lampSize + 8
+            Row {
+                anchors.centerIn: parent
+                spacing: 6
+                Repeater {
+                    model: 3
+                    delegate: Rectangle {
+                        id: lamp
+                        required property int index
+                        readonly property var value: root.values[index]
+                        readonly property bool known: value !== null
+                        readonly property bool active: known && root.lit[index]
+                        readonly property color ink: Kirigami.Theme.textColor
+                        width: root.lampSize
                         height: width
                         radius: width / 2
-                        color: lamp.active ? Kirigami.Theme.focusColor : Qt.rgba(lamp.ink.r, lamp.ink.g, lamp.ink.b, 0.20)
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        QQC2.ToolTip.visible: containsMouse
-                        QQC2.ToolTip.text: root.names[lamp.index] + " · " + (lamp.known ?
-                            Math.round(lamp.value) + " " + root.units[lamp.index] + (lamp.active ? " · active" : " · idle") :
-                            "unknown (no fresh Netdata sample)")
+                        color: Kirigami.Theme.backgroundColor
+                        border.width: 1
+                        border.color: active ? Kirigami.Theme.focusColor : Qt.rgba(ink.r, ink.g, ink.b, known ? 0.30 : 0.18)
+                        // Idle: a dim dot. Active: the theme accent. Unknown: no dot at all (a hollow ring).
+                        Rectangle {
+                            anchors.centerIn: parent
+                            visible: lamp.known
+                            width: parent.width * 0.45
+                            height: width
+                            radius: width / 2
+                            color: lamp.active ? Kirigami.Theme.focusColor : Qt.rgba(lamp.ink.r, lamp.ink.g, lamp.ink.b, 0.20)
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            QQC2.ToolTip.visible: containsMouse
+                            QQC2.ToolTip.text: root.names[lamp.index] + " · " + (lamp.known ?
+                                Math.round(lamp.value) + " " + root.units[lamp.index] + (lamp.active ? " · active" : " · idle") :
+                                "unknown (no fresh Netdata sample)")
+                        }
                     }
                 }
             }

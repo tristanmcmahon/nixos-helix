@@ -135,8 +135,57 @@ def with_geometry(report):
     """Give the fixture the panel properties the live inventory reports (needed to verify a rollback readback)."""
     out = json.loads(json.dumps(report))
     for p in out["panels"]:
-        p.update(length=1111, lengthMode="fit", height=44, alignment="left", offset=0, hiding="dodgewindows")
+        p.update(length=1111, lengthMode="fit", height=44, alignment="left", offset=0, hiding="dodgewindows", minimumLength=1111, maximumLength=3840, floating=True)
     return out
+
+OUTPUT = {"name": "DP-3", "geometry": {"x": 0, "y": 0, "width": 3840, "height": 2160}}
+PLAN = {"width": 1921, "height": 49}
+SIDE = {"app": "plasmashell", "caption": "", "output": "DP-3", "geometry": {"x": 0, "y": 1777, "width": 60, "height": 346}}
+
+def dock(x, y, w, h):
+    return {"app": "plasmashell", "caption": "", "output": "DP-3", "geometry": {"x": x, "y": y, "width": w, "height": h}}
+
+def rendered(*docks):
+    return {"output": OUTPUT, "docks": list(docks)}
+
+class RenderedGeometryTests(unittest.TestCase):
+    """The compositor's rectangle is the truth; Plasma's configuration readback is not."""
+    def verify(self, *docks):
+        with mock.patch.object(panel, "rendered_docks", return_value=rendered(*docks)):
+            return panel.verify_rendered(PLAN, settle=0.0)
+
+    def test_the_exact_right_half_strip_passes(self):
+        self.verify(dock(1919, 0, 1921, 49), SIDE)
+
+    def test_a_panel_spanning_the_whole_screen_is_rejected(self):
+        # What the first live preview actually produced: configuration said one thing, KWin drew the full width.
+        with self.assertRaises(ValueError) as caught:
+            self.verify(dock(0, 0, 3840, 49), SIDE)
+        self.assertIn("differs from the plan", str(caught.exception))
+
+    def test_a_floating_panel_with_margins_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.verify(dock(1919, 0, 1921, 65), SIDE)
+
+    def test_a_panel_that_leaks_into_the_left_half_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.verify(dock(1800, 0, 2040, 49), SIDE)
+
+    def test_a_panel_not_on_the_top_edge_or_a_wrong_dock_count_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.verify(dock(1919, 2100, 1921, 49), SIDE)
+        with self.assertRaises(ValueError):
+            self.verify(dock(1919, 0, 1921, 49))                   # the side panel vanished
+
+    def test_the_planned_rectangle_is_the_right_hand_slot_of_the_canonical_lattice(self):
+        self.assertEqual(panel.expected_dock(PLAN, OUTPUT["geometry"]), {"x": 1919, "y": 0, "width": 1921, "height": 49})
+
+    def test_rollback_comparison_tolerates_content_driven_width_only(self):
+        before = rendered(dock(0, 2100, 1075, 60), SIDE)
+        self.assertTrue(panel.docks_equal(before, rendered(dock(0, 2100, 1111, 60), SIDE)))
+        self.assertFalse(panel.docks_equal(before, rendered(dock(0, 2100, 1075, 49), SIDE)))   # thickness changed
+        self.assertFalse(panel.docks_equal(before, rendered(dock(1919, 0, 1921, 49), SIDE)))   # moved
+        self.assertFalse(panel.docks_equal(before, rendered(dock(0, 2100, 1075, 60))))        # a panel is missing
 
 class MutationSafetyTests(unittest.TestCase):
     def test_a_script_error_is_not_success(self):
@@ -161,6 +210,7 @@ class MutationSafetyTests(unittest.TestCase):
             with mock.patch.dict(os.environ, env), mock.patch.object(sys, "argv", ["panel-consolidate.py", "auto-preview"]), \
                  mock.patch.object(panel, "inventory", return_value=original), mock.patch.object(panel, "evaluate", side_effect=evaluate), \
                  mock.patch.object(panel, "measure_gap", return_value=49), mock.patch.object(panel, "preferred_apps", return_value=PREFS), \
+                 mock.patch.object(panel, "rendered_docks", return_value=rendered(dock(0, 2100, 1075, 60), SIDE)), \
                  redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
                 with self.assertRaises(RuntimeError):
                     panel.main()
@@ -183,6 +233,7 @@ class MutationSafetyTests(unittest.TestCase):
                  mock.patch.object(panel, "inventory", side_effect=lambda: next(readbacks)), \
                  mock.patch.object(panel, "evaluate", return_value="Preview requested. Original right panel retained."), \
                  mock.patch.object(panel, "measure_gap", return_value=49), mock.patch.object(panel, "preferred_apps", return_value=PREFS), \
+                 mock.patch.object(panel, "rendered_docks", return_value=rendered(dock(0, 2100, 1075, 60), SIDE)), \
                  redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
                 with self.assertRaises(Exception):
                     panel.main()
