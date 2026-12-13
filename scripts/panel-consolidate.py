@@ -43,6 +43,8 @@ ACTIVITY = "org.alienrobot.helixactivity"
 HEALTH = "org.alienrobot.hamstatus"
 
 def make_plan(report, height):
+    if not 20 <= height <= 100:
+        raise ValueError("Panel height outside qualified range")
     panels = report["panels"]
     if len(panels) != 2 or report["screens"] != 1:
         raise ValueError("Expected precisely two panels and one screen")
@@ -83,7 +85,8 @@ def make_plan(report, height):
             raise ValueError(f"Duplicate {w['type']} requires explicit review")
         move.append(w["id"])
     return {"bottom":bottom["id"],"right":right["id"],"height":height,
-            "width":1921,"move":move,"drop":drop,"merge":merge}
+            "width":1921,"move":move,"drop":drop,"merge":merge,
+            "original":report}
 
 def measure_gap():
     capture = subprocess.run(["bash", str(Path(__file__).with_name("workspace-capture.sh"))],
@@ -110,9 +113,13 @@ def plan_preview(plan):
     return preview(plan["bottom"], plan["right"], plan["height"], plan["width"],
                    plan["move"], plan["drop"], plan.get("merge"), True)
 
-def backup():
+def state_dir():
     state = Path(os.environ.get("XDG_STATE_HOME", Path.home()/".local/state"))/"helix"/"panel-preview"
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return state
+
+def backup():
+    state = state_dir()
     target = state / str(time.time_ns())
     target.mkdir(mode=0o700)
     cfg = Path(os.environ.get("XDG_CONFIG_HOME", Path.home()/".config"))
@@ -198,10 +205,76 @@ if (JSON.stringify(actual) !== JSON.stringify(expected))
 r.remove();
 print("Retirement requested; run inventory again to verify.");
 """
+def active_plan():
+    path = state_dir()/"active.json"
+    if not path.is_file():
+        raise ValueError("No automatic preview plan found")
+    return path, json.loads(path.read_text())
+
+def validate_preview(plan, report):
+    panels = {p["id"]:p for p in report["panels"]}
+    if set(panels) != {plan["bottom"],plan["right"]}:
+        raise ValueError("Panel topology changed; use manual review")
+    target, source = panels[plan["bottom"]], panels[plan["right"]]
+    if (target["location"], target["alignment"], target["hiding"]) != ("top","right","none"):
+        raise ValueError("Target is not permanent top-right")
+    if target["height"] != plan["height"] or target["length"] != plan["width"]:
+        raise ValueError("Actual panel dimensions differ from plan")
+    if source["location"] != "right":
+        raise ValueError("Original right panel moved")
+    if {w["id"] for w in source["widgets"]} != set(plan["drop"]):
+        raise ValueError("Unexpected right-panel applets")
+    old = {p["id"]:p for p in plan["original"]["panels"]}
+    expected = {w["id"] for w in old[plan["bottom"]]["widgets"]} | set(plan["move"])
+    actual = {w["id"] for w in target["widgets"] if w["type"] != ACTIVITY}
+    if expected != actual or sum(w["type"] == ACTIVITY for w in target["widgets"]) != 1:
+        raise ValueError("Retained applets or activity widget differ from plan")
+    if plan["merge"]:
+        task = next(w for w in target["widgets"] if w["id"] == plan["merge"]["id"])
+        if task["launchers"] != plan["merge"]["new"]:
+            raise ValueError("Merged launcher pins did not persist")
+
+def undo(plan):
+    return "var plan = "+json.dumps(plan)+";\n"+r"""
+var b = panelById(plan.bottom), r = panelById(plan.right);
+if (panels().length !== 2 || !b || !r || b.id === r.id)
+    throw Error("Original panels no longer exist; use offline backup");
+var originals = plan.original.panels;
+var oldB = originals.find(function(p){return p.id===b.id;});
+var oldR = originals.find(function(p){return p.id===r.id;});
+var oldIds = oldB.widgets.concat(oldR.widgets).map(function(w){return w.id;});
+var all = b.widgets().concat(r.widgets());
+if (!oldIds.every(function(id){return all.some(function(w){return w.id===id;});}) ||
+    all.some(function(w){return !oldIds.includes(w.id) && w.type!=="org.alienrobot.helixactivity";}))
+    throw Error("Applet identity changed; use offline backup");
+for (var w of b.widgets("org.alienrobot.helixactivity")) w.remove();
+for (var id of plan.move) {
+    if (b.widgetIds.includes(id)) r.addWidget(b.widgetById(id));
+}
+if (plan.merge) {
+    var task = b.widgetById(plan.merge.id);
+    task.currentConfigGroup = ["General"];
+    task.writeConfig("launchers",plan.merge.old);
+    task.reloadConfig();
+}
+for (var prop of ["location","alignment","offset","height","lengthMode","length","hiding"])
+    b[prop]=oldB[prop];
+for (var p of [b,r]) {
+    var original = originals.find(function(o){return o.id===p.id;});
+    original.widgets.slice().sort(function(a,b){return a.index-b.index;}).forEach(function(w){
+        p.widgetById(w.id).index=w.index;
+    });
+}
+print("Original two-panel layout restoration requested.");
+"""
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     commands = p.add_subparsers(dest="command", required=True)
     commands.add_parser("inventory")
+    commands.add_parser("undo-preview")
+    a = commands.add_parser("accept-preview")
+    a.add_argument("--accept", action="store_true", required=True)
     for name in ("plan", "auto-preview"):
         a = commands.add_parser(name)
         a.add_argument("--height", type=int, help="Explicit measured gap override")
@@ -224,9 +297,46 @@ def main():
         plan = make_plan(inventory(), args.height if args.height is not None else measure_gap())
         print(json.dumps(plan, indent=2), flush=True)
         if args.command == "auto-preview":
-            backup()
+            active = state_dir()/"active.json"
+            if active.exists():
+                raise ValueError("An earlier preview is unresolved")
+            plan["backup"] = str(backup())
+            fd = os.open(active, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump(plan, f)
             print(evaluate(plan_preview(plan)))
-            print(json.dumps(inventory(), indent=2))
+            report = inventory()
+            print(json.dumps(report, indent=2))
+            validate_preview(plan, report)
+    elif args.command == "undo-preview":
+        active, plan = active_plan()
+        backup()
+        print(evaluate(undo(plan)))
+        report = inventory()
+        print(json.dumps(report, indent=2))
+        # Only clear the active record after original IDs, positions and pins return.
+        old = {p["id"]:p for p in plan["original"]["panels"]}
+        new = {p["id"]:p for p in report["panels"]}
+        if set(old) != set(new):
+            raise ValueError("Rollback topology mismatch; retain backup")
+        for key,panel in old.items():
+            actual = new[key]
+            for prop in ("location","alignment","height","length","hiding","offset","lengthMode"):
+                if panel[prop] != actual[prop]:
+                    raise ValueError("Rollback panel geometry mismatch")
+            if sorted(panel["widgets"],key=lambda w:w["index"]) != sorted(actual["widgets"],key=lambda w:w["index"]):
+                raise ValueError("Rollback applet settings/order mismatch")
+        active.unlink()
+    elif args.command == "accept-preview":
+        active, plan = active_plan()
+        validate_preview(plan, inventory())
+        backup()
+        print(evaluate(retire(plan["bottom"],plan["right"],plan["drop"])))
+        report = inventory()
+        print(json.dumps(report, indent=2))
+        if len(report["panels"]) != 1 or report["panels"][0]["id"] != plan["bottom"]:
+            raise ValueError("Retirement readback failed; retain backup")
+        active.unlink()
     elif args.command == "preview":
         backup()
         print(evaluate(preview(args.bottom,args.right,args.height,args.width,args.move,args.duplicate)))

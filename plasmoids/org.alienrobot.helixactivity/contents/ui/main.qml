@@ -103,8 +103,8 @@ PlasmoidItem {
                     return c.context === "app.cpu_utilization" && c.chart_labels &&
                            c.chart_labels.app_group === "ollama"
                 })
-                llmLegacy = llm.length !== 1 && charts["apps.cpu"] &&
-                    charts["apps.cpu"].dimensions && charts["apps.cpu"].dimensions.ollama
+                llmLegacy = Boolean(llm.length !== 1 && charts["apps.cpu"] &&
+                    charts["apps.cpu"].dimensions && charts["apps.cpu"].dimensions.ollama)
                 llmChart = llm.length === 1 ? llm[0] : llmLegacy ? "apps.cpu" : ""
                 pollGpu()
             })

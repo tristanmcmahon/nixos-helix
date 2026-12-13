@@ -57,8 +57,13 @@ It measures the terminal's actual top gap and fails if the geometry is not quali
 It merges the two known task-manager launcher lists (bottom manager retained)
 and moves unique right-panel applets. Ambiguous duplicate plugins cause refusal,
 not deletion. The preview leaves the old right panel and its redundant task
-manager intact until explicitly accepted. Review the preview and use retire as
-above. The activity applet is placed immediately after hamStatus.
+manager intact until explicitly accepted. The activity applet is placed immediately after hamStatus.
+
+After physical inspection, use `python3 scripts/panel-consolidate.py accept-preview --accept`
+to verify retained identities, pins, geometry and retire the remaining panel, or
+`python3 scripts/panel-consolidate.py undo-preview` to restore the original
+layout and settings while both containments still exist. The plan and backups
+remain local. Post-retirement restoration uses the offline backup as above.
 
 ## Remaining work
 
