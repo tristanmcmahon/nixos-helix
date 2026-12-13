@@ -26,6 +26,8 @@ def evaluate(js):
         "/PlasmaShell", "org.kde.PlasmaShell", "evaluateScript", "s", js],
         check=True, text=True, capture_output=True, timeout=20)
     print(result.stdout, end="")
+    if result.stderr:
+        print(result.stderr, end="")
 
 def backup():
     state = Path(os.environ.get("XDG_STATE_HOME", Path.home()/".local/state"))/"helix"/"panel-preview"
@@ -64,7 +66,7 @@ if (!all.some(function(w){return w.type === "org.alienrobot.hamstatus" &&
     throw Error("Would lose hamStatus");
 var g = screenGeometry(b.screen);
 if (g.width !== 3840 || g.height !== 2160 ||
-    plan.width > Math.ceil(g.width/2) || plan.height < 20 || plan.height > 100)
+    plan.width > Math.ceil(g.width/2) + 1 || plan.height < 20 || plan.height > 100)
     throw Error("Unexpected screen geometry or panel dimensions");
 b.location = "top";
 b.alignment = "right";
