@@ -82,10 +82,24 @@ systemctl start --wait hamcomp-discovery-probe.service || {
 }
 journalctl -u hamcomp-discovery-probe.service -n 60 -o cat --no-pager | grep -E '^(PASS|FAIL)' || true
 
+# The gate must stay strict for unattended ticks (a busy desktop defers them),
+# but an attended acceptance should wait for a quiet moment rather than fail on
+# one. Patience is bounded; if the host never quiets down, acceptance fails
+# closed and installs nothing.
+wait_attempts=12
+wait_seconds=30
+
 step "5. Admission gate (every check except the marker)"
 gate_mode=pre-acceptance
 [[ $inference == yes ]] && gate_mode=pre-acceptance-inference
-"$gate" "$gate_mode" || die "admission gate would skip a tick right now; retry when the host is idle"
+for ((attempt = 1; attempt <= wait_attempts; attempt++)); do
+  if "$gate" "$gate_mode"; then
+    break
+  fi
+  ((attempt < wait_attempts)) || die "the host was never idle enough in $((wait_attempts * wait_seconds / 60)) minutes; close games and retry"
+  printf 'host busy (attempt %s/%s); waiting %ss\n' "$attempt" "$wait_attempts" "$wait_seconds"
+  sleep "$wait_seconds"
+done
 
 step "6. Install the qualification marker"
 temporary=$(mktemp "$(dirname "$marker")/.marker.XXXXXX")
@@ -95,21 +109,39 @@ mv -f -- "$temporary" "$marker"
 printf 'Marker installed for %s\n' "$worker"
 
 step "7. Attended tick through the real unit"
-systemctl start --wait hamcomp-discovery.service || {
-  journalctl -u hamcomp-discovery.service -n 40 --no-pager >&2 || true
-  rm -f -- "$marker"
-  die "attended tick failed; marker removed"
-}
 catalogue=$mountpoint/catalogue.json
-python3 -I - "$catalogue" <<'PY' || { rm -f -- "$marker"; die "catalogue invalid or stale; marker removed"; }
+fresh_catalogue() {
+  python3 -I - "$catalogue" <<'PY'
 import json, sys
 from datetime import datetime, timezone
 data = json.load(open(sys.argv[1]))
 assert data["schema"] == 1 and data["candidates"] and data["last_success"]
 age = (datetime.now(timezone.utc) - datetime.fromisoformat(data["last_success"])).total_seconds()
-assert 0 <= age < 600, f"catalogue is {age:.0f}s old; the tick did not run (gate skipped?)"
+assert 0 <= age < 600, f"catalogue is {age:.0f}s old"
 print("catalogue ok:", len(data["candidates"]), "candidates; age", f"{age:.0f}s")
 PY
+}
+accepted=false
+for ((attempt = 1; attempt <= wait_attempts; attempt++)); do
+  if ! systemctl start --wait hamcomp-discovery.service; then
+    journalctl -u hamcomp-discovery.service -n 40 --no-pager >&2 || true
+    rm -f -- "$marker"
+    die "attended tick failed; marker removed"
+  fi
+  if fresh_catalogue 2>/dev/null; then
+    accepted=true
+    fresh_catalogue
+    break
+  fi
+  # A skipped condition is a success to systemd; say why and try again shortly.
+  journalctl -u hamcomp-discovery.service -n 3 -o cat --no-pager | grep -E "gate: skipped" | tail -n 1 || true
+  printf 'tick was skipped by the gate (attempt %s/%s); waiting %ss\n' "$attempt" "$wait_attempts" "$wait_seconds"
+  sleep "$wait_seconds"
+done
+$accepted || {
+  rm -f -- "$marker"
+  die "the attended tick never ran (gate kept skipping); marker removed"
+}
 
-printf '\nAccepted. Set helix.hamcomp.discovery.timer.enable = true and rebuild to schedule ticks.\n'
+printf '\nAccepted: the qualification marker is installed for this closure.\n'
 printf 'Stop at any time: sudo touch %s   (or systemctl stop/disable the timer).\n' "$freeze"
