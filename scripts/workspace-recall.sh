@@ -28,7 +28,7 @@ remove_units() {
 # Remove only our action IDs, never an arbitrary binding.
 clear_shortcuts() {
   local action
-  for action in HelixDesktopPrimeRecall HelixDesktopPrimePlane; do
+  for action in HelixDesktopPrimeRecall HelixDesktopPrimePlane HelixNamedPlaneGaze; do
     busctl --user call org.kde.kglobalaccel /kglobalaccel \
       org.kde.KGlobalAccel unregister ss kwin "$action" >/dev/null
   done
@@ -83,8 +83,16 @@ elif [[ $state != 'b false' ]]; then
 fi
 clear_shortcuts
 remove_units
+# Optional local composition. Validate before embedding data in KWin code.
+gaze_file=${HELIX_GAZE_LAYOUT:-${XDG_CONFIG_HOME:-$HOME/.config}/helix/gaze.json}
+gaze_json=""
+if [[ -f $gaze_file ]]; then
+  gaze_json=$(jq -ce 'if type=="object" and (.topInset|type=="number" and .>=0 and .<=100 and floor==.) and (.slots|type=="array" and length==4 and all(.[]; type=="object" and (.app|type=="string" and length>0) and (((.caption // "")|type=="string") and ((.resourceName // "")|type=="string")) and (((.caption // "")|length>0) or ((.resourceName // "")|length>0)))) then {topInset, slots:[.slots[]|{app,caption,resourceName}]} else error("invalid Gaze layout") end' "$gaze_file")
+fi
 # Fail closed on any conflict or unsupported registry query.
-for key in 0x01000008 0x01000026; do
+shortcut_keys=(0x01000008 0x01000026)
+if [[ -n $gaze_json ]]; then shortcut_keys+=(0x01000039); fi
+for key in "${shortcut_keys[@]}"; do
   if [[ $(busctl --user call org.kde.kglobalaccel /kglobalaccel \
     org.kde.KGlobalAccel globalShortcutAvailable '(ai)s' \
     4 "$((key | 0x10000000))" 0 0 0 "") != 'b true' ]]; then
@@ -165,9 +173,13 @@ for key in "${keys[@]}"; do
   } > "$runtime/helix-prime-preview-$key.service"
 done
 systemctl --user daemon-reload
-if [[ $login == true ]]; then
+if [[ $login == true || -n $gaze_json ]]; then
   generated_script=$(mktemp "$XDG_RUNTIME_DIR/helix-prime-login.XXXXXX.js")
-  { printf 'const desktopPrimeLogin = true;\n'; cat "$source_script"; } > "$generated_script"
+  {
+    if [[ $login == true ]]; then printf 'const desktopPrimeLogin = true;\n'; fi
+    if [[ -n $gaze_json ]]; then printf 'const helixGazeConfig = %s;\n' "$gaze_json"; fi
+    cat "$source_script"
+  } > "$generated_script"
   source_script=$generated_script
 fi
 reply=$("${dbus[@]}" loadScript ss "$source_script" "$tag")
@@ -179,3 +191,4 @@ loaded=true
 busctl --user call org.kde.KWin "/Scripting/Script${BASH_REMATCH[1]}" org.kde.kwin.Script run
 success=true
 printf 'Desktop Prime loaded. Meta+Pause: recall; Meta+ScrollLock: Plane mode.\n'
+if [[ -n $gaze_json ]]; then printf 'Gaze configured. Meta+F10: switch Prime / Gaze.\n'; fi
