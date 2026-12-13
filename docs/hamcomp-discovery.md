@@ -190,3 +190,11 @@ same idle gate while the backlog is worked through (about 6 GitHub requests per
 tick against the 60/hour unauthenticated limit); return the timer to six hours
 once the first pass completes. Worst case per tick is about eight minutes, so
 the unit allows 600 s.
+
+Research is two-stage: projects whose README does not identify the game get
+one deeper pass (repository metadata and the upstream project's README, found
+from the GitHub fork parent or the single project the description links to),
+adding the `/repos/<owner>/<repo>` URL shape (still api.github.com, no query, no
+redirects). The same call extracts maturity stage and player-supplied asset
+requirements only when a literal quote supports them. Worst case is about three
+requests per project, 12 per tick, 36 per hour against the 60 per hour limit.

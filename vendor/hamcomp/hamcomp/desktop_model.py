@@ -19,7 +19,7 @@ import tempfile
 from . import evidence, game, manifest, publish, research
 from .storage import checked_state, storage_check
 
-REPO = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
+REPO = re.compile(r"(?!\.{1,2}(?:/|$))[A-Za-z0-9_.-]{1,100}/(?!\.{1,2}(?:/|$))[A-Za-z0-9_.-]{1,100}")
 MAX_FILE = 2 * 1024 * 1024
 MAX_REQUEST = 100
 ARCADE = re.compile(r"\b(?:mame|hamcade|arcade roms?|arcade sets?)\b", re.I)
@@ -37,6 +37,7 @@ class Entry:
     score: int | None = None
     review_source: str = ""
     assets: str = "Not checked"
+    maturity: str = "Unknown"
     status: str = "Unreviewed"
     note: str = ""
 
@@ -136,6 +137,31 @@ def _date(value):
         return None
 
 
+def _assets_label(assets):
+    """Asset requirement exactly as the project's own text states it, else unknown."""
+    if not isinstance(assets, dict):
+        return "Not checked"
+    if assets.get("rom_required") == "yes":
+        detail = assets.get("detail") if isinstance(assets.get("detail"), str) else ""
+        return ("Needs your ROM: " + detail.strip()[:80]) if detail.strip() else "Needs your ROM"
+    if assets.get("rom_required") == "no":
+        return "No ROM needed"
+    return "Not checked"
+
+
+def _maturity_label(maturity, pushed):
+    """Claimed stage (grounded in the README) plus upstream activity from dates."""
+    stage = maturity.get("stage") if isinstance(maturity, dict) else None
+    if stage not in ("playable", "beta", "in-progress", "early"):
+        return "Unknown"
+    when = _date(pushed) if isinstance(pushed, str) else None
+    if when is None:
+        return stage.capitalize()
+    days = (datetime.now(timezone.utc).timestamp() - when) / 86400
+    activity = "active" if days <= 365 else "quiet" if days <= 730 else "inactive"
+    return f"{stage.capitalize()} · {activity}"
+
+
 def sorted_entries(entries, order="Popularity", ready_only=False, query=""):
     rows = [r for r in entries if (not ready_only or r.assets == "Ready to compile")
             and query.casefold() in (r.name + " " + r.repo + " " + r.platform).casefold()]
@@ -197,12 +223,17 @@ def snapshot(paths) -> Snapshot:
                 if identity.get("kind") not in research.PLAYABLE:
                     continue
                 if not all(isinstance(identity.get(k), str) and identity[k].strip()
-                           for k in ("title", "platform", "summary", "quote", "readme_sha256")):
+                           for k in ("title", "platform", "summary", "quote")) \
+                        or not (identity.get("evidence_sha256") or identity.get("readme_sha256")):
                     pending_research += 1
                     continue
                 if ARCADE.search(identity["platform"] + " " + identity["title"]):
                     continue
                 note = identity["summary"] + "\nEvidence: " + identity["quote"]
+                for label, key in (("Maturity", "maturity"), ("Assets", "assets")):
+                    extra = identity.get(key)
+                    if isinstance(extra, dict) and isinstance(extra.get("quote"), str):
+                        note += f"\n{label} evidence: " + extra["quote"]
             title = m.name if m else identity["title"]
             score, review_source = _review(reviews, key)
             stars = _number(raw.get("stars"))
@@ -210,6 +241,10 @@ def snapshot(paths) -> Snapshot:
                 hit = re.search(r"\[stars (\d+)\]$", note)
                 stars = int(hit.group(1)) if hit else None
             status, assets = "Research complete" if not m else "Unreviewed", "Not checked"
+            maturity = "Unknown"
+            if not m:
+                assets = _assets_label(identity.get("assets"))
+                maturity = _maturity_label(identity.get("maturity"), raw.get("updated_at"))
             if m and m.id in game.RECIPES:
                 status = "Supported recipe"
                 if storage_ready:
@@ -245,7 +280,8 @@ def snapshot(paths) -> Snapshot:
                         game_id=m.id if m else "", stars=stars,
                         updated=str(raw.get("updated_at") or ""),
                         seen=str(raw.get("seen") or ""), score=score,
-                        review_source=review_source, assets=assets, status=status, note=note)
+                        review_source=review_source, assets=assets, maturity=maturity,
+                        status=status, note=note)
             if status in ("Installed", "Ready to test"):
                 library.append(row)
             else:
