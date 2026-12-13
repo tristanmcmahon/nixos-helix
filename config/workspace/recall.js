@@ -88,6 +88,8 @@ const panelInset = typeof helixPanelInset === "undefined" ? 0 : helixPanelInset;
 // An optional, locally commissioned named composition. No virtual desktops.
 const gazeConfig = typeof helixGazeConfig === "undefined" ? null : helixGazeConfig;
 const gazeSlots = gazeConfig ? gazeConfig.slots : [];
+const gamesConfig = typeof helixGamesConfig === "undefined" ? null : helixGamesConfig;
+let gamesSnapshot = null;
 let activePlane = "Prime";
 let gazeSnapshot = null;
 let plane = false;
@@ -246,6 +248,7 @@ function finishRecall() {
 function recall() {
     if (busy || !context()) return;
     if (activePlane === "Gaze" && !leaveGaze()) return;
+    if (activePlane === "Games" && !leaveGames()) return;
     settle.stop();
     restoreBorders();
     plane = false;
@@ -427,13 +430,138 @@ gazeVerify.timeout.connect(function() {
 });
 function toggleGaze() {
     if (activePlane==="Gaze") leaveGaze();
-    else enterGaze();
+    else {
+        if (activePlane==="Games" && !leaveGames()) return;
+        enterGaze();
+    }
+}
+
+// Games substitutes the left stack only. Right-hand windows, panel and
+// shell are not members of this transition, even if manually rearranged.
+function enterGames() {
+    const ctx=context();
+    if (!ctx || busy || activePlane!=="Prime" || !gamesConfig ||
+        workspace.currentDesktop!==ctx.desktop) return false;
+    if (workspace.windowList().some(w=>onCanonical(w,ctx)&&!w.minimized&&w.fullScreen)) {
+        console.warn("HELIX_PLANES: fullscreen window; Games refused");
+        return false;
+    }
+    const left=layout.filter(s=>s.name==="steam"||s.name==="heroic"||s.name==="firefox");
+    const chosen=[];
+    for (const spec of left) {
+        const found=matches(spec);
+        if (found.length!==1 || !onCanonical(found[0],ctx)) {
+            console.warn("HELIX_PLANES: Games requires unique "+spec.name);
+            return false;
+        }
+        chosen.push({w:found[0],name:spec.name});
+    }
+    const arcade=workspace.windowList().filter(w=>gazeIdentity(w,gamesConfig.hamcade));
+    if (arcade.length!==1 || !onCanonical(arcade[0],ctx) ||
+        chosen.some(s=>s.w===arcade[0]) || gazeOwns(arcade[0])) {
+        console.warn("HELIX_PLANES: Games requires unique windowed hamCade");
+        return false;
+    }
+    chosen.push({w:arcade[0],name:"hamcade"});
+    if (chosen.some(s=>s.w.minimizeable===false || s.w.fullScreen ||
+        (s.name!=="firefox" && (!s.w.moveable || !s.w.resizeable ||
+            s.w.maximizeMode!==0 || s.w.tile)))) {
+        console.warn("HELIX_PLANES: constrained Games window");
+        return false;
+    }
+    settle.stop();
+    verify.stop();
+    const snap={focus:workspace.activeWindow,windows:chosen.map(s=>({
+        w:s.w,name:s.name,rect:geometryOf(s.w),border:s.w.noBorder,minimized:s.w.minimized}))};
+    try {
+        chosen.find(s=>s.name==="firefox").w.minimized=true;
+        const rect=targetRect(layout.find(s=>s.name==="firefox"),ctx);
+        for (const name of ["hamcade","heroic","steam"]) {
+            const w=chosen.find(s=>s.name===name).w;
+            w.noBorder=true;
+            w.frameGeometry={...rect};
+            w.minimized=false;
+            workspace.raiseWindow(w);
+        }
+        workspace.activeWindow=chosen.find(s=>s.name==="steam").w;
+        gamesSnapshot=snap;
+        activePlane="Games";
+        gamesVerify.start();
+        console.warn("HELIX_PLANES: Games");
+        return true;
+    } catch(e) {
+        restoreGames(snap);
+        console.warn("HELIX_PLANES: Games transition failed: "+e);
+        return false;
+    }
+}
+function restoreGames(snap) {
+    const live=workspace.windowList();
+    for (const s of snap.windows) {
+        if (!live.includes(s.w)) continue;
+        // Firefox was only minimized, not geometrically changed.
+        if (s.name!=="firefox") {
+            s.w.noBorder=s.border;
+            s.w.frameGeometry=s.rect;
+        }
+        s.w.minimized=s.minimized;
+    }
+    if (snap.focus && live.includes(snap.focus) && !snap.focus.minimized) {
+        workspace.raiseWindow(snap.focus);
+        workspace.activeWindow=snap.focus;
+    }
+}
+function leaveGames() {
+    const ctx=context();
+    if (!ctx || !gamesSnapshot || activePlane!=="Games" ||
+        workspace.currentDesktop!==ctx.desktop ||
+        workspace.windowList().some(w=>onCanonical(w,ctx)&&!w.minimized&&w.fullScreen))
+        return false;
+    gamesVerify.stop();
+    try {
+        restoreGames(gamesSnapshot);
+        gamesSnapshot=null;
+        activePlane="Prime";
+        console.warn("HELIX_PLANES: Prime");
+        return true;
+    } catch(e) {
+        console.warn("HELIX_PLANES: Games return failed: "+e);
+        return false;
+    }
+}
+const gamesVerify=new QTimer();
+gamesVerify.singleShot=true;
+gamesVerify.interval=800;
+gamesVerify.timeout.connect(function() {
+    const ctx=context();
+    if (!ctx || activePlane!=="Games" || !gamesSnapshot) return;
+    const live=workspace.windowList();
+    const expected=targetRect(layout.find(s=>s.name==="firefox"),ctx);
+    const ok=gamesSnapshot.windows.every(s=>{
+        if (!live.includes(s.w)) return false;
+        if (s.name==="firefox") return s.w.minimized;
+        if (s.w.minimized || !s.w.noBorder) return false;
+        const actual=geometryOf(s.w);
+        return Object.keys(expected).every(k=>Math.abs(actual[k]-expected[k])<0.51);
+    });
+    if (!ok) {
+        console.warn("HELIX_PLANES: Games geometry failed; restoring Prime");
+        leaveGames();
+    }
+});
+function toggleGames() {
+    if (activePlane==="Games") leaveGames();
+    else {
+        if (activePlane==="Gaze" && !leaveGaze()) return;
+        enterGames();
+    }
 }
 
 // Shell loader checks the actual global shortcut registry before loading.
 registerShortcut("HelixDesktopPrimeRecall", "Helix Desktop Prime Recall", "Meta+Num+1", recall);
 registerShortcut("HelixDesktopPrimePlane", "Helix Desktop Prime Plane Mode", "Meta+Num+0", togglePlane);
 if (gazeConfig) registerShortcut("HelixNamedPlaneGaze", "Helix Named Plane: Prime / Gaze", "Meta+F10", toggleGaze);
+if (gamesConfig) registerShortcut("HelixNamedPlaneGames", "Helix Named Plane: Prime / Games", "Meta+F11", toggleGames);
 
 // The packaged login loader opts in to a single initial recall. Manual
 // preview loads never launch anything until the operator presses the key.
