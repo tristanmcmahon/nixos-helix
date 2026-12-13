@@ -64,8 +64,8 @@ class Window(QMainWindow):
         self.sort.currentTextChanged.connect(self.render)
         filters.addWidget(self.sort)
         dl.addLayout(filters)
-        self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["", "Game", "Assets", "GitHub stars",
+        self.table = QTableWidget(0, 8)
+        self.table.setHorizontalHeaderLabels(["", "Game", "Assets", "Maturity", "GitHub stars",
                                               "Updated", "Metascore", "Status"])
         self.table.verticalHeader().hide()
         self.table.setAlternatingRowColors(True)
@@ -192,7 +192,7 @@ class Window(QMainWindow):
                 check.setCheckState(Qt.CheckState.Checked if row.repo in self.selected
                                     else Qt.CheckState.Unchecked)
                 self.table.setItem(i, 0, check)
-                values = [row.name + (" · " + row.platform if row.platform else ""), row.assets, str(row.stars) if row.stars is not None else "—",
+                values = [row.name + (" · " + row.platform if row.platform else ""), row.assets, row.maturity, str(row.stars) if row.stars is not None else "—",
                           row.updated[:10] or "—", str(row.score) if row.score is not None else "—",
                           row.status]
                 for j, value in enumerate(values, 1):

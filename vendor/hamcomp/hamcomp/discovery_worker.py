@@ -25,7 +25,7 @@ from .local_advice import advise
 from . import research
 
 TOPICS = github.DEFAULT_TOPICS
-REPO = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
+REPO = re.compile(r"(?!\.{1,2}(?:/|$))[A-Za-z0-9_.-]{1,100}/(?!\.{1,2}(?:/|$))[A-Za-z0-9_.-]{1,100}")
 MAX_RESPONSE = 1024 * 1024
 MAX_CANDIDATES = 500
 MAX_STATE = 2 * 1024 * 1024
@@ -48,7 +48,7 @@ def fetch_public(url: str, headers: dict[str, str]) -> bytes:
     if (parsed.scheme != "https" or parsed.netloc != "api.github.com"
             or parsed.fragment or not (
                 parsed.path == "/search/repositories" or
-                (re.fullmatch(r"/repos/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/readme", parsed.path)
+                (re.fullmatch(r"/repos/" + REPO.pattern + r"(/readme)?", parsed.path)
                  and not parsed.query))):
         raise WorkerError("unexpected discovery URL")
     # Never inherit tokens, proxies or redirects.
@@ -142,21 +142,33 @@ def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, 
                 item["advice"] = {"model": result.model, "disposition": result.disposition,
                                   "reason": result.reason}
     if researcher is not None:
-        pending = sorted((v for v in entries.values()
-                          if "research" not in v and v.get("research_attempts", 0) < 2),
+        def needs_research(v):
+            if v.get("research_attempts", 0) >= 2:
+                return False
+            found = v.get("research")
+            # Ambiguity gets one deeper pass with more evidence, never a guess.
+            return found is None or (found.get("kind") == "unknown" and not found.get("deep"))
+        pending = sorted((v for v in entries.values() if needs_research(v)),
                          key=lambda v: (v.get("research_attempts", 0),
                                         -(v.get("stars") or 0), v["repo"].lower()))
         for item in pending[:MAX_RESEARCH]:
+            deep = item.get("research_attempts", 0) >= 1 or item.get("research") is not None
             try:
-                source, digest = research.readme(item["repo"], fetch)
-                # Repository name and description are public metadata evidence too;
-                # a README that never spells the game out often relies on them.
-                context = f"Repository: {item['repo']}\nDescription: {item.get('note', '')}\n\nREADME:\n"
-                result = researcher(item["repo"], context + source)
+                if deep:
+                    source, digest = research.depth_evidence(item["repo"], fetch)
+                else:
+                    source, digest = research.readme(item["repo"], fetch)
+                    # Repository name and description are public metadata evidence too;
+                    # a README that never spells the game out often relies on them.
+                    source = (f"Repository: {item['repo']}\nDescription: {item.get('note', '')}"
+                              f"\n\nREADME:\n" + source)
+                result = researcher(item["repo"], source)
                 item["research_attempts"] = item.get("research_attempts", 0) + 1
                 if result:
-                    item["research"] = {**result, "readme_sha256": digest,
+                    item["research"] = {**result, "evidence_sha256": digest, "deep": deep,
                                         "source": item["url"], "researched_at": timestamp}
+                elif deep and item.get("research"):
+                    item["research"]["deep"] = True
             except (OSError, ValueError, KeyError, TypeError):
                 item["research_attempts"] = item.get("research_attempts", 0) + 1
             # Checkpoint each investigation even if the service times out later.
