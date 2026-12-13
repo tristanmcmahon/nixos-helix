@@ -25,6 +25,7 @@ in
 assert config.helix.hamcomp.discovery.enable;
 assert config.helix.hamcomp.discovery.inference.enable;
 assert config.helix.hamcomp.discovery.timer.enable;
+assert config.helix.hamcomp.discovery.bloodborne.enable;
 assert builtins.hasAttr "hamcomp-discovery" config.systemd.services;
 assert builtins.hasAttr "hamcomp-discovery" config.systemd.timers;
 assert config.users.users.hamcomp-discovery.uid == hc.uid;
@@ -60,6 +61,7 @@ assert lib.hasPrefix "+" service.ExecCondition;
 assert lib.hasInfix "hamcomp-discovery-gate" service.ExecCondition;
 assert lib.hasInfix "discovery-inference" service.ExecCondition;
 assert service.SuccessExitStatus == 2;
+assert builtins.any (lib.hasInfix "hamcomp.bloodborne") (asList service.ExecStartPost);
 assert builtins.elem "hamcomp-discovery-egress.service"
   enabled.systemd.services.hamcomp-discovery.requires;
 # Credentials and marker live outside the store and the worker's reach.

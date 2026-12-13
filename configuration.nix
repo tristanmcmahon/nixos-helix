@@ -93,6 +93,7 @@ in
         enable = true;
         inference.enable = true;
         timer.enable = true;
+        bloodborne.enable = true;
       };
     };
 
