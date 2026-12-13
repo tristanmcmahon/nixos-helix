@@ -12,10 +12,11 @@ const workspace={screens:[output],desktops:[desktop],currentDesktop:desktop,wind
 const registerShortcut=(id,caption,key,cb)=>{actions[id]=cb};
 const callDBus=()=>{};
 const helixPanelInset=40;
+const helixGamesConfig={hamcade:{app:"arcade",resourceName:"hamcade"}};
 const helixGazeConfig={slots:Array.from({length:4},(_,i)=>({app:"monitor"+i,resourceName:"slot"+i}))};
 function makeWindow(app,resourceName,rect,minimized=false) {return {normalWindow:true,resourceClass:app,resourceName,caption:"",output,desktops:[desktop],onAllDesktops:false,moveable:true,resizeable:true,minimizeable:true,maximizeMode:0,tile:null,fullScreen:false,noBorder:false,frameGeometry:rect,minimized};}
 const code=fs.readFileSync(path.join(__dirname,"../config/workspace/recall.js"),"utf8");
-const ctx=vm.createContext({workspace,QTimer,registerShortcut,callDBus,console,helixPanelInset,helixGazeConfig,makeWindow,windows,desktop,assert});
+const ctx=vm.createContext({workspace,QTimer,registerShortcut,callDBus,console,helixPanelInset,helixGazeConfig,helixGamesConfig,makeWindow,windows,desktop,assert});
 vm.runInContext(code,ctx);
 vm.runInContext(`
 for(const spec of layout) windows.push(makeWindow(spec.app,"",{x:spec.x,y:spec.y,width:spec.width,height:spec.height},spec.minimized));
@@ -35,5 +36,16 @@ assert.ok(gaze.every(w=>w.minimized&&!w.noBorder&&w.frameGeometry.width===200),"
 foreign.fullScreen=true;assert.ok(!enterGaze(),"fullscreen guard");foreign.fullScreen=false;
 windows.push(makeWindow("monitor0","slot0",{x:0,y:0,width:20,height:20},true));assert.ok(!enterGaze(),"ambiguous identity guard");windows.pop();
 enterGaze();gaze[0].frameGeometry.x=3;gazeVerify.callback();assert.equal(activePlane,"Prime","geometry mismatch restores Prime");
+const arcade=makeWindow("arcade","hamcade",{x:30,y:50,width:500,height:500},true);windows.push(arcade);
+const right=prime.slice(3).map(w=>({w,state:JSON.stringify([w.frameGeometry,w.minimized,w.noBorder])}));
+assert.ok(enterGames(),"enter Games");
+assert.ok(prime[2].minimized && !prime[0].minimized && !prime[1].minimized && !arcade.minimized,"left gaming stack");
+assert.ok(right.every(s=>JSON.stringify([s.w.frameGeometry,s.w.minimized,s.w.noBorder])===s.state),"right side unchanged");
+assert.equal(workspace.activeWindow,prime[1],"Steam initially raised");
+assert.ok(leaveGames(),"return from Games");
+assert.ok(!prime[2].minimized && arcade.minimized && arcade.frameGeometry.width===500,"restore left state");
+assert.ok(right.every(s=>JSON.stringify([s.w.frameGeometry,s.w.minimized,s.w.noBorder])===s.state),"right side still unchanged");
+foreign.fullScreen=true;assert.ok(!enterGames(),"Games fullscreen guard");foreign.fullScreen=false;
+assert.ok(enterGames());toggleGaze();assert.equal(activePlane,"Gaze","Games to Gaze via Prime");leaveGaze();
 `,ctx);
-console.log("12 named Plane fixture checks passed");
+console.log("21 named Plane fixture checks passed");

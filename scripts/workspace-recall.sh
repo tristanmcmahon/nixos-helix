@@ -28,7 +28,7 @@ remove_units() {
 # Remove only our action IDs, never an arbitrary binding.
 clear_shortcuts() {
   local action
-  for action in HelixDesktopPrimeRecall HelixDesktopPrimePlane HelixNamedPlaneGaze; do
+  for action in HelixDesktopPrimeRecall HelixDesktopPrimePlane HelixNamedPlaneGaze HelixNamedPlaneGames; do
     busctl --user call org.kde.kglobalaccel /kglobalaccel \
       org.kde.KGlobalAccel unregister ss kwin "$action" >/dev/null
   done
@@ -94,9 +94,16 @@ gaze_json=""
 if [[ -f $gaze_file && -n $panel_inset ]]; then
   gaze_json=$(jq -ce 'if type=="object" and (.slots|type=="array" and length==4 and all(.[]; type=="object" and (.app|type=="string" and length>0) and (((.caption // "")|type=="string") and ((.resourceName // "")|type=="string")) and (((.caption // "")|length>0) or ((.resourceName // "")|length>0)))) then {slots:[.slots[]|{app,caption,resourceName}]} else error("invalid Gaze layout") end' "$gaze_file")
 fi
+# Games is an optional exact local binding to the hamCade ES-DE frontend.
+games_file=${HELIX_GAMES_LAYOUT:-${XDG_CONFIG_HOME:-$HOME/.config}/helix/games.json}
+games_json=""
+if [[ -f $games_file && -n $panel_inset ]]; then
+  games_json=$(jq -ce 'if type=="object" and (.hamcade|type=="object" and (.app|type=="string" and length>0) and (((.caption // "")|type=="string") and ((.resourceName // "")|type=="string")) and (((.caption // "")|length>0) or ((.resourceName // "")|length>0))) then {hamcade:(.hamcade|{app,caption,resourceName})} else error("invalid Games layout") end' "$games_file")
+fi
 # Fail closed on any conflict or unsupported registry query.
 shortcut_keys=(0x01000008 0x01000026)
 if [[ -n $gaze_json ]]; then shortcut_keys+=(0x01000039); fi
+if [[ -n $games_json ]]; then shortcut_keys+=(0x0100003a); fi
 for key in "${shortcut_keys[@]}"; do
   if [[ $(busctl --user call org.kde.kglobalaccel /kglobalaccel \
     org.kde.KGlobalAccel globalShortcutAvailable '(ai)s' \
@@ -178,12 +185,13 @@ for key in "${keys[@]}"; do
   } > "$runtime/helix-prime-preview-$key.service"
 done
 systemctl --user daemon-reload
-if [[ $login == true || -n $gaze_json || -n $panel_inset ]]; then
+if [[ $login == true || -n $gaze_json || -n $panel_inset || -n $games_json ]]; then
   generated_script=$(mktemp "$XDG_RUNTIME_DIR/helix-prime-login.XXXXXX.js")
   {
     if [[ $login == true ]]; then printf 'const desktopPrimeLogin = true;\n'; fi
     if [[ -n $panel_inset ]]; then printf 'const helixPanelInset = %s;\n' "$panel_inset"; fi
     if [[ -n $gaze_json ]]; then printf 'const helixGazeConfig = %s;\n' "$gaze_json"; fi
+    if [[ -n $games_json ]]; then printf 'const helixGamesConfig = %s;\n' "$games_json"; fi
     cat "$source_script"
   } > "$generated_script"
   source_script=$generated_script
@@ -198,3 +206,5 @@ busctl --user call org.kde.KWin "/Scripting/Script${BASH_REMATCH[1]}" org.kde.kw
 success=true
 printf 'Desktop Prime loaded. Meta+Pause: recall; Meta+ScrollLock: Plane mode.\n'
 if [[ -n $gaze_json ]]; then printf 'Gaze configured. Meta+F10: switch Prime / Gaze.\n'; fi
+
+if [[ -n $games_json ]]; then printf 'Games configured. Meta+F11: switch Prime / Games.\n'; fi

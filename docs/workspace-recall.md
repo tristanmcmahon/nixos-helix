@@ -153,3 +153,24 @@ This is an unqualified candidate: physical window identity, stacking,
 panel reservation, fullscreen behavior, actual monitoring content and
 return-state preservation need attended verification before merge. No
 claim is made that the existing panel has already been commissioned.
+
+## Games Plane
+
+Games is a left-region substitution of Prime. Steam, Heroic and hamCade
+share the existing overlapping left rectangle; Steam is initially raised.
+Firefox is temporarily minimized, while Ghostty, hamTunes, Signal, Google Chat,
+the permanent panel and hamShell are untouched. No new desktop or Activity.
+The existing hamCade launcher (`hamcade launch`, desktop entry hamcade.desktop)
+starts ES-DE. Establish its supported windowed configuration locally; do not
+force fullscreen or rewrite its emulator settings. Open the three launchers
+and Firefox, then capture exact identity with workspace-capture.sh --all.
+Configure ~/.config/helix/games.json as an object with a hamcade field holding
+app and at least one of caption or resourceName (exact captured values).
+Games is enabled only after panel reservation is accepted. Meta+F11 toggles
+Games; Meta+F10 switches to Gaze through Prime. Meta+Pause recalls Prime.
+The candidate does not launch missing windows automatically; it refuses
+ambiguous identities, fullscreen or constrained launchers. It snapshots
+only the four left windows, preserves their sessions and restores their
+geometry, border and minimized state on exit. A fullscreen game must be
+exited before switching; no game process is killed. Verify actual ES-DE
+windowed behavior and launcher stacking on Helix before acceptance.
