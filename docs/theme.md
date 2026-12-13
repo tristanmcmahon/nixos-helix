@@ -56,7 +56,7 @@ Helix style has no `colors` file, so the panel, popups and tooltips take the act
 highlight colours (warm graphite under Oxide, and so on); a static check requires that it stays that way. It also quiets
 the task-button chrome: no tiles at all; state is a 2 px line on the panel's top edge (muted focus colour for the focused window,
 a much dimmer neutral line for running ones, nothing for launchers that are not running). It overrides only `widgets/tasks`; everything else falls
-back to Plasma's default style. Breeze also remains the icon, cursor, widget,
+back to Plasma's default style, except `widgets/panel-background`, which is regenerated with square corners, a solid fill and no shadow so the panel meets adjacent windows in a clean edge (every margin and size hint is untouched, so geometry does not change). Breeze also remains the icon, cursor, widget,
 and KWin decoration family. Active windows gain the selected theme's restrained
 blend/focus cue, inactive windows recede, and Breeze uses a small border with
 conservative outline and shadow settings. The existing Plasma panel layout

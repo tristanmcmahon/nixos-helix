@@ -105,6 +105,7 @@ helix_style=$system_closure/sw/share/plasma/desktoptheme/helix
 [[ -r $helix_style/metadata.json && -r $helix_style/widgets/tasks.svg ]]
 grep -qF '"Id": "helix"' "$helix_style/metadata.json"
 [[ ! -e $helix_style/colors ]]
+[[ -r $helix_style/widgets/panel-background.svg ]]
 # The login theme script also enforces Plasma's performance baseline every
 # login: no compositor eye-candy, no splash, tearing allowed for fullscreen
 # games, and Baloo's file indexer disabled.
