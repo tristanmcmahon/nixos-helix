@@ -4,7 +4,7 @@ Opacity=1
 Wallpaper=
 
 [Background]
-Color=11,13,12
+Color=@background:rgb@
 
 [BackgroundIntense]
 Color=@surface:rgb@
@@ -16,7 +16,7 @@ Color=228,232,229
 Color=241,244,242
 
 [Color0]
-Color=11,13,12
+Color=@background:rgb@
 [Color0Intense]
 Color=126,137,129
 [Color1]
