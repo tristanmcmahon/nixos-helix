@@ -48,4 +48,4 @@ assert.ok(right.every(s=>JSON.stringify([s.w.frameGeometry,s.w.minimized,s.w.noB
 foreign.fullScreen=true;assert.ok(!enterGames(),"Games fullscreen guard");foreign.fullScreen=false;
 assert.ok(enterGames());toggleGaze();assert.equal(activePlane,"Gaze","Games to Gaze via Prime");leaveGaze();
 `,ctx);
-console.log("21 named Plane fixture checks passed");
+console.log("22 named Plane fixture checks passed");
