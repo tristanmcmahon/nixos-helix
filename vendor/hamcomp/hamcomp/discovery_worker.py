@@ -134,6 +134,34 @@ def save_state(directory: Path, data: dict) -> None:
         tmp.unlink(missing_ok=True)
 
 
+RESEARCH_TTL_DAYS = 30
+
+
+def _stale(identity, now: str) -> bool:
+    """True once an identity is older than the TTL (unparseable dates count as stale)."""
+    if not isinstance(identity, dict):
+        return False
+    try:
+        age = (datetime.fromisoformat(now) - datetime.fromisoformat(identity["researched_at"])).days
+    except (KeyError, TypeError, ValueError):
+        return True
+    return age >= RESEARCH_TTL_DAYS
+
+
+def ensure_metadata(item: dict, fetch) -> None:
+    """Fill creation date, forks and stars for entries the search did not return, so
+    provenance screening never runs blind. One public API call, only when missing."""
+    if item.get("created_at") and item.get("forks") is not None:
+        return
+    meta = json.loads(fetch("https://api.github.com/repos/" + item["repo"], {}))
+    if isinstance(meta, dict):
+        item["created_at"] = meta.get("created_at") or item.get("created_at", "")
+        if isinstance(meta.get("forks_count"), int):
+            item["forks"] = meta["forks_count"]
+        if isinstance(meta.get("stargazers_count"), int):
+            item["stars"] = meta["stargazers_count"]
+
+
 def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, reviewer=None,
          now=None) -> dict:
     """One bounded tick. Injected fetch/adviser are for offline fixture tests."""
@@ -155,9 +183,13 @@ def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, 
         if existing.get("note") != note:
             existing.pop("advice", None)
             existing.pop("attempts", None)
-        if item.updated_at and existing.get("updated_at") != item.updated_at:
+        # A push is not a reason to forget what a project is: these repositories are pushed
+        # almost daily, which would re-research the same few forever and starve the rest.
+        # Research expires on age instead.
+        if _stale(existing.get("research"), timestamp):
             existing.pop("research", None)
             existing.pop("research_attempts", None)
+            existing.pop("review", None)
         entries[key] = {**existing, "repo": item.repo, "note": note,
                         "url": "https://github.com/" + item.repo, "seen": timestamp,
                         "stars": item.stars, "updated_at": item.updated_at,
@@ -190,6 +222,7 @@ def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, 
                     source, digest = research.depth_evidence(item["repo"], fetch)
                 else:
                     source, digest = research.readme(item["repo"], fetch)
+                    ensure_metadata(item, fetch)
                     item["provenance"] = provenance.screen(
                         item["repo"], stars=item.get("stars"), forks=item.get("forks"),
                         created_at=item.get("created_at", ""), readme=source)
@@ -220,6 +253,7 @@ def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, 
     for item in unscreened[:2]:
         try:
             text, _ = research.readme(item["repo"], fetch)
+            ensure_metadata(item, fetch)
             item["provenance"] = provenance.screen(
                 item["repo"], stars=item.get("stars"), forks=item.get("forks"),
                 created_at=item.get("created_at", ""), readme=text)
