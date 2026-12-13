@@ -1,0 +1,9 @@
+# Firefox Appearance Authority — candidate
+
+Approved visual baseline: native Firefox theme colors from the Helix palette contract; no chrome CSS, layout changes, site access or content scripts. The six normal palettes preserve the accepted mapping. Hot Dog Stand uses dark foregrounds on bright surfaces for legibility (manual inspection required).
+
+The extension requests only theme and nativeMessaging. A browser-owned Python host reads only the published palette file (bounded size, known roles and hex colors); it accepts no commands, opens no network sockets, and watches atomic pointer replacement with inotify. It exits on browser pipe closure. The browser reconnects after a host disconnect. Existing 1Password/Dark Reader policy is unchanged.
+
+Preview: run scripts/firefox-theme-preview.sh from a clean isolated candidate checkout. Remove the old static temporary add-on; load the printed manifest in about:debugging. Switch Fern, Rosewood, Hot Dog Stand, then restore the prior palette. Verify no browser restart, readable tabs/toolbar/popup, and no changes to site content injection or security controls. Private windows are not part of this acceptance. Remove the temporary extension to return to default; remove the exact preview manifest and preview directory to uninstall (only if they are still preview-owned).
+
+Permanent installation is gated on Mozilla signing of the exact extension. Submit the manifest and background.js as an unlisted extension, obtain signed XPI, pin its hash and configure Firefox's local ExtensionSettings policy and nativeMessagingHosts package. Do not weaken signature requirements. Do not install an unsigned extension through policy. No production browser config changes in this candidate. Integrate adapter presence and truthful live status in helix-theme --check after signing and physical qualification; no current claim of Firefox rendering verification.
