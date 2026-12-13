@@ -34,7 +34,9 @@ let
     else
       null;
 in
-assert lib.assertMsg (signed == builtins.pathExists hashFile) "Firefox signed XPI and hash must be supplied together";
+assert lib.assertMsg (
+  signed == builtins.pathExists hashFile
+) "Firefox signed XPI and hash must be supplied together";
 {
   inherit host signed xpi;
 }
