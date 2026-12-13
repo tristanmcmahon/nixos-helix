@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = ROOT / "config/theme/firefox/host.py"
@@ -24,6 +25,31 @@ def palette(name, color):
     return {"schemaVersion": 1, "id": name, "colors": colors}
 
 class Tests(unittest.TestCase):
+    def test_xpi_payload(self):
+        source = HOST.parent
+        verify_spec = importlib.util.spec_from_file_location("verify_xpi", source / "verify-xpi.py")
+        verifier = importlib.util.module_from_spec(verify_spec)
+        verify_spec.loader.exec_module(verifier)
+        with tempfile.TemporaryDirectory() as tmp:
+            xpi = Path(tmp) / "test.xpi"
+            def write(extra=None):
+                with zipfile.ZipFile(xpi, "w") as archive:
+                    for name in ("manifest.json", "background.js"):
+                        archive.writestr(name, (source / name).read_bytes())
+                    archive.writestr("META-INF/test.sig", "fixture only")
+                    if extra:
+                        archive.writestr(extra, "not allowed")
+            write()
+            verifier.verify(xpi, source)
+            write("extra.js")
+            with self.assertRaises(ValueError):
+                verifier.verify(xpi, source)
+            with zipfile.ZipFile(xpi, "w") as archive:
+                archive.writestr("manifest.json", (source / "manifest.json").read_bytes())
+                archive.writestr("background.js", (source / "background.js").read_bytes())
+            with self.assertRaises(ValueError):
+                verifier.verify(xpi, source)
+
     def test_mapping(self):
         for name in ("fern", "petrol", "plum", "oxide", "amber", "rosewood", "hotdog"):
             value = palette(name, "#B66E7D")

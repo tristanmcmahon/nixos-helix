@@ -217,7 +217,13 @@ def inspect(config, state, themes, live):
                     or not host.is_file() or not os.access(host, os.X_OK)
                     or mode not in ("signed", "pending-signing")):
                 raise ValueError("invalid native host registration or adoption state")
-            record("Firefox native host", "PASS", "installed registration; browser connection not verified")
+            record("Firefox native host package", "PASS", "manifest and executable; browser connection not verified")
+            if mode == "signed":
+                registration = pathlib.Path.home() / ".mozilla/native-messaging-hosts/org.helix.firefox_theme.json"
+                if registration.is_symlink() and registration.resolve() == (firefox / "native-host.json").resolve():
+                    record("Firefox registration", "PASS", "managed user symlink")
+                else:
+                    record("Firefox registration", "UNVERIFIED", "restart Firefox; remove preview manifest if present")
             record("Firefox extension", "UNVERIFIED" if mode == "signed" else "PENDING",
                    "signed policy configured; inspect browser" if mode == "signed"
                    else "Mozilla signing required; preview optional")

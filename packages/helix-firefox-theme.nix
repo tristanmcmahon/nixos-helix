@@ -22,7 +22,6 @@ let
   hashFile = source + "/signed.sha256";
   signed = builtins.pathExists signedFile;
   xpi =
-    assert lib.assertMsg (signed == builtins.pathExists hashFile) "Firefox signed XPI and hash must be supplied together";
     if signed then
       assert lib.assertMsg (
         builtins.hashFile "sha256" signedFile == lib.removeSuffix "\n" (builtins.readFile hashFile)

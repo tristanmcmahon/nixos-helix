@@ -25,11 +25,12 @@ in
 
   environment.etc."helix/firefox/native-host.json".source =
     "${firefoxTheme.host}/lib/mozilla/native-messaging-hosts/org.helix.firefox_theme.json";
-  environment.etc."helix/firefox/adoption".text = if firefoxTheme.signed then "signed\n" else "pending-signing\n";
+  environment.etc."helix/firefox/adoption".text =
+    if firefoxTheme.signed then "signed\n" else "pending-signing\n";
 
   programs.firefox = {
     enable = true;
-    nativeMessagingHosts.packages = [ firefoxTheme.host ];
+    nativeMessagingHosts.packages = lib.optional firefoxTheme.signed firefoxTheme.host;
     preferences = {
       "browser.theme.content-theme" = 0;
       "browser.theme.toolbar-theme" = 0;

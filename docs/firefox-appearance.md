@@ -27,18 +27,19 @@ signed XPI. Put it at config/theme/firefox/signed.xpi and record its SHA-256
 (hex digest plus newline) in config/theme/firefox/signed.sha256. Review and
 commit both together. The Nix module verifies the hash and reviewed payload;
 Firefox itself verifies the signature. Without the pair the native host is
-packaged but the extension policy is not activated. No signing bypass.
+packaged but neither the browser registration nor extension policy is activated. No signing bypass.
 
 After CI and the normal isolated deployment, confirm the installed system
-host registration. Remove the temporary add-on and run
+host package. Remove the temporary add-on and run
 scripts/firefox-theme-cleanup.sh to remove only the unchanged live preview
-and its user-scoped manifest (which otherwise shadows the packaged host).
+and its user-scoped manifest. The Firefox wrapper installs the managed symlink on
+launch; cleanup preserves that symlink if it already exists.
 Restart Firefox normally, confirm the signed extension is enabled, and
 inspect live Fern, Petrol, Plum, Oxide, Amber, Rosewood and Hot Dog Stand.
 Restore the prior palette. Verify the default interface, extensions and
 website behavior. No system reboot needed. Private windows are outside scope.
 
-helix-theme --check checks the installed host registration and reports
+helix-theme --check checks the installed host package and, when signed, the user registration; it reports
 signing/adoption state. Actual Firefox connection and rendering are explicitly
 unverified; no fabricated live PASS. Before removing the preview, ensure
 the signed policy and host are deployed. If adoption fails, retain or reload
