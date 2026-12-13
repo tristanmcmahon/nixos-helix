@@ -192,6 +192,12 @@ let
       max_gpu_mem=${toString hc.maxGpuMemoryMiB}
       busy_processes=(${lib.escapeShellArgs hc.busyProcesses})
     ''
+    + lib.optionalString config.helix.resources.enable ''
+      if ! ${config.helix.resources.command} admit; then
+        printf "hamcomp gate: skipped: Helix resource policy\n" >&2
+        exit 1
+      fi
+    ''
     + builtins.readFile ../scripts/hamcomp-discovery-gate.sh;
   };
 

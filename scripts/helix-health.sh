@@ -30,6 +30,12 @@ runtime_check() {
   # helix.health in system/commands.nix.
   local unit
   for unit in "${critical_units[@]}"; do
+    if [[ $unit == ollama.service && -f /run/helix-resources/gaming &&
+      -r /run/helix-resources/status && $(</run/helix-resources/status) == gaming ]] &&
+      systemctl is-active --quiet helix-resource-arbiter.service &&
+      [[ $(systemctl show -p ActiveState --value "$unit") == inactive ]]; then
+      continue
+    fi
     systemctl is-active --quiet "$unit" 2>/dev/null || fail "$unit is not active"
   done
 
