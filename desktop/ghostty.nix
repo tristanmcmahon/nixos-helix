@@ -60,7 +60,7 @@ let
   profileFile = name: ../config/ghostty/profiles + "/${name}.ghostty";
   mainProfileText =
     let
-      fern = palettes.themes.fern;
+      fern = palettes.base // palettes.themes.fern;
       roles = builtins.attrNames (
         removeAttrs fern [
           "name"

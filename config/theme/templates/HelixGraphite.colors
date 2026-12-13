@@ -34,7 +34,7 @@ ForegroundVisited=137,174,145
 
 [Colors:Complementary]
 BackgroundAlternate=@surface:rgb@
-BackgroundNormal=11,13,12
+BackgroundNormal=@background:rgb@
 DecorationFocus=@accent:rgb@
 DecorationHover=@accentBright:rgb@
 ForegroundActive=@accentBright:rgb@
@@ -90,7 +90,7 @@ ForegroundVisited=137,174,145
 
 [Colors:View]
 BackgroundAlternate=@surface:rgb@
-BackgroundNormal=11,13,12
+BackgroundNormal=@background:rgb@
 DecorationFocus=@accent:rgb@
 DecorationHover=@accentBright:rgb@
 ForegroundActive=@accentBright:rgb@
@@ -128,6 +128,6 @@ contrast=4
 activeBackground=@surface:rgb@
 activeBlend=@accent:rgb@
 activeForeground=228,232,229
-inactiveBackground=11,13,12
+inactiveBackground=@background:rgb@
 inactiveBlend=@surfaceRaised:rgb@
 inactiveForeground=174,184,177
