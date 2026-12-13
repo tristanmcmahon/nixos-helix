@@ -8,7 +8,7 @@ PlasmoidItem {
     property string gpuChart: ""
     property var values: [null, null, null]
     property var pending: null
-    property int nextDiscovery: 0
+    property double nextDiscovery: 0
     readonly property var names: ["Local LLM", "CPU", "GPU"]
     readonly property var thresholds: [0, 10, 5]
     readonly property int lampSize: 18
