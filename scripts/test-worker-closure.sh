@@ -28,8 +28,8 @@ def local_imports(path):
     return found
 
 # Walk the import graph from the entry point through only the listed files.
-seen, queue = set(), ["discovery_worker.py"]
-needed = set()
+seen, queue = set(), ["discovery_worker.py", "bloodborne.py"]
+needed = set(queue)
 while queue:
     name = queue.pop()
     if name in seen:

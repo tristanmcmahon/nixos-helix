@@ -34,6 +34,7 @@ let
     fileset = lib.fileset.unions (
       map (name: ../vendor/hamcomp/hamcomp/${name}) [
         "__init__.py"
+        "bloodborne.py"
         "discovery_worker.py"
         "local_advice.py"
         "research.py"
@@ -251,6 +252,7 @@ let
       refresh = "${refresh}";
       inference = cfg.inference.enable;
       hamllm = if cfg.inference.enable then "${hamllm}" else null;
+      campaign = cfg.bloodborne.enable;
       inherit sandbox;
     }
   );
@@ -293,11 +295,16 @@ in
   options.helix.hamcomp.discovery = {
     enable = lib.mkEnableOption "the declarations for hamComp's bounded discovery worker (runs nothing until accepted)";
     timer.enable = lib.mkEnableOption "the idle-gated catalogue research timer (only after hamcomp-discovery-accept has passed)";
+    bloodborne.enable = lib.mkEnableOption "the serial, local-only Bloodborne research assignment";
     inference.enable = lib.mkEnableOption "advisory classification through local hamLLM (second gate: loopback, cloud-disabled Ollama and an idle GPU)";
   };
 
   config = lib.mkIf cfg.enable {
     assertions = [
+      {
+        assertion = !cfg.bloodborne.enable || cfg.inference.enable;
+        message = "Bloodborne campaign requires the qualified local inference tier.";
+      }
       {
         assertion = !cfg.timer.enable || cfg.enable;
         message = "helix.hamcomp.discovery.timer requires the discovery declarations.";
@@ -398,7 +405,8 @@ in
             ]
             ++ lib.optional cfg.inference.enable "+${stageProfiles}/bin/hamcomp-discovery-stage-profiles";
             ExecStart = lib.concatStringsSep " " (
-              [
+              lib.optionals cfg.bloodborne.enable [ "${pkgs.coreutils}/bin/timeout" "--kill-after=5s" "600s" ]
+              ++ [
                 "${python}/bin/python3"
                 "-m"
                 "hamcomp.discovery_worker"
@@ -409,7 +417,11 @@ in
                 "${hamllm}/bin/hamllm"
               ]
             );
-            TimeoutStartSec = if cfg.inference.enable then 600 else 150;
+            # General catalogue discovery always runs first. A campaign step
+            # is serialized in the same sandbox and cannot make discovery fail.
+            ExecStartPost = lib.optional cfg.bloodborne.enable
+              "-${pkgs.coreutils}/bin/timeout --kill-after=5s 105s ${python}/bin/python3 -m hamcomp.bloodborne --hamllm ${hamllm}/bin/hamllm";
+            TimeoutStartSec = if cfg.bloodborne.enable then 720 else if cfg.inference.enable then 600 else 150;
             # Exit 2 is a recorded deferral (NAS down, fetch failed, model
             # declined): silent by contract, inspectable in the journal.
             SuccessExitStatus = 2;
