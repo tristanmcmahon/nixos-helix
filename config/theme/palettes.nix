@@ -92,16 +92,16 @@
     };
     rosewood = {
       name = "Rosewood";
-      description = "dark wine and rosewood";
+      description = "neutral graphite with muted warm rosewood";
       random = true;
-      accent = "#B66E7D";
-      accentBright = "#CF8997";
-      accentDeep = "#734550";
-      selection = "#59363E";
-      surface = "#1D1719";
-      surfaceRaised = "#2B2225";
-      surfaceHover = "#392D31";
-      border = "#493A3F";
+      accent = "#C48782";
+      accentBright = "#DEA49E";
+      accentDeep = "#865D59";
+      selection = "#674441";
+      surface = "#19191A";
+      surfaceRaised = "#202022";
+      surfaceHover = "#2A2829";
+      border = "#3B3839";
     };
     hotdog = {
       name = "Hot Dog Stand";
