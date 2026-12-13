@@ -100,14 +100,15 @@ games_json=""
 if [[ -f $games_file && -n $panel_inset ]]; then
   games_json=$(jq -ce 'if type=="object" and (.hamcade|type=="object" and (.app|type=="string" and length>0) and (((.caption // "")|type=="string") and ((.resourceName // "")|type=="string")) and (((.caption // "")|length>0) or ((.resourceName // "")|length>0))) then {hamcade:(.hamcade|{app,caption,resourceName})} else error("invalid Games layout") end' "$games_file")
 fi
+# Match QKeySequence Meta+Num: MetaModifier | KeypadModifier | digit.
 # Fail closed on any conflict or unsupported registry query.
-shortcut_keys=(0x01000008 0x01000026)
-if [[ -n $gaze_json ]]; then shortcut_keys+=(0x01000039); fi
-if [[ -n $games_json ]]; then shortcut_keys+=(0x0100003a); fi
+shortcut_keys=(0x31 0x30)
+if [[ -n $gaze_json ]]; then shortcut_keys+=(0x32); fi
+if [[ -n $games_json ]]; then shortcut_keys+=(0x33); fi
 for key in "${shortcut_keys[@]}"; do
   if [[ $(busctl --user call org.kde.kglobalaccel /kglobalaccel \
     org.kde.KGlobalAccel globalShortcutAvailable '(ai)s' \
-    4 "$((key | 0x10000000))" 0 0 0 "") != 'b true' ]]; then
+    4 "$((key | 0x10000000 | 0x20000000))" 0 0 0 "") != 'b true' ]]; then
     printf 'Desktop Prime shortcut occupied or unavailable: %s\n' "$key" >&2
     exit 1
   fi
@@ -204,7 +205,7 @@ fi
 loaded=true
 busctl --user call org.kde.KWin "/Scripting/Script${BASH_REMATCH[1]}" org.kde.kwin.Script run
 success=true
-printf 'Desktop Prime loaded. Meta+Pause: recall; Meta+ScrollLock: Plane mode.\n'
-if [[ -n $gaze_json ]]; then printf 'Gaze configured. Meta+F10: switch Prime / Gaze.\n'; fi
+printf 'Desktop Prime loaded. Meta+Num+1: recall; Meta+Num+0: Plane mode.\n'
+if [[ -n $gaze_json ]]; then printf 'Gaze configured. Meta+Num+2: select Gaze.\n'; fi
 
-if [[ -n $games_json ]]; then printf 'Games configured. Meta+F11: switch Prime / Games.\n'; fi
+if [[ -n $games_json ]]; then printf 'Games configured. Meta+Num+3: select Games.\n'; fi
