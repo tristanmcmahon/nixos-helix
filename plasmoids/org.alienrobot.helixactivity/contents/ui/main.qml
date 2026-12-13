@@ -1,148 +1,93 @@
 import QtQuick
 import QtQuick.Controls as QQC2
+import org.kde.kirigami as Kirigami
 import org.kde.plasma.plasmoid
+import "../code/activity.js" as Activity
 
+// Three label-free local activity lamps: LLM, CPU, GPU, in that order.
+//
+// A consumer of the existing loopback Netdata child, not a monitoring system: one small context query per lamp
+// every five seconds (the child's own collection cadence), no chart catalogue, no discovery, no daemon, no
+// exposed port. Colours are inherited from the Plasma theme (the Appearance Authority's native channel).
+//
+//   CPU  system.cpu                          busy time: every returned dimension except iowait and guest*
+//   GPU  nvidia_smi.gpu_utilization          the single GPU's utilisation, not allocated VRAM
+//   LLM  systemd.service.cpu.utilization     ollama.service CPU, in percent of ONE core. This is a PROCESS-ACTIVITY
+//        (instance systemd_ollama.cpu)       PROXY: Netdata has no inference-specific signal, and neither a loaded
+//                                            model nor an available server is evidence of inference. It can miss
+//                                            requests shorter than a sample and fully GPU-bound decoding at low CPU.
+//
+// Unknown (stale sample, missing chart, HTTP error) is a hollow ring, distinct from idle (a dim dot).
 PlasmoidItem {
     id: root
-    readonly property string base: "http://127.0.0.1:19999/api/v1/"
-    property string gpuChart: ""
-    property string llmChart: ""
-    property bool llmLegacy: false
-    property var values: [null, null, null]
-    property var pending: null
-    property double nextDiscovery: 0
-    readonly property var names: ["Local LLM", "CPU", "GPU"]
-    readonly property var thresholds: [5, 10, 5]
+    readonly property string base: "http://127.0.0.1:19999/api/v2/data"
+    readonly property var names: ["Local LLM (Ollama service CPU, a process-activity proxy)", "CPU", "GPU"]
+    readonly property var units: ["% of one core", "%", "%"]
     readonly property int lampSize: 18
+    property var values: [null, null, null]
+    property var lit: [false, false, false]
+    property var streak: [0, 0, 0]
+    property var pending: null
     toolTipMainText: "Helix activity"
     toolTipSubText: "Local Netdata · five-second sampling"
 
-    function setValue(index, value) {
-        var copy = values.slice()
-        copy[index] = value
-        values = copy
+    function update(index, value) {
+        var v = values.slice(), l = lit.slice(), s = streak.slice()
+        var next = Activity.step({lit: l[index], streak: s[index]}, value, Activity.BANDS[index])
+        v[index] = value; l[index] = next.lit; s[index] = next.streak
+        values = v; lit = l; streak = s
     }
-    function query(path, done) {
+
+    function poll(index) {
+        if (index === 0 && pending) return
+        if (index >= Activity.QUERIES.length) return
+        var spec = Activity.QUERIES[index]
         var x = new XMLHttpRequest()
         pending = x
-        x.onreadystatechange = function() {
-            if (x.readyState !== XMLHttpRequest.DONE || pending !== x)
-                return
+        var settled = false
+        function finish(value) {
+            if (settled) return
+            settled = true
             timeout.stop()
             pending = null
-            var data = null
+            update(index, value)
+            poll(index + 1)
+        }
+        x.onreadystatechange = function() {
+            if (x.readyState !== XMLHttpRequest.DONE) return
+            var value = null
             try {
                 if (x.status === 200)
-                    data = JSON.parse(x.responseText)
+                    value = Activity.reduce(spec, JSON.parse(x.responseText), Date.now() / 1000)
             } catch (_) {}
-            done(data)
+            finish(value)
         }
-        timeout.callback = done
+        timeout.callback = function() { try { x.abort() } catch (_) {} finish(null) }
         try {
-            x.open("GET", base + path)
+            x.open("GET", Activity.url(base, spec))
             timeout.restart()
             x.send()
         } catch (_) {
-            timeout.stop()
-            pending = null
-            done(null)
+            finish(null)
         }
     }
-    function readMetric(chart, dimension, cpu, done) {
-        if (!chart) { done(null); return }
-        query("data?chart=" + encodeURIComponent(chart) +
-              "&after=-15&points=3&format=json&options=seconds", function(p) {
-            if (!p || !Array.isArray(p.labels) || !Array.isArray(p.data)) {
-                done(null); return
-            }
-            var now = Date.now()/1000
-            var row = p.data.filter(function(r) {
-                return Array.isArray(r) && typeof r[0] === "number" &&
-                       r[0] >= now-15 && r[0] <= now+5
-            }).sort(function(a,b){return b[0]-a[0]})[0]
-            if (!row) { done(null); return }
-            function valid(v) { return typeof v === "number" && isFinite(v) && v >= 0 }
-            if (cpu) {
-                var idle = p.labels.indexOf("idle")
-                if (idle > 0 && valid(row[idle]) && row[idle] <= 100) {
-                    done(100-row[idle]); return
-                }
-                var sum = 0, count = 0
-                for (var i=1; i<p.labels.length; i++) {
-                    if (p.labels[i] === "idle") continue
-                    if (!valid(row[i])) { done(null); return }
-                    sum += row[i]; count++
-                }
-                done(count && (chart !== "system.cpu" || sum <= 100.5) ?
-                     (chart === "system.cpu" ? Math.min(sum,100) : sum) : null)
-            } else {
-                var j = p.labels.indexOf(dimension)
-                done(j > 0 && valid(row[j]) ? row[j] : null)
-            }
-        })
-    }
-    function pollLlm() {
-        if (!llmChart) { setValue(0, null); return }
-        readMetric(llmChart, "ollama", !llmLegacy, function(v) {
-            setValue(0, v)
-            if (v === null) llmChart = ""
-        })
-    }
-    function pollGpu() {
-        if ((!gpuChart || !llmChart) && Date.now() >= nextDiscovery) {
-            nextDiscovery = Date.now() + 60000
-            query("charts", function(p) {
-                var ids = p && p.charts ? Object.keys(p.charts).filter(function(k) {
-                    return p.charts[k].context === "nvidia_smi.gpu_utilization"
-                }) : []
-                // Helix has one GPU. Ambiguous discovery remains unknown.
-                gpuChart = ids.length === 1 ? ids[0] : ""
-                var charts = p && p.charts ? p.charts : {}
-                var llm = Object.keys(charts).filter(function(k) {
-                    var c = charts[k]
-                    return c.context === "app.cpu_utilization" && c.chart_labels &&
-                           c.chart_labels.app_group === "ollama"
-                })
-                llmLegacy = Boolean(llm.length !== 1 && charts["apps.cpu"] &&
-                    charts["apps.cpu"].dimensions && charts["apps.cpu"].dimensions.ollama)
-                llmChart = llm.length === 1 ? llm[0] : llmLegacy ? "apps.cpu" : ""
-                pollGpu()
-            })
-            return
-        }
-        readMetric(gpuChart, "gpu", false, function(v) {
-            setValue(2, v !== null && v <= 100 ? v : null)
-            if (v === null) gpuChart = ""
-            pollLlm()
-        })
-    }
-    function poll() {
-        if (pending) return
-        readMetric("system.cpu", "", true, function(v) {
-            setValue(1, v)
-            pollGpu()
-        })
-    }
+
     Timer {
         interval: 5000
         repeat: true
         running: true
         triggeredOnStart: true
-        onTriggered: root.poll()
+        onTriggered: root.poll(0)
     }
     Timer {
         id: timeout
-        property var callback
+        property var callback: function() {}
         interval: 1500
-        onTriggered: {
-            var x = root.pending
-            root.pending = null
-            if (x) x.abort()
-            callback(null)
-        }
+        onTriggered: callback()
     }
+
     compactRepresentation: Item {
-        implicitWidth: 3*root.lampSize + 12
+        implicitWidth: 3 * root.lampSize + 12
         implicitHeight: root.lampSize + 8
         Row {
             anchors.centerIn: parent
@@ -150,31 +95,34 @@ PlasmoidItem {
             Repeater {
                 model: 3
                 delegate: Rectangle {
+                    id: lamp
                     required property int index
                     readonly property var value: root.values[index]
-                    readonly property bool active: value !== null && value > root.thresholds[index]
+                    readonly property bool known: value !== null
+                    readonly property bool active: known && root.lit[index]
+                    readonly property color ink: Kirigami.Theme.textColor
                     width: root.lampSize
                     height: width
-                    radius: width/2
-                    color: "#151a14"
+                    radius: width / 2
+                    color: Kirigami.Theme.backgroundColor
                     border.width: 1
-                    border.color: active ? "#ba987e" : "#5a5754"
+                    border.color: active ? Kirigami.Theme.focusColor : Qt.rgba(ink.r, ink.g, ink.b, known ? 0.30 : 0.18)
+                    // Idle: a dim dot. Active: the theme accent. Unknown: no dot at all (a hollow ring).
                     Rectangle {
                         anchors.centerIn: parent
+                        visible: lamp.known
                         width: parent.width * 0.45
                         height: width
-                        radius: width/2
-                        color: parent.value === null ? "#777777" :
-                               parent.active ? "#ba987e" : "#3a342e"
-                        opacity: parent.value === null ? 0.35 : 1
+                        radius: width / 2
+                        color: lamp.active ? Kirigami.Theme.focusColor : Qt.rgba(lamp.ink.r, lamp.ink.g, lamp.ink.b, 0.20)
                     }
                     MouseArea {
                         anchors.fill: parent
                         hoverEnabled: true
                         QQC2.ToolTip.visible: containsMouse
-                        QQC2.ToolTip.text: root.names[parent.index] + (parent.index === 0 ? " (Ollama CPU proxy)" : "") + " · " +
-                            (parent.value === null ? "unavailable / unqualified" :
-                             Math.round(parent.value) + (parent.index === 0 ? "% of one core" : "%"))
+                        QQC2.ToolTip.text: root.names[lamp.index] + " · " + (lamp.known ?
+                            Math.round(lamp.value) + " " + root.units[lamp.index] + (lamp.active ? " · active" : " · idle") :
+                            "unknown (no fresh Netdata sample)")
                     }
                 }
             }

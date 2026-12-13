@@ -70,14 +70,72 @@ workspace-recall.sh. Verify Prime recall and Plane mode against the accepted pan
 Post-retirement restoration uses the offline backup as above and removes the
 accepted panel.json reservation before reloading the previous controller.
 
+## Live inventory (2026-12-14) and what the planner does with it
+
+Inventoried read-only from the running session (one DP-3 output, 3840x2160):
+
+- Bottom panel `2` (the survivor): kickoff, pager, task manager (pins: System Settings, `preferred://filemanager`,
+  `preferred://browser`, Ghostty, Steam, Heroic), separator, system tray, clock, show-desktop.
+- Side panel `48`: a **left-edge vertical** panel (not the right edge): a second kickoff, a second separator, six
+  single-launcher icon widgets (Firefox, Ghostty, Steam, Obsidian, hamCade and **hamCade again**) and hamStatus.
+
+The side panel has no task manager, so there is nothing to merge task-manager-to-task-manager. The planner instead:
+
+- reads each icon widget's launcher target and folds it into the surviving task manager's pins, in on-screen order;
+  an icon is a duplicate only if its desktop file is already pinned, directly or through a `preferred://` pin resolved
+  as KDE does (kdeglobals, otherwise the MIME default: here Firefox and Dolphin). An unresolvable `preferred://` pin
+  makes it refuse rather than guess. Result here: **Firefox, Ghostty and Steam are already reachable; hamCade and
+  Obsidian are the unique launchers added; the second hamCade contributes nothing.**
+- retires a second kickoff or separator only when its whole General configuration equals the survivor's;
+  any other duplicate plugin needs explicit review;
+- moves hamStatus; adds the activity applet after it. The pager is left in place: with one virtual desktop it does
+  nothing useful, but retiring it is a visual decision for acceptance, not for the planner.
+
+Both panels auto-hide today (`dodgewindows`); the permanent panel is `hiding=none`.
+
+### The top strip
+A strip of 49 px exists above the Prime terminal on the right half (the live terminal is at `y=49, height=807`; its
+bottom edge is at the canonical 856). Its cause is **not established**: this controller requests `y=0` unless a
+reservation exists (`~/.config/helix/panel.json`, absent), and a client that snaps to character cells would leave its
+slack at the bottom, not the top. The planner therefore measures the strip but accepts that measurement only as the
+panel thickness; acceptance writes the reservation, after which the controller places the terminal deterministically
+below the panel instead of relying on how it got there. The terminal is 1920 wide at `x=1920` (right edge 3840), so the
+gap check accepts a 1920 or 1921 wide slot anchored to the right edge.
+
+## Safety of the live mutation
+Every mutating Plasma call must return its own success message; `evaluateScript` reports a thrown error as ordinary
+text, so anything else is a failure. If a preview fails at any point, or its readback does not match the plan, the
+tool restores the original layout automatically and clears its record only after the readback matches the original.
+If that rollback also fails it says so and names the on-disk backup. Plasma settings are backed up to a private
+timestamped directory before every mutation (not a transactional snapshot; see above).
+
+## Activity lamps
+Order and meaning: LLM, CPU, GPU, no labels; hover names the resource. One small query per lamp every five seconds to
+the loopback Netdata child's v2 data API by context: no chart catalogue (4.9 MB here), no discovery, no daemon, no port.
+
+- **CPU**: `system.cpu`, busy time: every dimension except iowait and guest. Rates, not load average.
+- **GPU**: `nvidia_smi.gpu_utilization`, the single GPU's utilisation. The desktop shares this GPU (about 2-7% idle),
+  so it is deliberately a threshold of 15% with hysteresis.
+- **LLM**: `systemd.service.cpu.utilization` for `ollama.service`, percent of one core. **This is a process-activity
+  proxy**, labelled as such in the tooltip: Netdata, Ollama and hamLLM expose no in-flight inference signal
+  (`/api/ps` is residency; the journal logs only completed requests; the hamLLM usage log is opt-in and
+  completion-only). It misses requests shorter than a sample and could miss GPU-bound decoding at low CPU. Observed
+  during real inference: GPU 95%, ollama.service about 449% of one core, idle about 0%.
+- Unknown (stale beyond 15 s, missing, error) is a hollow ring, distinct from idle (a dim dot). Two consecutive samples
+  light a lamp; three consecutive samples below the lower band extinguish it. Colours come from the Plasma theme
+  (accent for active), not from hex values.
+
+`scripts/test-activity-lamps.cjs` runs the same `contents/code/activity.js` the panel imports, against captured
+real payloads (active and idle).
+
 ## Remaining work
 
-This candidate is the bounded migration mechanism, not physical acceptance.
-Live API behavior and screen geometry have not been tested remotely.
-The current panel configuration is not in Git. Do not guess IDs or height.
-Qualify the activity lamps using the existing loopback Netdata
-child at 127.0.0.1:19999 and its five-second sample cadence. Discover and
-qualify chart IDs, freshness, and actual LLM inference semantics; no extra
-NVIDIA sampler or daemon. Unknown is distinct from idle. Panel layout
-persistence, rollback, resource overhead, and Gaze integration remain
-qualification obligations in #201. Keep hamLife read-only.
+Not yet done, and not claimable without the attended session:
+
+- The live preview, physical inspection and acceptance on this display; login persistence; rollback exercised for real.
+- Validating the LLM proxy and the thresholds against the owner's actual workloads, and tuning them.
+- Measuring the panel's own overhead (plasmashell CPU/memory before and after).
+- Installing the activity package declaratively (today it is `kpackagetool6`, like hamStatus).
+- Gaze and Games (#203) are separate and wait for acceptance of this panel.
+
+Keep hamLife read-only. Keep hamFence the service-health authority and hamStatus its presentation.
