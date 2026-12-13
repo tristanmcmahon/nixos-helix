@@ -130,6 +130,17 @@ def _review(data, repo):
     return _number(record.get("score"), 100), source
 
 
+def _wiki_review(data):
+    """Score the worker attributed to a Wikipedia article's cited Metacritic aggregate."""
+    if not isinstance(data, dict):
+        return None, ""
+    url, score = data.get("url"), data.get("score")
+    if (type(score) is int and 0 <= score <= 100 and isinstance(url, str)
+            and url.startswith("https://en.wikipedia.org/wiki/")):
+        return score, url
+    return None, ""
+
+
 def _date(value):
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
@@ -236,6 +247,8 @@ def snapshot(paths) -> Snapshot:
                         note += f"\n{label} evidence: " + extra["quote"]
             title = m.name if m else identity["title"]
             score, review_source = _review(reviews, key)
+            if score is None:
+                score, review_source = _wiki_review(raw.get("review"))
             stars = _number(raw.get("stars"))
             if stars is None:
                 hit = re.search(r"\[stars (\d+)\]$", note)

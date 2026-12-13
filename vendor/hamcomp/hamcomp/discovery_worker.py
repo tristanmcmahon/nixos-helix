@@ -15,6 +15,7 @@ import re
 import stat
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 import urllib.parse
 
@@ -22,7 +23,7 @@ from .paths import DISCOVERY_MOUNT, DISCOVERY_SOURCE
 from .storage import StorageError, _directory
 from .sources import github
 from .local_advice import advise
-from . import research
+from . import research, reviews
 
 TOPICS = github.DEFAULT_TOPICS
 REPO = re.compile(r"(?!\.{1,2}(?:/|$))[A-Za-z0-9_.-]{1,100}/(?!\.{1,2}(?:/|$))[A-Za-z0-9_.-]{1,100}")
@@ -31,6 +32,7 @@ MAX_CANDIDATES = 500
 MAX_STATE = 2 * 1024 * 1024
 MAX_ADVICE = 2
 MAX_RESEARCH = 3
+MAX_REVIEWS = 1   # Wikipedia is rate limited; one lookup per tick is plenty
 STATE_FILE = "catalogue.json"
 
 
@@ -43,13 +45,41 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+WIKI_QUERY_FORMS = (
+    {"action": "query", "list": "search", "srsearch": None, "srlimit": "3", "format": "json",
+     "formatversion": "2"},
+    {"action": "query", "prop": "revisions", "rvprop": "content|ids", "rvslots": "main", "titles": None,
+     "format": "json", "formatversion": "2", "redirects": "1"},
+)
+WIKI_TEXT = re.compile(r"[^\x00-\x1f|<>{}\[\]]{1,200}")
+
+
+def _allowed_url(parsed) -> bool:
+    if parsed.scheme != "https" or parsed.fragment:
+        return False
+    if parsed.netloc == "api.github.com":
+        return (parsed.path == "/search/repositories" or
+                (re.fullmatch(r"/repos/" + REPO.pattern + r"(/readme)?", parsed.path)
+                 and not parsed.query))
+    if parsed.netloc == "en.wikipedia.org" and parsed.path == "/w/api.php":
+        try:
+            params = urllib.parse.parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True)
+        except ValueError:
+            return False
+        if any(len(v) != 1 for v in params.values()):
+            return False
+        flat = {k: v[0] for k, v in params.items()}
+        for form in WIKI_QUERY_FORMS:
+            if set(flat) == set(form) and all(
+                    (WIKI_TEXT.fullmatch(flat[k]) if want is None else flat[k] == want)
+                    for k, want in form.items()):
+                return True
+    return False
+
+
 def fetch_public(url: str, headers: dict[str, str]) -> bytes:
     parsed = urllib.parse.urlsplit(url)
-    if (parsed.scheme != "https" or parsed.netloc != "api.github.com"
-            or parsed.fragment or not (
-                parsed.path == "/search/repositories" or
-                (re.fullmatch(r"/repos/" + REPO.pattern + r"(/readme)?", parsed.path)
-                 and not parsed.query))):
+    if not _allowed_url(parsed):
         raise WorkerError("unexpected discovery URL")
     # Never inherit tokens, proxies or redirects.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
@@ -104,7 +134,8 @@ def save_state(directory: Path, data: dict) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, now=None) -> dict:
+def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, reviewer=None,
+         now=None) -> dict:
     """One bounded tick. Injected fetch/adviser are for offline fixture tests."""
     state = load_state(directory)
     entries = state["candidates"]
@@ -173,6 +204,25 @@ def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, 
                 item["research_attempts"] = item.get("research_attempts", 0) + 1
             # Checkpoint each investigation even if the service times out later.
             save_state(directory, state)
+    if reviewer is not None:
+        # Review scores only for identified, playable games, and only once.
+        wanted = sorted((v for v in entries.values()
+                         if isinstance(v.get("research"), dict)
+                         and v["research"].get("kind") in research.PLAYABLE
+                         and v["research"].get("title") and "review" not in v
+                         and v.get("review_attempts", 0) < 2),
+                        key=lambda v: (-(v.get("stars") or 0), v["repo"].lower()))
+        for item in wanted[:MAX_REVIEWS]:
+            try:
+                item["review"] = reviewer(item["research"]["title"], timestamp,
+                                          item["research"].get("platform", ""))
+            except urllib.error.HTTPError as exc:
+                if exc.code == 429:      # asked to slow down: try again later, no attempt used
+                    break
+                item["review_attempts"] = item.get("review_attempts", 0) + 1
+            except (OSError, ValueError, KeyError, TypeError):
+                item["review_attempts"] = item.get("review_attempts", 0) + 1
+            save_state(directory, state)
     state["last_success"] = timestamp
     save_state(directory, state)
     return state
@@ -202,7 +252,8 @@ def main(argv=None) -> int:
             researcher = None
             if args.hamllm:
                 researcher = lambda repo, source: research.investigate(args.hamllm, repo, source, timeout=60)
-            tick(state, researcher=researcher)
+            tick(state, researcher=researcher,
+                 reviewer=lambda title, now, platform: reviews.lookup(title, fetch_public, now, platform))
         return 0
     except (StorageError, WorkerError, github.DiscoveryError, OSError,
             ValueError, TypeError, KeyError) as exc:

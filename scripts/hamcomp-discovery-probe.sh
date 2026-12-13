@@ -7,6 +7,7 @@ set -euo pipefail
 : "${gid:?gid is not set}"
 : "${mountpoint:?mountpoint is not set}"
 : "${resolver:?resolver is not set}"
+: "${egress_hosts[*]:?egress_hosts is not set}"
 : "${inference:?inference is not set}"
 : "${ollama_port:?ollama_port is not set}"
 
@@ -83,9 +84,11 @@ except OSError:
     sys.exit(1)
 PY
 }
-resolved=$(python3 -I -c 'import socket; print(socket.getaddrinfo("api.github.com", 443, socket.AF_INET)[0][4][0])' 2>/dev/null || true)
-check "DNS resolves api.github.com ($resolved)" test -n "$resolved"
-check "connect api.github.com:443" tcp "${resolved:-127.0.0.2}" 443
+for egress_host in "${egress_hosts[@]}"; do
+  resolved=$(python3 -I -c 'import socket,sys; print(socket.getaddrinfo(sys.argv[1], 443, socket.AF_INET)[0][4][0])' "$egress_host" 2>/dev/null || true)
+  check "DNS resolves $egress_host ($resolved)" test -n "$resolved"
+  check "connect $egress_host:443" tcp "${resolved:-127.0.0.2}" 443
+done
 for target in "1.1.1.1 443" "8.8.8.8 53" "$resolver 445" "$resolver 80" "$resolver 22" "127.0.0.1 22" "127.0.0.1 631"; do
   # shellcheck disable=SC2086
   expect_denied "connect to ${target// /:}" tcp $target

@@ -198,3 +198,12 @@ adding the `/repos/<owner>/<repo>` URL shape (still api.github.com, no query, no
 redirects). The same call extracts maturity stage and player-supplied asset
 requirements only when a literal quote supports them. Worst case is about three
 requests per project, 12 per tick, 36 per hour against the 60 per hour limit.
+
+## Egress hosts and review scores (2026-12-13)
+
+The root-managed egress allow-set now covers two hosts: `api.github.com` and
+`en.wikipedia.org` (owner-approved, for cited Metacritic review scores through
+two pinned query shapes; see hamComp `docs/desktop.md`). Addresses for both are
+refreshed from DNS before every start with the same public-only filter, and the
+probe asserts that each host is reachable and everything else is not. The worker
+closure gains `reviews.py`.
