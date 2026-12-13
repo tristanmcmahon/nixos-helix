@@ -114,6 +114,9 @@ for name in names:
         if k not in {"name", "description", "random"}
     }
     assert (assets / "palette.css").is_file()
+    ghostty = (assets / "ghostty.ghostty").read_text(encoding="utf-8")
+    assert "background = " + contract["colors"]["background"] in ghostty
+    assert "split-divider-color = " + contract["colors"]["border"] in ghostty
     for version in ("3.0", "4.0"):
         gtk = configparser.ConfigParser()
         gtk.read(assets / f"gtk-{version}-settings.ini")
