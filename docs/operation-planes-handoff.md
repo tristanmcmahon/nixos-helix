@@ -279,6 +279,26 @@ live theme are session state); the owner's visual acceptance of everything.
   rebuild); Gaze and Games; reconcile `desktop/named-planes` onto `desktop/panel-consolidation`; refresh the hamLife assessment at
   closure (hamLife PRs #5 and #7 are merged).
 
+
+### UPDATE 6: launcher helix icon: ABANDONED for now (owner: "never mind, I'll fix it later"); stock Kickoff icon restored
+Nothing from this attempt is committed or live. What was learned, for whoever returns to it:
+- **How:** Kickoff's compiled QML cannot be read or wrapped, and its menu is anchored to the Kickoff widget itself (the shell's
+  `activateLauncherMenu` needs a Kickoff applet in a panel), so a custom launcher widget cannot reuse the native menu. The only
+  in-place lever is Kickoff's own config: set `General/icon` to an SVG path (NOT `useCustomButtonImage`/`customButtonImage`, which
+  Plasma 6.8 ignores). Revert with `icon=start-here-kde-symbolic`.
+- **Palette-correct source:** add `config/theme/templates/launcher.svg` with `@accent@`/`@text@`/`@surface@` placeholders;
+  `scripts/generate-theme-family.py` renders every file in `templates/` for each palette automatically, and `~/.config/helix/theme/
+  current/launcher.svg` would then follow the palette. The lockscreen emblem copied literally (thin strokes, one crossing) reads as a
+  twisted ribbon at 26 px. What read better: one full turn (two real crossings), 3 px strands (one `@text@`, one `@accent@`), a real
+  over/under crossing (a `@surface@` halo stroke under whichever strand is in front), no rungs.
+- **Stale cache trap:** Plasma caches the rendered icon by PATH; rewriting the same file shows the OLD render (the owner saw a stale thin
+  version with rungs). Use a new file name per revision, or restart plasmashell. A palette change within a session has the same issue.
+- **Hover:** a hovered Kickoff icon is rendered noticeably brighter (verified with an injected pointer), so a gentle brighten is native;
+  a soft glow/halo is not achievable from a static SVG. A real glow would need a custom widget, which loses the native menu (above), or a
+  Plasma Style hover element if Kickoff's button uses one (unverified).
+- **Hover testing:** `/dev/uinput` is writable by this user (ACL). A short-lived virtual absolute pointer works if it measures where
+  it landed (KWin maps it imprecisely) and restores the original pointer position afterwards; `kdotool getmouselocation` reads the pointer.
+
 ## 6. Background findings (do not repeat these investigations)
 
 - **Live topology** (read-only inventory): bottom panel 2 (kickoff, pager, task manager with 6 pins, separator, tray, clock,
