@@ -42,7 +42,7 @@ case ${1:-} in
       --shell-integration=bash
       --shell-integration-features=ssh-env
       --quick-terminal-position=top
-      --quick-terminal-size=28%,72%
+      "--quick-terminal-size=28%,72%"
       --quick-terminal-autohide=false
       --quick-terminal-keyboard-interactivity=on-demand
       --gtk-quick-terminal-layer=top
