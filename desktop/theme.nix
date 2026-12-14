@@ -210,7 +210,10 @@ in
   environment = {
     # KPackage must discover a real package directory, not the merged profile
     # directory whose individual symlinks fail its path-containment checks.
-    sessionVariables.XDG_DATA_DIRS = lib.mkBefore [ "${greeterPresentation}/share" "${plasmaStyle}/share" ];
+    sessionVariables.XDG_DATA_DIRS = lib.mkBefore [
+      "${greeterPresentation}/share"
+      "${plasmaStyle}/share"
+    ];
     systemPackages = [
       themeFamily
       pkgs.kdePackages.breeze-gtk
