@@ -68,9 +68,14 @@ PROTOTYPES = {"org.alienrobot.helixtasks"}
 HEALTH = "org.alienrobot.hamstatus"
 
 # Right-justified group, in left-to-right rank order: the seven jewels (hamStatus pips + three activity lamps), the
-# clock and the utility drawer (system tray chevron), then show-desktop (kept where it was: last).
-RIGHT_GROUP = [HEALTH, ACTIVITY, "org.kde.plasma.digitalclock", "org.kde.plasma.systemtray",
-               "org.kde.plasma.showdesktop"]
+# clock and the utility drawer (system tray chevron).
+RIGHT_GROUP = [HEALTH, ACTIVITY, "org.kde.plasma.digitalclock", "org.kde.plasma.systemtray"]
+
+# Retired panel widgets (owner decision, 15 Dec 2026: redundant clutter). This tuple is the single declaration. The
+# plan records each retired widget with its General configuration so undo can recreate it; nothing else is removed.
+# The show-desktop widget's function stays available as the KWin global shortcut below, which is not a panel widget.
+RETIRED = ("org.kde.plasma.showdesktop", "org.kde.plasma.pager")
+SHOW_DESKTOP_SHORTCUT = ("kglobalshortcutsrc", "kwin", "Show Desktop")  # "Peek at Desktop", default Meta+D
 
 def panel_order(widgets):
     """Final left-to-right order for (id, type) pairs given in their current order: non-group widgets keep their
@@ -112,7 +117,22 @@ def desktop_id(url_or_pin):
     name = url_or_pin.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
     return name if name.endswith(".desktop") else ""
 
-def make_plan(report, height, prefs=None):
+def shortcut_binding():
+    """The KWin 'Show Desktop' (Peek at Desktop) binding as configured, or '' if unreadable."""
+    file, group, key = SHOW_DESKTOP_SHORTCUT
+    try:
+        return subprocess.run(["kreadconfig6", "--file", file, "--group", group, "--key", key],
+                              check=True, text=True, capture_output=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+def require_meta_d(binding=None):
+    """Retirement is refused unless Meta+D is the configured binding: the widget's job must stay possible."""
+    binding = shortcut_binding() if binding is None else binding
+    if not binding.split(",")[0].strip() == "Meta+D":
+        raise ValueError("Meta+D is not the configured Show Desktop shortcut; refusing to retire the widget")
+
+def make_plan(report, height, prefs=None, binding=None):
     if not 20 <= height <= 100:
         raise ValueError("Panel height outside qualified range")
     prefs = preferred_apps() if prefs is None else prefs
@@ -126,8 +146,11 @@ def make_plan(report, height, prefs=None):
     bottom, right = by_location["bottom"], by_location[side]
     if bottom["screen"] != right["screen"]:
         raise ValueError("Panels are on different screens")
+    require_meta_d(binding)
     left = bottom["widgets"]
     other = right["widgets"]
+    retire = [{"id": w["id"], "type": w["type"], "index": w.get("index", 0), "general": w.get("general", {})}
+              for w in sorted(left, key=lambda x: x.get("index", 0)) if w["type"] in RETIRED]
     all_widgets = left + other
     if sum(w["type"] == HEALTH for w in all_widgets) != 1:
         raise ValueError("Expected exactly one existing hamStatus")
@@ -179,6 +202,9 @@ def make_plan(report, height, prefs=None):
     for w in other:
         if w["id"] in drop or w["type"] == ICON:
             continue
+        if w["type"] in RETIRED:
+            drop.append(w["id"])                         # leaves with the side panel; not moved into the survivor
+            continue
         twins = [x for x in left if x["type"] == w["type"]]
         if twins:
             # Only plugins that hold no state of their own may be retired as duplicates, and only if identical.
@@ -191,7 +217,7 @@ def make_plan(report, height, prefs=None):
     if sources or pins != survivor["launchers"]:
         merge = {"id": survivor["id"], "old": survivor["launchers"], "new": pins, "sources": sources}
     return {"bottom":bottom["id"],"right":right["id"],"side":side,"height":height,
-            "width":1921,"move":move,"drop":drop,"merge":merge,
+            "width":1921,"move":move,"drop":drop,"merge":merge,"retire":retire,
             "original":report}
 
 def gap_from_capture(data):
@@ -222,7 +248,7 @@ def measure_gap():
 
 def plan_preview(plan):
     return preview(plan["bottom"], plan["right"], plan["height"], plan["width"],
-                   plan["move"], plan["drop"], plan.get("merge"), True, plan["side"])
+                   plan["move"], plan["drop"], plan.get("merge"), True, plan["side"], plan.get("retire", ()))
 
 def state_dir():
     state = Path(os.environ.get("XDG_STATE_HOME", Path.home()/".local/state"))/"helix"/"panel-preview"
@@ -242,12 +268,12 @@ def backup():
     print(f"Pre-change on-disk backup: {target}", flush=True)
     return target
 
-def preview(bottom, right, height, width, ids, drop, merge=None, activity=False, side="right"):
+def preview(bottom, right, height, width, ids, drop, merge=None, activity=False, side="right", retire=()):
     # Move existing applets, never clone them or discard settings. Explicit
     # IDs make choices reviewable against the inventory rather than guessing.
     plan = json.dumps(dict(bottom=bottom, right=right, side=side, height=height,
                            width=width, move=ids, drop=drop, merge=merge, activity=activity,
-                           rightGroup=RIGHT_GROUP))
+                           retire=list(retire), rightGroup=RIGHT_GROUP))
     return "var plan = "+plan+";\n"+r"""
 var ps = panels();
 function arrange(p, wanted) {
@@ -315,6 +341,12 @@ b.maximumLength = plan.width;
 b.length = plan.width;
 if (typeof b.floating !== "undefined") b.floating = false;
 b.hiding = "none";
+// Retire the declared widgets (their General configuration is recorded in the plan for undo). Verify identity first.
+(plan.retire || []).forEach(function(item) {
+    var w = b.widgetById(item.id);
+    if (!w || w.type !== item.type) throw Error("Retired widget identity changed since inventory");
+});
+(plan.retire || []).forEach(function(item) { b.widgetById(item.id).remove(); });
 plan.move.forEach(function(id){
     var w = r.widgetById(id);
     b.addWidget(w);
@@ -451,7 +483,10 @@ def validate_preview(plan, report):
     if {w["id"] for w in source["widgets"]} != set(plan["drop"]):
         raise ValueError("Unexpected right-panel applets")
     old = {p["id"]:p for p in plan["original"]["panels"]}
-    expected = {w["id"] for w in old[plan["bottom"]]["widgets"]} | set(plan["move"])
+    retired_ids = {item["id"] for item in plan.get("retire", [])}
+    if any(w["type"] in RETIRED for w in target["widgets"]):
+        raise ValueError("A retired widget is still on the panel")
+    expected = ({w["id"] for w in old[plan["bottom"]]["widgets"]} - retired_ids) | set(plan["move"])
     actual = {w["id"] for w in target["widgets"] if w["type"] != ACTIVITY and w["type"] not in PROTOTYPES}
     if expected != actual or sum(w["type"] == ACTIVITY for w in target["widgets"]) != 1:
         raise ValueError("Retained applets or activity widget differ from plan")
@@ -480,13 +515,26 @@ if (panels().length !== 2 || !b || !r || b.id === r.id)
 var originals = plan.original.panels;
 var oldB = originals.find(function(p){return p.id===b.id;});
 var oldR = originals.find(function(p){return p.id===r.id;});
-var oldIds = oldB.widgets.concat(oldR.widgets).map(function(w){return w.id;});
+var retired = plan.retire || [];
+var retiredIds = retired.map(function(x){return x.id;});
+var oldIds = oldB.widgets.concat(oldR.widgets).map(function(w){return w.id;})
+    .filter(function(id){return !retiredIds.includes(id);});
 var all = b.widgets().concat(r.widgets());
 if (!oldIds.every(function(id){return all.some(function(w){return w.id===id;});}) ||
     all.some(function(w){return !oldIds.includes(w.id) && w.type!=="org.alienrobot.helixactivity" && w.type!=="org.alienrobot.helixtasks";}))
     throw Error("Applet identity changed; use offline backup");
 for (var w of b.widgets("org.alienrobot.helixactivity")) w.remove();
 for (var w of b.widgets("org.alienrobot.helixtasks")) w.remove();
+// Recreate each retired widget with its recorded General configuration. Plasma assigns a new id, so keep a map.
+var idmap = {};
+retired.forEach(function(item) {
+    var nw = b.addWidget(item.type);
+    if (!nw) throw Error("Could not recreate retired widget " + item.type);
+    nw.currentConfigGroup = ["General"];
+    Object.keys(item.general || {}).forEach(function(k) { nw.writeConfig(k, item.general[k]); });
+    nw.reloadConfig();
+    idmap[item.id] = nw.id;
+});
 for (var id of plan.move) {
     if (b.widgetIds.includes(id)) r.addWidget(b.widgetById(id));
 }
@@ -516,7 +564,8 @@ restore(b, oldB);
 restore(r, oldR);
 for (var p of [b,r]) {
     var original = originals.find(function(o){return o.id===p.id;});
-    arrange(p, original.widgets.slice().sort(function(a,b){return a.index-b.index;}).map(function(w){return w.id;}));
+    arrange(p, original.widgets.slice().sort(function(a,b){return a.index-b.index;}).map(function(w){
+        return idmap[w.id] !== undefined ? idmap[w.id] : w.id;}));
 }
 print("Original two-panel layout restoration requested.");
 """
@@ -536,7 +585,10 @@ def rollback(active, plan):
         for prop in ("location","alignment","height","hiding","offset","lengthMode") + (("length",) if panel["lengthMode"] == "custom" else ()):
             if panel[prop] != actual[prop]:
                 raise ValueError(f"Rollback panel mismatch on {prop}: {panel[prop]!r} != {actual[prop]!r}")
-        strip = lambda ws: [(w["id"], w["type"], w["launchers"]) for w in sorted(ws, key=lambda w: w["index"])]
+        gone = {item["id"] for item in plan.get("retire", [])}
+        # A recreated widget gets a new id: compare retired widgets by type, everything else by id.
+        strip = lambda ws: [("retired" if w["id"] in gone or w["type"] in RETIRED else w["id"], w["type"], w["launchers"])
+                            for w in sorted(ws, key=lambda w: w["index"])]
         if strip(panel["widgets"]) != strip(actual["widgets"]):
             raise ValueError("Rollback applet settings/order mismatch")
     if plan.get("rendered_before"):
