@@ -406,51 +406,53 @@ in
           // lib.optionalAttrs config.helix.resources.enable {
             ConditionPathExists = "!/run/helix-resources/gaming";
           };
-          serviceConfig = sandbox // {
-            Type = "oneshot";
-            # Independent gate: root, from the store, evaluated before anything
-            # else. Non-zero skips the tick; the worker cannot influence it.
-            ExecCondition = "+${gate}/bin/hamcomp-discovery-gate ${gateMode}";
-            ExecStartPre = [
-              "+${refresh}/bin/hamcomp-discovery-egress-refresh"
-            ]
-            ++ lib.optional cfg.inference.enable "+${stageProfiles}/bin/hamcomp-discovery-stage-profiles";
-            ExecStart = lib.concatStringsSep " " (
-              lib.optionals cfg.bloodborne.enable [
-                "${pkgs.coreutils}/bin/timeout"
-                "--kill-after=5s"
-                "600s"
+          serviceConfig =
+            sandbox
+            // {
+              Type = "oneshot";
+              # Independent gate: root, from the store, evaluated before anything
+              # else. Non-zero skips the tick; the worker cannot influence it.
+              ExecCondition = "+${gate}/bin/hamcomp-discovery-gate ${gateMode}";
+              ExecStartPre = [
+                "+${refresh}/bin/hamcomp-discovery-egress-refresh"
               ]
-              ++ [
-                "${python}/bin/python3"
-                "-m"
-                "hamcomp.discovery_worker"
-                "--once"
-              ]
-              ++ lib.optionals cfg.inference.enable [
-                "--hamllm"
-                "${hamllm}/bin/hamllm"
-              ]
-            );
-            # General catalogue discovery always runs first. A campaign step
-            # is serialized in the same sandbox and cannot make discovery fail.
-            ExecStartPost = lib.optional cfg.bloodborne.enable "-${pkgs.coreutils}/bin/timeout --kill-after=5s 105s ${python}/bin/python3 -m hamcomp.bloodborne --hamllm ${hamllm}/bin/hamllm";
-            TimeoutStartSec =
-              if cfg.bloodborne.enable then
-                720
-              else if cfg.inference.enable then
-                600
-              else
-                150;
-            # Exit 2 is a recorded deferral (NAS down, fetch failed, model
-            # declined): silent by contract, inspectable in the journal.
-            SuccessExitStatus = 2;
-            StandardOutput = "journal";
-            StandardError = "journal";
-          }
-          // lib.optionalAttrs config.helix.resources.enable {
-            TimeoutStopSec = "15s";
-          };
+              ++ lib.optional cfg.inference.enable "+${stageProfiles}/bin/hamcomp-discovery-stage-profiles";
+              ExecStart = lib.concatStringsSep " " (
+                lib.optionals cfg.bloodborne.enable [
+                  "${pkgs.coreutils}/bin/timeout"
+                  "--kill-after=5s"
+                  "600s"
+                ]
+                ++ [
+                  "${python}/bin/python3"
+                  "-m"
+                  "hamcomp.discovery_worker"
+                  "--once"
+                ]
+                ++ lib.optionals cfg.inference.enable [
+                  "--hamllm"
+                  "${hamllm}/bin/hamllm"
+                ]
+              );
+              # General catalogue discovery always runs first. A campaign step
+              # is serialized in the same sandbox and cannot make discovery fail.
+              ExecStartPost = lib.optional cfg.bloodborne.enable "-${pkgs.coreutils}/bin/timeout --kill-after=5s 105s ${python}/bin/python3 -m hamcomp.bloodborne --hamllm ${hamllm}/bin/hamllm";
+              TimeoutStartSec =
+                if cfg.bloodborne.enable then
+                  720
+                else if cfg.inference.enable then
+                  600
+                else
+                  150;
+              # Exit 2 is a recorded deferral (NAS down, fetch failed, model
+              # declined): silent by contract, inspectable in the journal.
+              SuccessExitStatus = 2;
+              StandardOutput = "journal";
+              StandardError = "journal";
+            }
+            // lib.optionalAttrs config.helix.resources.enable {
+              TimeoutStopSec = "15s";
+            };
         };
 
         hamcomp-discovery-probe = {
