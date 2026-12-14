@@ -267,14 +267,14 @@ live theme are session state); the owner's visual acceptance of everything.
   a loaded one: run `--unload` first, only with Plane mode OFF). Shortcuts now `Meta+Num+1` recall, `Meta+Num+0` Plane mode. Gaze/Games
   are not configured (no `gaze.json`/`games.json`). It is session state, not declarative: it will not survive a login.
 - **Plane mode qualified live (owner pressed Meta+Num+0):** log `plane on` and `verified 5 aligned, 0 failed`, no `skip ghostty`;
-  Ghostty's title bar and icon are gone and its content starts directly under the panel. **Not yet confirmed:** that pressing
-  Meta+Num+0 again restores Ghostty's decorations without restarting it (the fixture says yes; the owner has not yet tried it live).
+  Ghostty's title bar and icon are gone and its content starts directly under the panel. **Confirmed by the owner (2026-12-14):** pressing
+  Meta+Num+0 again restores Ghostty's decorations without restarting it, so the live Plane-mode round trip for the Ghostty fix is qualified.
 - **Seam:** the Helix Plasma Style now also replaces `widgets/panel-background.svg` (generator): square corners, solid fill (default is
   85 % opaque), shadow parts off, every hint untouched. Verified at 4x: clean straight vertical boundary at the half, square panel
   corner, no shadow on the terminal. Remaining and not Helix's to change: Firefox draws its own window buttons (+ and the chevrons and
   close) in its tab strip; hiding them is a Firefox profile change (userChrome.css), not done. Firefox's tab strip bottom edge (y~44)
   and the panel's (y=49) differ by ~5 px: fixed by Firefox's own density, or by changing the approved panel height (not done).
-- **Still open:** owner to press Meta+Num+0 again and confirm Ghostty's decorations return; promote or discard the Helix Tasks widget;
+- **Still open:** promote or discard the Helix Tasks widget;
   make the controller and theme declarative (login autostart already exists in the repo for the controller; deployment is the owner's
   rebuild); Gaze and Games; reconcile `desktop/named-planes` onto `desktop/panel-consolidation`; refresh the hamLife assessment at
   closure (hamLife PRs #5 and #7 are merged).
