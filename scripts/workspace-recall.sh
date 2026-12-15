@@ -3,7 +3,7 @@
 set -euo pipefail
 case ${1:-} in
   --help|-h)
-    printf 'Usage: %s {--preview|--login|--unload}\n' "$0"
+    printf 'Usage: %s {--preview|--preview-hamyak|--login|--unload}\n' "$0"
     exit 0
     ;;
 esac
@@ -19,7 +19,7 @@ dbus=(busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting)
 keys=(heroic steam firefox hamtunes signal google-chat zed dolphin ghostty)
 remove_units() {
   local key
-  for key in "${keys[@]}" spotify; do
+  for key in "${keys[@]}" spotify hamyak signal google-chat; do
     rm -f -- "$runtime/helix-prime-preview-$key.service"
   done
   systemctl --user daemon-reload
@@ -52,9 +52,11 @@ unload_script() {
   return 1
 }
 login=false
+hamyak=false
 case ${1:-} in
   --unload) ;;
   --preview) ;;
+  --preview-hamyak) hamyak=true ;;
   --login)
     [[ $(id -un) == "${HELIX_WORKSPACE_USER:-tristan}" ]] || exit 0
     [[ ${XDG_CURRENT_DESKTOP:-} == *KDE* ]] || exit 0
@@ -62,7 +64,7 @@ case ${1:-} in
     # Let Plasma and any independently configured startup apps settle.
     sleep 15
     ;;
-  *) printf 'Usage: %s {--preview|--login|--unload}\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s {--preview|--preview-hamyak|--login|--unload}\n' "$0" >&2; exit 2 ;;
 esac
 mkdir -p -- "$runtime"
 exec 9>"$XDG_RUNTIME_DIR/helix-desktop-prime.lock"
@@ -127,6 +129,7 @@ declare -A entries=(
   [steam]='steam.desktop'
   [firefox]='firefox.desktop'
   [hamtunes]='com.hamology.hamTunes.desktop'
+  [hamyak]='org.helix.hamYak.desktop'
   [signal]='signal.desktop signal-desktop.desktop'
   [google-chat]='firefox.webapp-5c7fd9c2-aa82-4517-b09d-9267515e6561.desktop'
   [zed]='dev.zed.Zed.desktop zed.desktop'
@@ -148,6 +151,22 @@ find_entry() {
   done
   return 1
 }
+# Preview explicitly opts in. Packaged login only selects the combined
+# slot if the operator has commissioned it and the launcher still exists.
+if [[ $login == true && -f ${XDG_CONFIG_HOME:-$HOME/.config}/helix/desktop-prime-hamyak ]]; then
+  if find_entry "${entries[hamyak]}" >/dev/null; then
+    hamyak=true
+  else
+    printf 'hamYak launcher absent; retaining standalone messaging slots.\n' >&2
+  fi
+fi
+if [[ $hamyak == true ]]; then
+  if ! find_entry "${entries[hamyak]}" >/dev/null; then
+    printf 'hamYak desktop entry missing; register it before preview.\n' >&2
+    exit 1
+  fi
+  keys=(heroic steam firefox hamtunes hamyak zed dolphin ghostty)
+fi
 unit_arg() {
   local value=$1
   [[ $value != *$'\n'* ]] || return 1
@@ -186,10 +205,11 @@ for key in "${keys[@]}"; do
   } > "$runtime/helix-prime-preview-$key.service"
 done
 systemctl --user daemon-reload
-if [[ $login == true || -n $gaze_json || -n $panel_inset || -n $games_json ]]; then
+if [[ $login == true || $hamyak == true || -n $gaze_json || -n $panel_inset || -n $games_json ]]; then
   generated_script=$(mktemp "$XDG_RUNTIME_DIR/helix-prime-login.XXXXXX.js")
   {
     if [[ $login == true ]]; then printf 'const desktopPrimeLogin = true;\n'; fi
+    if [[ $hamyak == true ]]; then printf 'const desktopPrimeHamYak = true;\n'; fi
     if [[ -n $panel_inset ]]; then printf 'const helixPanelInset = %s;\n' "$panel_inset"; fi
     if [[ -n $gaze_json ]]; then printf 'const helixGazeConfig = %s;\n' "$gaze_json"; fi
     if [[ -n $games_json ]]; then printf 'const helixGamesConfig = %s;\n' "$games_json"; fi

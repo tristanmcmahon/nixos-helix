@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Read-only live Desktop Prime capture; no recall or window mutations.
 set -Eeuo pipefail
+all=false
+case "${1:-}" in
+  "") ;;
+  --all) all=true ;;
+  *) printf 'Usage: %s [--all]\n' "$0" >&2; exit 2 ;;
+esac
 : "${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR required}"
 tmp=$(mktemp "$XDG_RUNTIME_DIR/helix-prime-capture.XXXXXXXX.js")
 tag=$(basename "$tmp" .js)
@@ -17,16 +23,11 @@ cleanup() {
   rm -f -- "$tmp"
 }
 trap cleanup EXIT
-printf 'const marker = "%s";\n' "$marker" > "$tmp"
-case ${1:-} in
-  --all) printf 'const captureAll = true;\n' >> "$tmp" ;;
-  "") printf 'const captureAll = false;\n' >> "$tmp" ;;
-  *) printf 'Usage: %s [--all]\n' "$0" >&2; exit 2 ;;
-esac
+printf 'const marker = "%s";\nconst captureAll = %s;\n' "$marker" "$all" > "$tmp"
 cat >> "$tmp" <<'JS'
 const apps = [
   "com.heroicgameslauncher.hgl", "steam", "firefox",
-  "com.hamology.hamTunes", "signal",
+  "com.hamology.hamTunes", "org.helix.hamYak", "signal",
   "firefox.webapp-5c7fd9c2-aa82-4517-b09d-9267515e6561",
   "dev.zed.Zed", "org.kde.dolphin", "com.mitchellh.ghostty"
 ];
