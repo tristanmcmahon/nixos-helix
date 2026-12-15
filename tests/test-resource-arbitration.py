@@ -67,6 +67,41 @@ class ResourceTest(unittest.TestCase):
         self.c.hold.touch()
         self.assertFalse(r.admit(self.root, running))
 
+    def test_momentary_contention_is_not_a_game_lease(self):
+        import threading
+        (self.root / "lease").touch()
+        r.publish(self.root, "idle")
+        running = lambda _: "active"
+        held, release = threading.Event(), threading.Event()
+
+        def probe():
+            with (self.root / "lease").open("rb") as other:
+                fcntl.flock(other, fcntl.LOCK_EX)
+                held.set()
+                release.wait(5)
+
+        worker = threading.Thread(target=probe)
+        worker.start()
+        held.wait()
+        threading.Timer(0.08, release.set).start()   # released well inside the retry window
+        self.assertTrue(r.admit(self.root, running))
+        with (self.root / "lease").open("rb") as mine:
+            worker.join()
+            self.assertTrue(r.acquire_exclusive(mine))
+
+    def test_persistent_shared_lease_is_still_gaming(self):
+        (self.root / "lease").touch()
+        with (self.root / "lease").open("rb") as game, (self.root / "lease").open("rb") as mine:
+            fcntl.flock(game, fcntl.LOCK_SH)
+            self.assertFalse(r.acquire_exclusive(mine))
+
+    def test_admit_leaves_the_lease_free_for_the_daemon(self):
+        (self.root / "lease").touch()
+        r.publish(self.root, "idle")
+        self.assertTrue(r.admit(self.root, lambda _: "active"))
+        with (self.root / "lease").open("rb") as mine:
+            fcntl.flock(mine, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
     def test_detect_steam_game_but_not_steam_client(self):
         proc = self.root / "123"
         proc.mkdir()

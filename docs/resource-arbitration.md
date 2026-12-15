@@ -68,3 +68,9 @@ accepts an intentionally inactive Ollama during confirmed gaming state.
 No boot, EFI, golden recovery, GC, vendor snapshot or NAS data changes are
 required. A privileged operator can override systemd policy; this is workload
 arbitration, not a security boundary against the owner.
+
+## Admission probes and lease contention
+
+`helix-resources admit` and the daemon both test the lease with a non-blocking exclusive lock. A running game holds it shared for its whole life, so persistent failure means gaming. Failure for a few milliseconds only means someone else (a probe, the daemon's own scan) held it. Both sides now retry for about a quarter of a second before concluding that a game holds the lease, and `admit` does its slow checks (status file, unit state) before touching the lease so a probe holds it for an instant. Before this change roughly one probe in nine was denied on an idle machine, and a probe could make the daemon declare gaming and stop Ollama under a running inference.
+
+Consequences, measured by independent review (concurrent probes, real separate-process shared holder): with 4 to 64 probes hammering the lease, the old daemon declared gaming on 87-97% of its attempts and denied 84-96% of probes; the fixed daemon declared gaming 0 times in about 2,000 attempts and denied 0 probes. No probe admitted while a shared lease was held. Detecting a real game now takes up to 0.25 s longer (worst case about 1.25 s from launch plus the time to stop Ollama). A probe burst lasting longer than the whole retry window could in principle still cause one spurious stop; that is fail-safe for gaming. GPU contention is prevented by the launcher ordering (`helix-game` waits for the published `gaming` state with Ollama inactive), not by `admit`.
