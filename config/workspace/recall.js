@@ -310,7 +310,7 @@ function gazeRect(index, ctx) {
         layout.find(s => s.name === "ghostty"),
         layout.find(s => s.name === "hamtunes"),
         {x:1919,y:1532,width:1921,height:628}][index];
-    const inset = index === 1 ? gazeConfig.topInset : 0;
+    const inset = index === 1 ? panelInset : 0;
     return {x:ctx.output.geometry.x+source.x,
         y:ctx.output.geometry.y+source.y+inset,
         width:source.width,height:source.height-inset};
@@ -325,7 +325,7 @@ function geometryOf(w) {
 function enterGaze() {
     const ctx=context();
     if (!ctx || busy || activePlane !== "Prime" || !gazeConfig ||
-        gazeSlots.length !== 4 || workspace.currentDesktop !== ctx.desktop) return false;
+        gazeSlots.length !== 4 || panelInset <= 0 || workspace.currentDesktop !== ctx.desktop) return false;
     // Do not disrupt fullscreen games or any other fullscreen window.
     if (workspace.windowList().some(w => onCanonical(w,ctx) && !w.minimized && w.fullScreen)) {
         console.warn("HELIX_PLANES: fullscreen window; Gaze refused");

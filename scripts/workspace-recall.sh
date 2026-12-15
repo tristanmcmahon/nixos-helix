@@ -92,7 +92,7 @@ fi
 gaze_file=${HELIX_GAZE_LAYOUT:-${XDG_CONFIG_HOME:-$HOME/.config}/helix/gaze.json}
 gaze_json=""
 if [[ -f $gaze_file ]]; then
-  gaze_json=$(jq -ce 'if type=="object" and (.topInset|type=="number" and .>=0 and .<=100 and floor==.) and (.slots|type=="array" and length==4 and all(.[]; type=="object" and (.app|type=="string" and length>0) and (((.caption // "")|type=="string") and ((.resourceName // "")|type=="string")) and (((.caption // "")|length>0) or ((.resourceName // "")|length>0)))) then {topInset, slots:[.slots[]|{app,caption,resourceName}]} else error("invalid Gaze layout") end' "$gaze_file")
+  gaze_json=$(jq -ce 'if type=="object" and (.slots|type=="array" and length==4 and all(.[]; type=="object" and (.app|type=="string" and length>0) and (((.caption // "")|type=="string") and ((.resourceName // "")|type=="string")) and (((.caption // "")|length>0) or ((.resourceName // "")|length>0)))) then {slots:[.slots[]|{app,caption,resourceName}]} else error("invalid Gaze layout") end' "$gaze_file")
 fi
 # Match QKeySequence Meta+Num: MetaModifier | KeypadModifier | digit.
 # Fail closed on any conflict or unsupported registry query.
