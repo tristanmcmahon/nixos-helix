@@ -1,0 +1,13 @@
+{
+  "KPlugin": {
+    "Id": "org.alienrobot.helixtasks",
+    "Name": "Helix Tasks",
+    "Description": "Icon-only task manager for the Helix panel: desaturated icons, state as a line on the panel's top edge. Built on Plasma's TasksModel.",
+    "Version": "0.1.0",
+    "License": "MIT",
+    "Category": "Windows and Tasks",
+    "Icon": "preferences-system-windows"
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

@@ -99,6 +99,13 @@ require_contains "$helix_theme" '--key showMediaControls --type bool false'
 grep -qF -- '--adw-accent-rgb: 103, 184, 122' "$system_closure/etc/helix/theme/steam.css"
 [[ -r $system_closure/sw/share/themes/Breeze-Dark/settings.ini ]]
 [[ -r $system_closure/sw/share/icons/breeze-dark/index.theme ]]
+# The Helix Plasma Style must exist and must follow the active colour scheme: a `colors` file would override it
+# again, which is exactly the blue-grey Breeze Dark surface it replaces.
+helix_style=$system_closure/sw/share/plasma/desktoptheme/helix
+[[ -r $helix_style/metadata.json && -r $helix_style/widgets/tasks.svg ]]
+grep -qF '"Id": "helix"' "$helix_style/metadata.json"
+[[ ! -e $helix_style/colors ]]
+[[ -r $helix_style/widgets/panel-background.svg ]]
 # The login theme script also enforces Plasma's performance baseline every
 # login: no compositor eye-candy, no splash, tearing allowed for fullscreen
 # games, and Baloo's file indexer disabled.
