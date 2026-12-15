@@ -45,6 +45,7 @@ in
     ./system/users.nix
     ./system/locale.nix
     ./system/memory-pressure.nix
+    ./system/resources.nix
     ./system/commands.nix
     ./services/maintenance.nix
     ./services/backup.nix
