@@ -103,8 +103,8 @@ fi
 # Match QKeySequence Meta+Num: MetaModifier | KeypadModifier | digit.
 # Fail closed on any conflict or unsupported registry query.
 shortcut_keys=(0x31 0x30)
-if [[ -n $gaze_json ]]; then shortcut_keys+=(0x01000039); fi
-if [[ -n $games_json ]]; then shortcut_keys+=(0x0100003a); fi
+if [[ -n $gaze_json ]]; then shortcut_keys+=(0x32); fi
+if [[ -n $games_json ]]; then shortcut_keys+=(0x33); fi
 for key in "${shortcut_keys[@]}"; do
   if [[ $(busctl --user call org.kde.kglobalaccel /kglobalaccel \
     org.kde.KGlobalAccel globalShortcutAvailable '(ai)s' \
@@ -206,6 +206,6 @@ loaded=true
 busctl --user call org.kde.KWin "/Scripting/Script${BASH_REMATCH[1]}" org.kde.kwin.Script run
 success=true
 printf 'Desktop Prime loaded. Meta+Num+1: recall; Meta+Num+0: Plane mode.\n'
-if [[ -n $gaze_json ]]; then printf 'Gaze configured. Meta+F10: switch Prime / Gaze.\n'; fi
+if [[ -n $gaze_json ]]; then printf 'Gaze configured. Meta+Num+2: select Gaze.\n'; fi
 
-if [[ -n $games_json ]]; then printf 'Games configured. Meta+F11: switch Prime / Games.\n'; fi
+if [[ -n $games_json ]]; then printf 'Games configured. Meta+Num+3: select Games.\n'; fi
