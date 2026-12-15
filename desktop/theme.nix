@@ -117,7 +117,8 @@ let
               map (theme: "${theme}) scheme=${schemeName theme} ;;") themes
             )}
           esac
-          plasma-apply-desktoptheme breeze-dark
+          # A missing style must not take the rest of this KDE block down with it (set -e).
+          plasma-apply-desktoptheme helix || plasma-apply-desktoptheme breeze-dark
           kwriteconfig6 --file kdeglobals --group KDE --key widgetStyle Breeze
           kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key library org.kde.breeze
           kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key theme Breeze
@@ -194,6 +195,14 @@ let
       printf 'Applied the current Helix Steam skin. Start Steam to inspect it.\n'
     '';
   };
+  # The Helix Plasma Style. It deliberately ships NO `colors` file: Breeze Dark's fixed colours (a blue-grey window
+  # background) override the active Helix colour scheme on every Plasma surface, so panels, popups and tooltips stopped
+  # following the palette. Without one, every surface takes the scheme's colours. It overrides only the task-button
+  # artwork (quieter chrome); everything else falls back to Plasma's default style.
+  plasmaStyle = pkgs.runCommand "helix-plasma-style" { } ''
+    mkdir -p "$out/share/plasma/desktoptheme"
+    cp -r ${../config/plasma/desktoptheme/helix} "$out/share/plasma/desktoptheme/helix"
+  '';
 in
 {
   programs.dconf.enable = true;
@@ -201,13 +210,17 @@ in
   environment = {
     # KPackage must discover a real package directory, not the merged profile
     # directory whose individual symlinks fail its path-containment checks.
-    sessionVariables.XDG_DATA_DIRS = lib.mkBefore [ "${greeterPresentation}/share" ];
+    sessionVariables.XDG_DATA_DIRS = lib.mkBefore [
+      "${greeterPresentation}/share"
+      "${plasmaStyle}/share"
+    ];
     systemPackages = [
       themeFamily
       pkgs.kdePackages.breeze-gtk
       pkgs.kdePackages.breeze-icons
       pkgs.kdePackages.kconfig
       helixTheme
+      plasmaStyle
       applyTheme
       applySteamTheme
       (lib.hiPrio greeterPresentation)

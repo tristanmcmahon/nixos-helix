@@ -18,6 +18,11 @@ cleanup() {
 }
 trap cleanup EXIT
 printf 'const marker = "%s";\n' "$marker" > "$tmp"
+case ${1:-} in
+  --all) printf 'const captureAll = true;\n' >> "$tmp" ;;
+  "") printf 'const captureAll = false;\n' >> "$tmp" ;;
+  *) printf 'Usage: %s [--all]\n' "$0" >&2; exit 2 ;;
+esac
 cat >> "$tmp" <<'JS'
 const apps = [
   "com.heroicgameslauncher.hgl", "steam", "firefox",
@@ -30,12 +35,13 @@ function rect(g) {
 }
 const output = workspace.screens.find(s => String(s.name) === "DP-3");
 const windows = workspace.windowList().filter(w => w.normalWindow &&
-    apps.some(a => a.toLowerCase() === String(w.resourceClass).toLowerCase()));
+    (captureAll || apps.some(a => a.toLowerCase() === String(w.resourceClass).toLowerCase())));
 const capture = {
     output: output ? {name:String(output.name), geometry:rect(output.geometry)} : null,
     desktop: String(workspace.currentDesktop.name),
     windows: windows.map(w => ({
         app:String(w.resourceClass), geometry:rect(w.frameGeometry),
+        ...(captureAll ? {caption:String(w.caption),resourceName:String(w.resourceName)} : {}),
         output:w.output ? String(w.output.name) : null,
         desktops:w.desktops.map(d => String(d.name)),
         onAllDesktops:w.onAllDesktops,
