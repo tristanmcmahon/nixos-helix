@@ -74,8 +74,8 @@ accepted panel.json reservation before reloading the previous controller.
 
 Inventoried read-only from the running session (one DP-3 output, 3840x2160):
 
-- Bottom panel `2` (the survivor): kickoff, pager, task manager (pins: System Settings, `preferred://filemanager`,
-  `preferred://browser`, Ghostty, Steam, Heroic), separator, system tray, clock, show-desktop.
+- Bottom panel `2` (the survivor): kickoff, ~~pager~~ (retired), task manager (pins: System Settings, `preferred://filemanager`,
+  `preferred://browser`, Ghostty, Steam, Heroic), separator, system tray, clock, ~~show-desktop~~ (retired).
 - Side panel `48`: a **left-edge vertical** panel (not the right edge): a second kickoff, a second separator, six
   single-launcher icon widgets (Firefox, Ghostty, Steam, Obsidian, hamCade and **hamCade again**) and hamStatus.
 
@@ -89,7 +89,7 @@ The side panel has no task manager, so there is nothing to merge task-manager-to
 - retires a second kickoff or separator only when its whole General configuration equals the survivor's;
   any other duplicate plugin needs explicit review;
 - moves hamStatus; adds the activity applet after it. The pager is left in place: with one virtual desktop it does
-  nothing useful, but retiring it is a visual decision for acceptance, not for the planner.
+  nothing useful, so it is **retired** (owner decision, 15 Dec 2026; see "Retired widgets").
 
 Both panels auto-hide today (`dodgewindows`); the permanent panel is `hiding=none`.
 
@@ -103,8 +103,8 @@ below the panel instead of relying on how it got there. The terminal is 1920 wid
 gap check accepts a 1920 or 1921 wide slot anchored to the right edge.
 
 ## Justification (commission #9)
-Left: K-menu (and the pager, tasks, separator as before). Right: the seven jewels (hamStatus pips, then the three
-activity lamps), the clock, the utility drawer (system tray chevron), then show-desktop. There is no spacer applet:
+Left: K-menu (tasks, separator as before). Right: the seven jewels (hamStatus pips, then the three
+activity lamps), the clock, then the utility drawer (system tray chevron). There is no spacer applet:
 the task manager is the flexible element. `RIGHT_GROUP` in `scripts/panel-consolidate.py` is the single rank list;
 the preview script arranges the panel from it, `panel_order()` mirrors it for tests, and `validate_preview` rejects
 a readback in any other order (so `auto-preview` rolls back automatically). Widget IDs, pins, theme, lamp telemetry
@@ -124,7 +124,8 @@ script/Python rank agreement, readback rejection, QML elasticity). These cannot 
 3. Pin enough launchers (or open windows) to exceed the free space: tasks shrink and clip; jewels, clock and drawer
    do not move, and the drawer chevron still opens and dismisses.
 4. Lamps and hamStatus still update and hover; clock opens; pins identical to `inventory` before/after.
-5. Check the show-desktop button's last position is acceptable (owner decision), and that the stock task manager
+5. Retired widgets: the pager and show-desktop button are gone from the panel; **press Meta+D**: the desktop is shown
+   (peeked) and pressing it again restores the windows. Also check that the stock task manager
    (not only helixtasks) behaves the same way; if it does not, the stock widget needs an explicit fill, which is
    outside this commission's file scope.
 6. `undo-preview` still restores the original layout, then log out/in for persistence.
@@ -201,3 +202,21 @@ Not yet done, and not claimable without the attended session:
 Keep hamLife read-only. Keep hamFence the service-health authority and hamStatus its presentation.
 
 > **Resuming?** Read `docs/operation-planes-handoff.md` first: it records the live preview state, the open lamp-rendering defect, backups and the ordered next steps.
+
+## Retired widgets (owner decision, 15 Dec 2026)
+
+The pager and the show-desktop button are redundant: there is one virtual desktop and the KWin shortcut Meta+D
+("Peek at Desktop") already does the show-desktop job. The panel planner retires them.
+
+- **Declarative:** `RETIRED` in `scripts/panel-consolidate.py` is the single declaration. `make_plan` records every
+  retired widget (id, type, index and its General configuration) in the plan; nothing else is removed.
+- **Meta+D keeps working:** it is a KWin global shortcut (`kglobalshortcutsrc`, group `kwin`, key `Show Desktop`),
+  not a panel widget, so removing the widget does not affect it. The planner never writes that setting, and it
+  **refuses to retire the widget unless Meta+D is the configured binding** (`require_meta_d`).
+- **Reversible:** `undo-preview` (and the automatic rollback after a failed preview) recreates each retired widget
+  from the plan with its recorded configuration and puts it back at its original position. Plasma assigns a new
+  applet id on recreation, so the rollback check compares retired widgets by type and everything else by id.
+  The pre-change on-disk backup of `plasma-org.kde.plasma.desktop-appletsrc` is still taken.
+- **Verified offline:** the planner, shortcut guard, plan record and rollback comparison (36 fixtures); the preview
+  and undo scripts are syntactically valid. Not verified: the Plasma scripting calls themselves (`remove()`,
+  `addWidget(type)`), which need the attended session on the real panel.
