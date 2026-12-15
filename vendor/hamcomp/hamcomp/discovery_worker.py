@@ -332,6 +332,10 @@ def main(argv=None) -> int:
                       help="verify mount identity and writability only; write nothing")
     parser.add_argument("--hamllm", type=Path,
                         help="trusted local hamLLM executable; only after idle/egress qualification")
+    parser.add_argument("--deep-agent", action="store_true",
+                        help="enable the local research agent (needs --hamllm); OFF by default and separate from "
+                             "--hamllm, which the host already passes for the cheaper triage. Only after the "
+                             "activation gate in docs/local-autonomy-workbench.md")
     args = parser.parse_args(argv)
     try:
         # Existing, independently provisioned directory only. No fallback.
@@ -343,7 +347,7 @@ def main(argv=None) -> int:
             if args.hamllm:
                 researcher = lambda repo, source: research.investigate(args.hamllm, repo, source, timeout=60)
             deep = None
-            if args.hamllm:
+            if args.hamllm and args.deep_agent:     # a separate, explicit opt-in: --hamllm alone never starts it
                 deep = lambda repo: research_agent.investigate(repo, fetch_public, seconds=95)
             tick(state, researcher=researcher, deep_researcher=deep,
                  reviewer=lambda title, now, platform: reviews.lookup(title, fetch_public, now, platform))
