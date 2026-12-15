@@ -187,6 +187,61 @@ class RenderedGeometryTests(unittest.TestCase):
         self.assertFalse(panel.docks_equal(before, rendered(dock(1919, 0, 1921, 49), SIDE)))   # moved
         self.assertFalse(panel.docks_equal(before, rendered(dock(0, 2100, 1075, 60))))        # a panel is missing
 
+class JustificationTests(unittest.TestCase):
+    """Commission #9: K-menu and tasks left; jewels, clock and drawer right; tasks absorb the gap."""
+    KICK, PAGER, TASKS, SEP = "org.kde.plasma.kickoff", "org.kde.plasma.pager", "org.kde.plasma.icontasks", "org.kde.plasma.marginsseparator"
+    TRAY, CLOCK, SHOW = "org.kde.plasma.systemtray", "org.kde.plasma.digitalclock", "org.kde.plasma.showdesktop"
+
+    def types(self, widgets):
+        return [t for _, t in widgets]
+
+    def test_group_is_right_justified_in_rank_order(self):
+        current = [(3, self.KICK), (4, self.PAGER), (5, self.TASKS), (6, self.SEP), (7, self.TRAY),
+                   (19, self.CLOCK), (20, self.SHOW), (77, panel.HEALTH), (90, panel.ACTIVITY)]
+        self.assertEqual(self.types(panel.panel_order(current)),
+                         [self.KICK, self.PAGER, self.TASKS, self.SEP, panel.HEALTH, panel.ACTIVITY,
+                          self.CLOCK, self.TRAY, self.SHOW])
+
+    def test_left_widgets_keep_their_relative_order_and_ids(self):
+        current = [(9, "x.b"), (3, self.KICK), (7, self.TRAY), (5, self.TASKS)]
+        self.assertEqual(panel.panel_order(current), [(9, "x.b"), (3, self.KICK), (5, self.TASKS), (7, self.TRAY)])
+
+    def test_ordering_is_idempotent_and_a_permutation(self):
+        current = [(7, self.TRAY), (3, self.KICK), (19, self.CLOCK), (5, self.TASKS), (77, panel.HEALTH)]
+        once = panel.panel_order(current)
+        self.assertEqual(sorted(once), sorted(current))
+        self.assertEqual(panel.panel_order(once), once)
+
+    def test_preview_script_carries_the_same_rank_list(self):
+        js = panel.preview(2, 48, 49, 1921, [77], [49], activity=True, side="left")
+        self.assertIn(json.dumps(panel.RIGHT_GROUP), js)
+        self.assertIn("plan.rightGroup.indexOf", js)
+        self.assertNotIn("order.push(health)", js)           # the old 'before the tray' insertion is gone
+        self.assertEqual(panel.RIGHT_GROUP[:2], [panel.HEALTH, panel.ACTIVITY])   # lamps stay adjacent to hamStatus
+
+    def test_validate_preview_rejects_instrumentation_left_of_tasks(self):
+        def report(kinds):
+            ws = [{"id": 10 + i, "type": t, "index": i, "launchers": []} for i, t in enumerate(kinds)]
+            return {"panels": [{"id": 2, "location": "top", "alignment": "right", "hiding": "none", "height": 49,
+                                "minimumLength": 1921, "maximumLength": 1921, "floating": False, "widgets": ws},
+                               {"id": 48, "location": "left", "widgets": []}]}
+        plan = {"bottom": 2, "right": 48, "side": "left", "height": 49, "width": 1921, "drop": [], "merge": None,
+                "move": [], "original": {"panels": [{"id": 2, "widgets": []}, {"id": 48, "widgets": []}]}}
+        good = [self.KICK, self.TASKS, panel.HEALTH, panel.ACTIVITY, self.CLOCK, self.TRAY]
+        bad = [self.KICK, panel.HEALTH, panel.ACTIVITY, self.TASKS, self.CLOCK, self.TRAY]
+        plan["original"]["panels"][0]["widgets"] = [{"id": 10 + i, "type": t} for i, t in enumerate(good)
+                                                     if t not in (panel.HEALTH, panel.ACTIVITY)]
+        # Order failure must be the reason; identity checks are exercised elsewhere, so only assert the order message.
+        with self.assertRaises(ValueError) as caught:
+            panel.validate_preview(plan, report(bad))
+        self.assertIn("right-justified", str(caught.exception))
+
+    def test_tasks_widget_is_elastic_left_aligned_and_clipped(self):
+        qml = (Path(__file__).parent.parent / "plasmoids/org.alienrobot.helixtasks/contents/ui/main.qml").read_text()
+        for needle in ("Layout.fillWidth: true", "Layout.minimumWidth: cell", "clip: true", "anchors.left: parent.left"):
+            self.assertIn(needle, qml)
+        self.assertNotIn("Layout.minimumWidth: tasksModel.count", qml)   # minimum must not equal natural width
+
 class MutationSafetyTests(unittest.TestCase):
     def test_a_script_error_is_not_success(self):
         with mock.patch.object(panel, "evaluate", return_value="file:///x.js:12: Error: Would lose hamStatus"):

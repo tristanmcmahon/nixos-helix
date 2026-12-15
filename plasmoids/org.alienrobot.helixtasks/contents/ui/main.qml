@@ -16,7 +16,11 @@ PlasmoidItem {
     id: root
     readonly property int cell: 42
     readonly property int iconSize: 28
-    Layout.minimumWidth: tasksModel.count * cell
+    // Left-justified and elastic: it asks for its natural width, grows into the free gap (so everything after it in the
+    // panel is pushed to the right edge), and under overflow shrinks down to a single cell and clips, so it can never
+    // displace the instrumentation to its right.
+    Layout.fillWidth: true
+    Layout.minimumWidth: cell
     Layout.preferredWidth: tasksModel.count * cell
     Layout.minimumHeight: 30
     Layout.preferredHeight: 30
@@ -39,8 +43,11 @@ PlasmoidItem {
         Item {
             implicitWidth: tasksModel.count * root.cell
             implicitHeight: 30
+            clip: true
             Row {
-                anchors.fill: parent
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
                 Repeater {
                     model: tasksModel
                     delegate: Item {
