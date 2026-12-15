@@ -17,6 +17,23 @@ BUSY = {"gamescope", "retroarch", "pcsx2-qt", "rpcs3", "shadps4",
         "dolphin-emu", "gzdoom", "uzdoom", "ppsspp", "PPSSPPSDL"}
 
 
+def acquire_exclusive(lock, attempts: int = 6, delay: float = 0.05) -> bool:
+    """Try to take the lease exclusively, riding out momentary contention.
+
+    A running game holds the lease shared for as long as it runs, so it blocks
+    every attempt. A probe (``admit``) or the daemon itself holds it for
+    milliseconds, so a single failed attempt must not be read as "gaming".
+    """
+    for attempt in range(attempts):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if attempt + 1 < attempts:
+                time.sleep(delay)
+    return False
+
+
 def publish(root: Path, value: str) -> None:
     if status(root) == value:
         return
@@ -106,11 +123,7 @@ def daemon(root: Path, owner: str, worker: bool) -> None:
         while True:
             exclusive = False
             try:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    exclusive = True
-                except BlockingIOError:
-                    pass
+                exclusive = acquire_exclusive(lock)
                 if not exclusive or detected_game(uid):
                     controller.gaming()
                 else:
@@ -146,10 +159,16 @@ def launch(root: Path, command: list[str]) -> int:
 def admit(root: Path, state=active) -> bool:
     # A missing or transitional authority never grants background access.
     try:
+        # Everything that can be slow happens before the lease is touched, so a
+        # probe holds it only for the instant needed to look for a shared holder.
+        if (status(root) != "idle" or (root / "gaming").exists()
+                or state("helix-resource-arbiter.service") != "active"):
+            return False
         with (root / "lease").open("rb") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return (status(root) == "idle" and not (root / "gaming").exists()
-                    and state("helix-resource-arbiter.service") == "active")
+            if not acquire_exclusive(lock):
+                return False
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            return True
     except (OSError, subprocess.SubprocessError):
         return False
 
