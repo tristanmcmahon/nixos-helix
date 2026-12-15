@@ -49,34 +49,39 @@ in
       game
     ];
 
-    # The owner may hold a shared lock; only the root arbiter can publish
-    # status, replace the lease inode or inhibit Ollama.
-    systemd.tmpfiles.rules = [
-      "d /run/helix-resources 0755 root root -"
-      "f /run/helix-resources/lease 0640 root ${helix.group} -"
-    ];
-
     helix.health.criticalUnits = [ "helix-resource-arbiter.service" ];
-    systemd.services.helix-resource-arbiter = {
-      description = "Helix foreground GPU resource authority";
-      wantedBy = [ "multi-user.target" ];
-      after = [
-        "systemd-tmpfiles-setup.service"
-        "ollama.service"
-      ];
-      serviceConfig = {
-        ExecStart = "${arbiter}/bin/helix-resources daemon --owner ${helix.user}${lib.optionalString config.helix.hamcomp.discovery.enable " --worker"}";
-        Restart = "always";
-        RestartSec = 1;
-      };
-    };
 
-    # Stop the server rather than freeze its process: freezing retains VRAM.
-    # Prevent direct loopback clients or service start requests from reopening
-    # it while the root-owned gaming inhibitor exists.
-    systemd.services.ollama = {
-      unitConfig.ConditionPathExists = "!/run/helix-resources/gaming";
-      serviceConfig.TimeoutStopSec = "15s";
+    systemd = {
+      # The owner may hold a shared lock; only the root arbiter can publish
+      # status, replace the lease inode or inhibit Ollama.
+      tmpfiles.rules = [
+        "d /run/helix-resources 0755 root root -"
+        "f /run/helix-resources/lease 0640 root ${helix.group} -"
+      ];
+
+      services = {
+        helix-resource-arbiter = {
+          description = "Helix foreground GPU resource authority";
+          wantedBy = [ "multi-user.target" ];
+          after = [
+            "systemd-tmpfiles-setup.service"
+            "ollama.service"
+          ];
+          serviceConfig = {
+            ExecStart = "${arbiter}/bin/helix-resources daemon --owner ${helix.user}${lib.optionalString config.helix.hamcomp.discovery.enable " --worker"}";
+            Restart = "always";
+            RestartSec = 1;
+          };
+        };
+
+        # Stop the server rather than freeze its process: freezing retains VRAM.
+        # Prevent direct loopback clients or service start requests from reopening
+        # it while the root-owned gaming inhibitor exists.
+        ollama = {
+          unitConfig.ConditionPathExists = "!/run/helix-resources/gaming";
+          serviceConfig.TimeoutStopSec = "15s";
+        };
+      };
     };
   };
 }
