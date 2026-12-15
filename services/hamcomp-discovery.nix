@@ -192,6 +192,12 @@ let
       max_gpu_mem=${toString hc.maxGpuMemoryMiB}
       busy_processes=(${lib.escapeShellArgs hc.busyProcesses})
     ''
+    + lib.optionalString config.helix.resources.enable ''
+      if ! ${config.helix.resources.command} admit; then
+        printf "hamcomp gate: skipped: Helix resource policy\n" >&2
+        exit 1
+      fi
+    ''
     + builtins.readFile ../scripts/hamcomp-discovery-gate.sh;
   };
 
@@ -394,49 +400,59 @@ in
             "network-online.target"
           ];
           wants = [ "network-online.target" ];
-          unitConfig.RequiresMountsFor = hc.mountPoint;
-          serviceConfig = sandbox // {
-            Type = "oneshot";
-            # Independent gate: root, from the store, evaluated before anything
-            # else. Non-zero skips the tick; the worker cannot influence it.
-            ExecCondition = "+${gate}/bin/hamcomp-discovery-gate ${gateMode}";
-            ExecStartPre = [
-              "+${refresh}/bin/hamcomp-discovery-egress-refresh"
-            ]
-            ++ lib.optional cfg.inference.enable "+${stageProfiles}/bin/hamcomp-discovery-stage-profiles";
-            ExecStart = lib.concatStringsSep " " (
-              lib.optionals cfg.bloodborne.enable [
-                "${pkgs.coreutils}/bin/timeout"
-                "--kill-after=5s"
-                "600s"
-              ]
-              ++ [
-                "${python}/bin/python3"
-                "-m"
-                "hamcomp.discovery_worker"
-                "--once"
-              ]
-              ++ lib.optionals cfg.inference.enable [
-                "--hamllm"
-                "${hamllm}/bin/hamllm"
-              ]
-            );
-            # General catalogue discovery always runs first. A campaign step
-            # is serialized in the same sandbox and cannot make discovery fail.
-            ExecStartPost = lib.optional cfg.bloodborne.enable "-${pkgs.coreutils}/bin/timeout --kill-after=5s 105s ${python}/bin/python3 -m hamcomp.bloodborne --hamllm ${hamllm}/bin/hamllm";
-            TimeoutStartSec =
-              if cfg.bloodborne.enable then
-                720
-              else if cfg.inference.enable then
-                600
-              else
-                150;
-            # Exit 2 is a recorded deferral (NAS down, fetch failed, model
-            # declined): silent by contract, inspectable in the journal.
-            SuccessExitStatus = 2;
-            StandardOutput = "journal";
-            StandardError = "journal";
+          unitConfig = {
+            RequiresMountsFor = hc.mountPoint;
+          }
+          // lib.optionalAttrs config.helix.resources.enable {
+            ConditionPathExists = "!/run/helix-resources/gaming";
           };
+          serviceConfig =
+            sandbox
+            // {
+              Type = "oneshot";
+              # Independent gate: root, from the store, evaluated before anything
+              # else. Non-zero skips the tick; the worker cannot influence it.
+              ExecCondition = "+${gate}/bin/hamcomp-discovery-gate ${gateMode}";
+              ExecStartPre = [
+                "+${refresh}/bin/hamcomp-discovery-egress-refresh"
+              ]
+              ++ lib.optional cfg.inference.enable "+${stageProfiles}/bin/hamcomp-discovery-stage-profiles";
+              ExecStart = lib.concatStringsSep " " (
+                lib.optionals cfg.bloodborne.enable [
+                  "${pkgs.coreutils}/bin/timeout"
+                  "--kill-after=5s"
+                  "600s"
+                ]
+                ++ [
+                  "${python}/bin/python3"
+                  "-m"
+                  "hamcomp.discovery_worker"
+                  "--once"
+                ]
+                ++ lib.optionals cfg.inference.enable [
+                  "--hamllm"
+                  "${hamllm}/bin/hamllm"
+                ]
+              );
+              # General catalogue discovery always runs first. A campaign step
+              # is serialized in the same sandbox and cannot make discovery fail.
+              ExecStartPost = lib.optional cfg.bloodborne.enable "-${pkgs.coreutils}/bin/timeout --kill-after=5s 105s ${python}/bin/python3 -m hamcomp.bloodborne --hamllm ${hamllm}/bin/hamllm";
+              TimeoutStartSec =
+                if cfg.bloodborne.enable then
+                  720
+                else if cfg.inference.enable then
+                  600
+                else
+                  150;
+              # Exit 2 is a recorded deferral (NAS down, fetch failed, model
+              # declined): silent by contract, inspectable in the journal.
+              SuccessExitStatus = 2;
+              StandardOutput = "journal";
+              StandardError = "journal";
+            }
+            // lib.optionalAttrs config.helix.resources.enable {
+              TimeoutStopSec = "15s";
+            };
         };
 
         hamcomp-discovery-probe = {

@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Helix-owned gaming lease and local-inference arbitration (Linux/systemd)."""
+from __future__ import annotations
+
+import argparse
+import fcntl
+from pathlib import Path
+import pwd
+import subprocess
+import sys
+import time
+
+ROOT = Path("/run/helix-resources")
+OLLAMA = "ollama.service"
+WORKER = "hamcomp-discovery.service"
+BUSY = {"gamescope", "retroarch", "pcsx2-qt", "rpcs3", "shadps4",
+        "dolphin-emu", "gzdoom", "uzdoom", "ppsspp", "PPSSPPSDL"}
+
+
+def publish(root: Path, value: str) -> None:
+    if status(root) == value:
+        return
+    tmp = root / ".status"
+    tmp.write_text(value + "\n")
+    tmp.chmod(0o644)
+    tmp.replace(root / "status")
+
+
+def status(root: Path) -> str:
+    try:
+        return (root / "status").read_text().strip()
+    except OSError:
+        return "unavailable"
+
+
+def systemctl(*args: str) -> str:
+    return subprocess.run(["systemctl", *args], check=True, text=True,
+                          stdout=subprocess.PIPE, timeout=45).stdout.strip()
+
+
+def active(unit: str) -> str:
+    return systemctl("show", "--property=ActiveState", "--value", unit)
+
+
+def detected_game(uid: int, proc: Path = Path("/proc")) -> bool:
+    """Best-effort fallback; explicit leases provide pre-launch protection."""
+    for entry in proc.iterdir():
+        if not entry.name.isdecimal():
+            continue
+        try:
+            if entry.stat().st_uid != uid:
+                continue
+            if (entry / "comm").read_text().strip() in BUSY:
+                return True
+            env = (entry / "environ").read_bytes().split(b"\0")
+            if any(x.startswith(b"SteamAppId=") and x[11:].isdigit()
+                   and int(x[11:]) > 0 for x in env):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+class Controller:
+    def __init__(self, root: Path, worker: bool, ctl=systemctl, state=active):
+        self.root = root
+        self.worker = worker
+        self.ctl = ctl
+        self.state = state
+        self.hold = root / "gaming"
+        self.resume = root / "resume-ollama"
+
+    def gaming(self) -> None:
+        # Record restoration intent before publishing the start inhibitor.
+        if not self.hold.exists():
+            if self.state(OLLAMA) in {"active", "activating", "reloading"}:
+                self.resume.touch()
+            publish(self.root, "draining")
+            self.hold.touch()
+        units = [unit for unit in ([WORKER] if self.worker else []) + [OLLAMA]
+                 if self.state(unit) != "inactive"]
+        if units:
+            self.ctl("stop", *units)
+        if self.state(OLLAMA) != "inactive":
+            raise RuntimeError("Ollama did not stop cleanly")
+        if self.worker and self.state(WORKER) != "inactive":
+            raise RuntimeError("discovery worker did not stop cleanly")
+        publish(self.root, "gaming")
+
+    def idle(self) -> None:
+        if self.hold.exists() or self.resume.exists():
+            publish(self.root, "restoring")
+            self.hold.unlink(missing_ok=True)
+            if self.resume.exists():
+                self.ctl("start", OLLAMA)
+                if self.state(OLLAMA) != "active":
+                    raise RuntimeError("Ollama restoration failed")
+                self.resume.unlink()
+        publish(self.root, "idle")
+
+
+def daemon(root: Path, owner: str, worker: bool) -> None:
+    uid = pwd.getpwnam(owner).pw_uid
+    controller = Controller(root, worker)
+    with (root / "lease").open("rb") as lock:
+        while True:
+            exclusive = False
+            try:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    exclusive = True
+                except BlockingIOError:
+                    pass
+                if not exclusive or detected_game(uid):
+                    controller.gaming()
+                else:
+                    # Hold exclusive lock across restoration and publication.
+                    controller.idle()
+            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                publish(root, "error")
+                print(f"resource arbitration: {exc}", file=sys.stderr, flush=True)
+            finally:
+                if exclusive:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+            time.sleep(1)
+
+
+def launch(root: Path, command: list[str]) -> int:
+    if not command:
+        raise ValueError("helix-game requires a command")
+    with (root / "lease").open("rb") as lock:
+        # The shared lock covers the entire foreground command. It also
+        # survives wrapper death if the child retains the inherited descriptor.
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if (status(root) == "gaming" and (root / "gaming").exists()
+                    and active("helix-resource-arbiter.service") == "active"
+                    and active(OLLAMA) == "inactive"):
+                return subprocess.call(command, pass_fds=(lock.fileno(),))
+            time.sleep(0.2)
+        print("helix-game: GPU handoff not confirmed; game not launched", file=sys.stderr)
+        return 75
+
+
+def admit(root: Path, state=active) -> bool:
+    # A missing or transitional authority never grants background access.
+    try:
+        with (root / "lease").open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return (status(root) == "idle" and not (root / "gaming").exists()
+                    and state("helix-resource-arbiter.service") == "active")
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="mode", required=True)
+    serve = sub.add_parser("daemon")
+    serve.add_argument("--owner", required=True)
+    serve.add_argument("--worker", action="store_true")
+    sub.add_parser("status")
+    sub.add_parser("admit")
+    game = sub.add_parser("game")
+    game.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    if args.mode == "daemon":
+        daemon(ROOT, args.owner, args.worker)
+    elif args.mode == "status":
+        print(status(ROOT))
+    elif args.mode == "admit":
+        return int(not admit(ROOT))
+    else:
+        return launch(ROOT, args.command)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(f"helix-resources: {exc}", file=sys.stderr)
+        sys.exit(1)
