@@ -453,7 +453,14 @@ in
               );
               # General catalogue discovery always runs first. A campaign step
               # is serialized in the same sandbox and cannot make discovery fail.
-              ExecStartPost = lib.optional cfg.bloodborne.enable "-${lib.concatStringsSep " " leased} ${pkgs.coreutils}/bin/timeout --kill-after=5s 105s ${python}/bin/python3 -m hamcomp.bloodborne --hamllm ${hamllm}/bin/hamllm";
+              ExecStartPost = lib.optional cfg.bloodborne.enable "-${
+                lib.concatStringsSep " " (
+                  leased
+                  ++ [
+                    "${pkgs.coreutils}/bin/timeout --kill-after=5s 105s ${python}/bin/python3 -m hamcomp.bloodborne --hamllm ${hamllm}/bin/hamllm"
+                  ]
+                )
+              }";
               TimeoutStartSec =
                 if cfg.bloodborne.enable then
                   720

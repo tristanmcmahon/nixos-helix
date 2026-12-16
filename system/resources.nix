@@ -57,9 +57,10 @@ in
       tmpfiles.rules = [
         "d /run/helix-resources 0755 root root -"
         "f /run/helix-resources/lease 0640 root ${helix.group} -"
-        # Advisory mutex between local-inference clients (hamLife qualification and engineering, hamComp discovery). It is a
-        # separate file so the gaming lease above is untouched; world-writable only in that any user may flock it (it holds no data).
-        "f /run/helix-resources/inference 0666 root root -"
+        # Advisory mutex between local-inference clients (hamLife qualification and engineering, hamComp discovery). A separate file so
+        # the gaming lease above is untouched. flock(2) needs only a readable descriptor, so it is read-only for everyone but root
+        # (no one can truncate it); any reader can still hold it, which can only starve inference, never gaming or the arbiter.
+        "f /run/helix-resources/inference 0644 root root -"
       ];
 
       services = {

@@ -13,7 +13,7 @@ class InferenceLease(unittest.TestCase):
     def test_one_lock_file_everywhere(self):
         res = (ROOT / "system/resources.nix").read_text()
         disc = (ROOT / "services/hamcomp-discovery.nix").read_text()
-        self.assertIn('"f %s 0666 root root -"' % LEASE, res)
+        self.assertIn('"f %s 0644 root root -"' % LEASE, res)
         self.assertIn('inferenceLease = "%s";' % LEASE, disc)
         self.assertEqual(sorted(set(re.findall(r"/run/helix-resources/[a-z]+", disc))), ["/run/helix-resources/gaming", LEASE])
 
@@ -28,7 +28,10 @@ class InferenceLease(unittest.TestCase):
         disc = (ROOT / "services/hamcomp-discovery.nix").read_text()
         self.assertIn("flock --nonblock ${inferenceLease} true", disc)       # gate probe (root)
         self.assertIn("leased\n                ++ lib.optionals cfg.bloodborne.enable", disc)   # ExecStart
-        self.assertIn('-${lib.concatStringsSep " " leased} ${pkgs.coreutils}/bin/timeout', disc)   # ExecStartPost
+        # ExecStartPost: the command is joined WITH the lease prefix as one list, so an empty prefix leaves no stray space ("- /bin/..."
+        # is an "Empty path" that systemd silently drops)
+        self.assertIn("leased\n                  ++ [", disc)
+        self.assertNotIn('"-${lib.concatStringsSep " " leased} ', disc)
         self.assertIn("--conflict-exit-code", disc)
 
     def test_only_when_resources_and_inference_are_enabled(self):
