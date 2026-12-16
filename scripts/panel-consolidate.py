@@ -67,6 +67,18 @@ ACTIVITY = "org.alienrobot.helixactivity"
 PROTOTYPES = {"org.alienrobot.helixtasks"}
 HEALTH = "org.alienrobot.hamstatus"
 
+# Right-justified group, in left-to-right rank order: the seven jewels (hamStatus pips + three activity lamps), the
+# clock and the utility drawer (system tray chevron), then show-desktop (kept where it was: last).
+RIGHT_GROUP = [HEALTH, ACTIVITY, "org.kde.plasma.digitalclock", "org.kde.plasma.systemtray",
+               "org.kde.plasma.showdesktop"]
+
+def panel_order(widgets):
+    """Final left-to-right order for (id, type) pairs given in their current order: non-group widgets keep their
+    relative order on the left; group members follow in RIGHT_GROUP rank order (stable within a rank)."""
+    head = [w for w in widgets if w[1] not in RIGHT_GROUP]
+    tail = sorted((w for w in widgets if w[1] in RIGHT_GROUP), key=lambda w: RIGHT_GROUP.index(w[1]))
+    return head + tail
+
 ICON = "org.kde.plasma.icon"
 # Plugins whose duplicate is provably redundant when their entire General configuration is identical.
 STATELESS = {"org.kde.plasma.kickoff", "org.kde.plasma.marginsseparator"}
@@ -234,7 +246,8 @@ def preview(bottom, right, height, width, ids, drop, merge=None, activity=False,
     # Move existing applets, never clone them or discard settings. Explicit
     # IDs make choices reviewable against the inventory rather than guessing.
     plan = json.dumps(dict(bottom=bottom, right=right, side=side, height=height,
-                           width=width, move=ids, drop=drop, merge=merge, activity=activity))
+                           width=width, move=ids, drop=drop, merge=merge, activity=activity,
+                           rightGroup=RIGHT_GROUP))
     return "var plan = "+plan+";\n"+r"""
 var ps = panels();
 function arrange(p, wanted) {
@@ -314,19 +327,22 @@ if (plan.activity) {
     var activity = b.addWidget("org.alienrobot.helixactivity");
     if (!activity) throw Error("Activity widget creation failed");
 }
-// Final order: the bottom panel's own order, with hamStatus then the activity lamps just before the system tray
-// (or at the end if there is none). Indices shift as others are assigned, so repeat until it reads back.
+// Final order: everything that is not instrumentation keeps its existing relative order on the left (K-menu, tasks...);
+// the right group (plan.rightGroup: hamStatus, activity lamps, clock, tray drawer, show-desktop) follows in that rank
+// order. The task manager fills the width between them, so the group is right-justified. Mirrors panel_order() in Python.
+// Indices shift as others are assigned, so arrange() repeats until it reads back.
 var health = b.widgets("org.alienrobot.hamstatus")[0];
 var lamps = b.widgets("org.alienrobot.helixactivity")[0];
 var existing = b.widgets().filter(function(w){return w !== health && w !== lamps;})
     .sort(function(a, c){return a.index - c.index;});
-var tray = existing.filter(function(w){return w.type === "org.kde.plasma.systemtray";})[0];
-var order = [];
-existing.forEach(function(w){
-    if (w === tray) { order.push(health); if (lamps) order.push(lamps); }
-    order.push(w);
-});
-if (!tray) { order.push(health); if (lamps) order.push(lamps); }
+var head = existing.filter(function(w){return plan.rightGroup.indexOf(w.type) < 0;});
+var tail = existing.filter(function(w){return plan.rightGroup.indexOf(w.type) >= 0;});
+tail.push(health);
+if (lamps) tail.push(lamps);
+tail = tail.map(function(w, i){return {w: w, i: i};}).sort(function(a, c){
+    return (plan.rightGroup.indexOf(a.w.type) - plan.rightGroup.indexOf(c.w.type)) || (a.i - c.i);
+}).map(function(x){return x.w;});
+var order = head.concat(tail);
 arrange(b, order.map(function(w){return w.id;}));
 print("Preview requested. Original right panel and its remaining widgets retained.");
 """
@@ -428,6 +444,8 @@ def validate_preview(plan, report):
     kinds = [w["type"] for w in order]
     if ACTIVITY not in kinds or HEALTH not in kinds or kinds.index(ACTIVITY) != kinds.index(HEALTH) + 1:
         raise ValueError("The activity lamps are not adjacent to hamStatus")
+    if [w["id"] for w in order] != [i for i, _ in panel_order([(w["id"], w["type"]) for w in order])]:
+        raise ValueError("Panel is not left-justified tasks with a right-justified instrumentation group")
     if source["location"] != plan["side"]:
         raise ValueError("Original side panel moved")
     if {w["id"] for w in source["widgets"]} != set(plan["drop"]):
