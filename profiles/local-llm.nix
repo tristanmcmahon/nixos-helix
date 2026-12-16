@@ -57,6 +57,10 @@ in
         # more of each model stays on the GPU; q8_0 is close to lossless.
         OLLAMA_FLASH_ATTENTION = "1";
         OLLAMA_KV_CACHE_TYPE = "q8_0";
+        # Keep 1.5 GiB of VRAM for the desktop. Measured 2026-12-17: with the 27B resident the GPU holds 15.6 of 16.3 GiB (650 MiB left),
+        # and the compositor then fails to allocate (nvidia-drm "Failed to allocate NVKMS memory", pageflip timeouts; ~144,000 log lines in six
+        # minutes on 2026-12-16 22:37). Ollama offloads fewer layers to honour this, trading some throughput for a usable desktop.
+        OLLAMA_GPU_OVERHEAD = "1610612736";
         # Local models only: hamComp's discovery gate refuses inference unless
         # the running Ollama proves cloud features are off.
         OLLAMA_NO_CLOUD = "1";
