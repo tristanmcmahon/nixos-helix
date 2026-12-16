@@ -198,6 +198,13 @@ let
         exit 1
       fi
     ''
+    + lib.optionalString (config.helix.resources.enable && cfg.inference.enable) ''
+      # One local-inference client at a time: a second model evicts the first and both thrash (audit 2026-12-17).
+      if ! ${pkgs.util-linux}/bin/flock --nonblock ${inferenceLease} true; then
+        printf "hamcomp gate: skipped: inference lease held by another client\n" >&2
+        exit 1
+      fi
+    ''
     + builtins.readFile ../scripts/hamcomp-discovery-gate.sh;
   };
 
@@ -221,6 +228,15 @@ let
   };
 
   gateMode = if cfg.inference.enable then "discovery-inference" else "discovery";
+  # Take the shared inference lease around every hamComp command that calls Ollama; busy means the tick quietly does nothing.
+  inferenceLease = "/run/helix-resources/inference";
+  leased = lib.optionals (config.helix.resources.enable && cfg.inference.enable) [
+    "${pkgs.util-linux}/bin/flock"
+    "--nonblock"
+    "--conflict-exit-code"
+    "0"
+    inferenceLease
+  ];
 
   stageProfiles = pkgs.writeShellApplication {
     name = "hamcomp-discovery-stage-profiles";
@@ -418,7 +434,8 @@ in
               ]
               ++ lib.optional cfg.inference.enable "+${stageProfiles}/bin/hamcomp-discovery-stage-profiles";
               ExecStart = lib.concatStringsSep " " (
-                lib.optionals cfg.bloodborne.enable [
+                leased
+                ++ lib.optionals cfg.bloodborne.enable [
                   "${pkgs.coreutils}/bin/timeout"
                   "--kill-after=5s"
                   "600s"
@@ -436,7 +453,7 @@ in
               );
               # General catalogue discovery always runs first. A campaign step
               # is serialized in the same sandbox and cannot make discovery fail.
-              ExecStartPost = lib.optional cfg.bloodborne.enable "-${pkgs.coreutils}/bin/timeout --kill-after=5s 105s ${python}/bin/python3 -m hamcomp.bloodborne --hamllm ${hamllm}/bin/hamllm";
+              ExecStartPost = lib.optional cfg.bloodborne.enable "-${lib.concatStringsSep " " leased} ${pkgs.coreutils}/bin/timeout --kill-after=5s 105s ${python}/bin/python3 -m hamcomp.bloodborne --hamllm ${hamllm}/bin/hamllm";
               TimeoutStartSec =
                 if cfg.bloodborne.enable then
                   720
