@@ -1,5 +1,15 @@
 let
-  baseline = (import <nixpkgs/nixos> { configuration = ../configuration.nix; }).config;
+  # The shipped configuration enables arbitration; the disabled case is exercised explicitly.
+  shipped = (import <nixpkgs/nixos> { configuration = ../configuration.nix; }).config;
+  baseline =
+    (import <nixpkgs/nixos> {
+      configuration =
+        { lib, ... }:
+        {
+          imports = [ ../configuration.nix ];
+          helix.resources.enable = lib.mkForce false;
+        };
+    }).config;
   system = import <nixpkgs/nixos> {
     configuration = {
       imports = [ ../configuration.nix ];
@@ -9,6 +19,7 @@ let
   inherit (system) config;
   lib = system.pkgs.lib;
 in
+assert shipped.helix.resources.enable;
 assert !baseline.helix.resources.enable;
 assert !(baseline.systemd.services ? helix-resource-arbiter);
 assert config.helix.resources.enable;

@@ -1,7 +1,10 @@
 # Helix resource arbitration — gaming-first phase 1
 
-Status: opt-in candidate; not physically qualified. No production activation is
-part of this change. Helix owns the policy, not hamLLM or hamComp.
+Status: enabled in the shipped configuration (`helix.resources.enable = true`), matching what has run on Helix since a test
+activation on 2026-12-15 18:17 NZDT and what hamLife's factory requires (it starts work only when `helix-resources status` is
+`idle`). A reboot or a deploy without this setting removes the arbiter. Observed live: status `idle` gating the factory. NOT yet
+observed live: a real gaming preemption (no gaming event has been recorded), so preemption latency and restore remain
+unqualified on the physical host. Helix owns the policy, not hamLLM or hamComp.
 
 ## Contract
 
