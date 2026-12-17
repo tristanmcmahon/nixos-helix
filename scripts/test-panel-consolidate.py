@@ -24,7 +24,7 @@ def fixture():
 
 class PlannerTests(unittest.TestCase):
     def test_merge(self):
-        p=panel.make_plan(fixture(),40,{})
+        p=panel.make_plan(fixture(),40,{},META_D)
         self.assertEqual(p["merge"]["new"],["a","b","c"])
         self.assertEqual(p["drop"],[5])
         self.assertEqual(p["move"],[6])
@@ -92,7 +92,7 @@ class LiveTopologyTests(unittest.TestCase):
             panel.gap_from_capture(twin)
 
     def test_the_real_topology_plans(self):
-        p = panel.make_plan(live_fixture(), 49, PREFS)
+        p = panel.make_plan(live_fixture(), 49, PREFS, META_D)
         self.assertEqual((p["bottom"], p["right"], p["side"]), (2, 48, "left"))
         self.assertEqual(p["move"], [77])                       # only hamStatus is unique to the side panel
         self.assertEqual(sorted(p["drop"]), [49, 52, 71, 72, 73, 74, 75, 78])
@@ -103,7 +103,7 @@ class LiveTopologyTests(unittest.TestCase):
         self.assertEqual({s["id"] for s in p["merge"]["sources"]}, {71, 72, 73, 74, 75, 78})
 
     def test_every_side_widget_is_accounted_for(self):
-        p = panel.make_plan(live_fixture(), 49, PREFS)
+        p = panel.make_plan(live_fixture(), 49, PREFS, META_D)
         ids = {w["id"] for w in live_fixture()["panels"][1]["widgets"]}
         self.assertEqual(set(p["move"]) | set(p["drop"]), ids)
         self.assertFalse(set(p["move"]) & set(p["drop"]))
