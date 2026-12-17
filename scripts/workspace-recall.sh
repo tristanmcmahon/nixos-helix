@@ -208,7 +208,8 @@ systemctl --user daemon-reload
 if [[ $login == true || $hamyak == true || -n $gaze_json || -n $panel_inset || -n $games_json ]]; then
   generated_script=$(mktemp "$XDG_RUNTIME_DIR/helix-prime-login.XXXXXX.js")
   {
-    printf 'const desktopPrimeLogin = %s;\nconst desktopPrimeHamYak = %s;\n' "$login" "$hamyak"
+    if [[ $login == true ]]; then printf 'const desktopPrimeLogin = true;\n'; fi
+    if [[ $hamyak == true ]]; then printf 'const desktopPrimeHamYak = true;\n'; fi
     if [[ -n $panel_inset ]]; then printf 'const helixPanelInset = %s;\n' "$panel_inset"; fi
     if [[ -n $gaze_json ]]; then printf 'const helixGazeConfig = %s;\n' "$gaze_json"; fi
     if [[ -n $games_json ]]; then printf 'const helixGamesConfig = %s;\n' "$games_json"; fi
