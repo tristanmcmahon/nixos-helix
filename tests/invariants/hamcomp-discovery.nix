@@ -46,6 +46,13 @@ assert enabled.users.users.${hc.user}.uid == hc.uid;
 assert enabled.users.users.${hc.user}.isSystemUser;
 assert enabled.users.users.${hc.user}.extraGroups == [ ];
 assert service.User == hc.user;
+# hamllm is not importable by the worker: the vendored research agent stays
+# inert (it returns None on ImportError) until its activation blockers clear.
+assert builtins.any (lib.hasPrefix "PYTHONPATH=") service.Environment;
+assert
+  !(builtins.any (lib.hasInfix "hamllm") (
+    builtins.filter (lib.hasPrefix "PYTHONPATH=") service.Environment
+  ));
 assert service.NoNewPrivileges;
 assert service.CapabilityBoundingSet == "";
 # Egress is enforced by the root-owned nftables table, refreshed from DNS by

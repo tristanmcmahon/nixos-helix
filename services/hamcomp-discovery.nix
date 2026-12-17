@@ -38,6 +38,7 @@ let
         "discovery_worker.py"
         "local_advice.py"
         "research.py"
+        "research_agent.py"
         "reviews.py"
         "paths.py"
         "provenance.py"
