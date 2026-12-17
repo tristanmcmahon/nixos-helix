@@ -1,0 +1,70 @@
+# Helix resource arbitration — gaming-first phase 1
+
+Status: opt-in candidate; not physically qualified. No production activation is
+part of this change. Helix owns the policy, not hamLLM or hamComp.
+
+## Contract
+
+Desktop and foreground gaming take precedence over all local inference.
+Explicitly requested inference also yields during a game. Autonomous work is
+lowest priority. CPU, RAM and I/O arbitration beyond the existing hamComp
+limits is a later phase; this implementation controls GPU access by stopping
+the entire local Ollama server, not by claiming CUDA scheduling priority.
+
+Enable for an attended test configuration with:
+
+    helix.resources.enable = true;
+
+For strict pre-launch protection, set the Steam game's launch options to:
+
+    helix-game %command%
+
+Or run a native/emulated game with:
+
+    helix-game executable arguments
+
+The wrapper holds a shared flock for the lifetime of the foreground command,
+including while alt-tabbed. Concurrent wrapped games can coexist. It waits
+for the root arbiter to confirm that the hamComp worker and Ollama are stopped
+before starting the game. If the handoff cannot be confirmed it exits 75
+rather than silently launching into contention. Launchers that detach must
+wrap the actual foreground process instead.
+
+The arbiter also polls owner processes for SteamAppId and a limited set of
+known emulators/game executables. This is best-effort detection, not a
+pre-launch guarantee; unknown non-Steam games need the explicit wrapper.
+A detection false positive defers inference rather than harms a game.
+
+The root-owned gaming inhibitor prevents systemd from starting Ollama again
+while playing. The root gate defers hamComp ticks. On release, the arbiter
+restores Ollama if it was running before gaming; hamComp resumes on its
+existing timer, not by replaying a killed inference request. The model loader may repeat its normal start-time tag checks after restoration.
+The runtime restoration intent survives arbiter restarts. Direct clients receive connection
+failure while the local server is stopped; transparent queuing is not provided.
+
+Status: helix-resources status (idle, draining, gaming, restoring, error).
+Journal: journalctl -u helix-resource-arbiter.
+A critical health check still requires the arbiter to be active, and only
+accepts an intentionally inactive Ollama during confirmed gaming state.
+
+## Attended qualification (required before enabling in production)
+
+- Run repository static fixtures, Nix evaluation and build with feature enabled.
+- Confirm the owner and root can hold/read the lease and the worker cannot
+  change its inode or root-owned state. Verify existing hamComp containment.
+- With inference active, launch a wrapped game; record worker stop, Ollama
+  stop, freed VRAM in nvidia-smi and launch latency. Verify a new API request
+  and systemd start cannot restart the server.
+- With a game running, force a scheduled tick and verify deferral. Alt-tab,
+  run a second wrapped game, then exit one; inference must remain unavailable.
+- Exit the last game, verify the daemon and model access recover and the next
+  tick progresses. Repeat with an initially stopped Ollama.
+- Restart the arbiter mid-game and verify restoration intent and the lease.
+- Test Steam detection separately, including false positives and games launched
+  outside Steam. Compare frame-time and VRAM against the no-inference baseline.
+- Check health during gaming and after release; test failure paths, then return
+  to the previously qualified generation if anything is wrong.
+
+No boot, EFI, golden recovery, GC, vendor snapshot or NAS data changes are
+required. A privileged operator can override systemd policy; this is workload
+arbitration, not a security boundary against the owner.
