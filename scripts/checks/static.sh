@@ -158,6 +158,7 @@ printf 'Validating the Helix theme family and merge fixtures...\n'
 fixture_started=$SECONDS
 python3 scripts/test-theme-settings.py
 python3 scripts/test-panel-consolidate.py
+python3 "$repo_root/scripts/test-firefox-theme.py"
 helix_timing "subphase=fixture-theme seconds=$((SECONDS - fixture_started))"
 
 fixture_started=$SECONDS
