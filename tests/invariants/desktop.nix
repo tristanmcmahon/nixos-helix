@@ -15,6 +15,10 @@ assert
     AutoSuspendIdleTimeoutSec[$i]=1800
     SleepMode[$i]=1
   '';
+assert builtins.length (builtins.filter (name: name == "dolphin") packageNames) == 1;
+assert builtins.any (
+  package: package.helixBelligerentSimplicity or false
+) config.environment.systemPackages;
 # Every Ghostty surface, not only the first, needs Ghostty's ssh wrapper, or
 # SSH sends TERM=xterm-ghostty and Backspace/Delete break on remote hosts.
 assert
