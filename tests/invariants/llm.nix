@@ -12,7 +12,7 @@ assert !config.services.ollama.openFirewall;
 assert config.services.ollama.package == system.pkgs.ollama-cuda;
 assert config.services.ollama.user == "ollama";
 assert config.services.ollama.group == "ollama";
-assert config.services.ollama.models == "/mnt/games_nvme/ollama/models";
+assert config.services.ollama.modelsDir == "/mnt/games_nvme/ollama/models";
 assert
   config.services.ollama.loadModels == [
     "deepseek-r1:8b"
