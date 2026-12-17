@@ -5,17 +5,17 @@ Desktop 1, nine canonical window slots. Captured integer geometry is canonical.
 Heroic, Steam and Firefox overlap on the left in that proposed order.
 Ghostty receives focus. Zed and Dolphin are minimized on recall.
 
-- Meta+Pause: recall canonical geometry and decorations; request one launch
+- Meta+Num+1: recall canonical geometry and decorations; request one launch
   for each missing normal-window identity, wait at most 30 seconds for new
   windows, then settle once. Existing windows are reused. Ambiguous matches
   are skipped. Repeated presses during launch qualification are ignored.
-- Meta+ScrollLock: toggle Plane mode for currently visible managed windows
+- Meta+Num+0: toggle Plane mode for currently visible managed windows
   on the canonical desktop/output. Save their original noBorder values,
   remove compositor decorations, and align Google Chat to y=1532, height=628.
   Exit Plane mode to restore decorations and normal canonical geometry.
   Google Chat's Firefox-owned toolbar remains; it is not a KWin decoration.
-- Meta+Shift+R remains owned by Spectacle. Preview fails closed if either
-  new shortcut is already registered.
+- Meta+Shift+R remains owned by Spectacle. Preview fails closed if any enabled
+  keypad shortcut is already registered.
 - Missing monitor/desktop or ambiguous windows are not guessed at.
   App/client-side decoration and geometry constraints may prevent exact
   alignment. No unrelated windows are moved or closed.
@@ -86,7 +86,7 @@ Spotify application is uninstalled or closed by this change.
 To qualify without rebuilding the system, leave Plane mode, unload the
 current Desktop Prime script, then run this checkout's
 `scripts/workspace-recall.sh --preview`. Start hamTunes manually with its
-remembered key, close or move the old Spotify window, press Meta+Pause, and
+remembered key, close or move the old Spotify window, press Meta+Num+1, and
 verify the hamTunes geometry in KWin's read-back report. Test reversible
 Plane mode. The user-local desktop entry currently requests a terminal;
 automatic missing-window launch and cold-login behavior passed the attended
@@ -115,3 +115,67 @@ subsequent login. Remove the temporary qualification entry before deploying
 and use the next normal login to verify the packaged entry. No extra reboot
 is required for promotion. Do not claim independent session-restorer race
 elimination or untested application rendering.
+
+## Named Plane candidate: Gaze (#203)
+
+Gaze is a second composition on the same KDE desktop. It does not create
+virtual desktops or Activities, launch extra browser profiles, or change
+the permanent panel. The existing Prime shortcuts and default login remain.
+With no local Gaze configuration the old behavior is unchanged.
+
+After panel #201 is physically qualified, open four existing monitoring
+windows: central Netdata household overview, Helix compute/inference,
+hamFence services, and network/events (initial suggested content; use the
+actual existing dashboards). The existing Helix Monitor launcher opens the
+Netdata parent. The service-health portal is https://home.alienrobot.org.
+
+Run `bash scripts/workspace-capture.sh --all` locally. This includes window
+titles; do not publish the capture. Configure
+`~/.config/helix/gaze.json` with exactly four `slots` in left, top-right, middle-right,
+bottom-right order. Each slot has `app` (resourceClass), and at least one
+of `caption` or `resourceName` (exact captured values). Use stable unique
+identities; if captions change, rebind rather than guess. Gaze windows are
+excluded from Prime's app matching. No automatic launch is attempted.
+The optional config is data-only and validated using jq. Gaze shares the accepted panel.json reservation with Prime; it will not load before that reservation exists.
+
+Leave Plane mode before unloading the old controller. Load this candidate
+with `bash scripts/workspace-recall.sh --preview`. Meta+Num+2 selects Gaze. Meta+Num+1 returns to Prime and recalls it.
+Meta+Num+0 retains its Prime-only presentation toggle. Gaze refuses
+missing/ambiguous windows, fullscreen games, a wrong desktop/output, or
+constrained monitoring windows. It saves Gaze window geometry and border
+state, minimizes visible uniquely matched Prime windows, and restores Prime
+without restarting anything. It checks Gaze geometry after settling and
+returns to Prime on mismatch. Exit Gaze before unloading the controller.
+No permanent panel change is made by this controller.
+
+This is an unqualified candidate: physical window identity, stacking,
+panel reservation, fullscreen behavior, actual monitoring content and
+return-state preservation need attended verification before merge. No
+claim is made that the existing panel has already been commissioned.
+
+## Games Plane
+
+Games is a left-region substitution of Prime. Steam, Heroic and hamCade
+share the existing overlapping left rectangle; Steam is initially raised.
+Firefox is temporarily minimized, while Ghostty, hamTunes, Signal, Google Chat,
+the permanent panel and hamShell are untouched. No new desktop or Activity.
+The existing hamCade launcher (`hamcade launch`, desktop entry hamcade.desktop)
+starts ES-DE. Establish its supported windowed configuration locally; do not
+force fullscreen or rewrite its emulator settings. Open the three launchers
+and Firefox, then capture exact identity with workspace-capture.sh --all.
+Configure ~/.config/helix/games.json as an object with a hamcade field holding
+app and at least one of caption or resourceName (exact captured values).
+Games is enabled only after panel reservation is accepted. Meta+Num+3 selects
+Games; Meta+Num+2 switches to Gaze through Prime. Meta+Num+1 recalls Prime.
+The candidate does not launch missing windows automatically; it refuses
+ambiguous identities, fullscreen or constrained launchers. It snapshots
+only the four left windows, preserves their sessions and restores their
+geometry, border and minimized state on exit. A fullscreen game must be
+exited before switching; no game process is killed. Verify actual ES-DE
+windowed behavior and launcher stacking on Helix before acceptance.
+
+The named Plane shortcuts use the numeric keypad with Num Lock on, not
+number-row keys. Selecting Gaze or Games again is a no-op; Meta+Num+1
+returns to Prime and recalls it. Meta+Num+0 is the existing Prime presentation
+toggle. hamShell is unchanged. Existing owned action IDs are retained so
+the loader unregisters the previous shortcuts on reload.

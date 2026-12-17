@@ -28,7 +28,7 @@ remove_units() {
 # Remove only our action IDs, never an arbitrary binding.
 clear_shortcuts() {
   local action
-  for action in HelixDesktopPrimeRecall HelixDesktopPrimePlane; do
+  for action in HelixDesktopPrimeRecall HelixDesktopPrimePlane HelixNamedPlaneGaze HelixNamedPlaneGames; do
     busctl --user call org.kde.kglobalaccel /kglobalaccel \
       org.kde.KGlobalAccel unregister ss kwin "$action" >/dev/null
   done
@@ -83,11 +83,32 @@ elif [[ $state != 'b false' ]]; then
 fi
 clear_shortcuts
 remove_units
+panel_file=${XDG_CONFIG_HOME:-$HOME/.config}/helix/panel.json
+panel_inset=""
+if [[ -f $panel_file ]]; then
+  panel_inset=$(jq -er 'if .output=="DP-3" and .width==1921 and (.topInset|type=="number" and .>=20 and .<=100 and floor==.) then .topInset else error("invalid panel reservation") end' "$panel_file")
+fi
+# Optional local composition. Validate before embedding data in KWin code.
+gaze_file=${HELIX_GAZE_LAYOUT:-${XDG_CONFIG_HOME:-$HOME/.config}/helix/gaze.json}
+gaze_json=""
+if [[ -f $gaze_file && -n $panel_inset ]]; then
+  gaze_json=$(jq -ce 'if type=="object" and (.slots|type=="array" and length==4 and all(.[]; type=="object" and (.app|type=="string" and length>0) and (((.caption // "")|type=="string") and ((.resourceName // "")|type=="string")) and (((.caption // "")|length>0) or ((.resourceName // "")|length>0)))) then {slots:[.slots[]|{app,caption,resourceName}]} else error("invalid Gaze layout") end' "$gaze_file")
+fi
+# Games is an optional exact local binding to the hamCade ES-DE frontend.
+games_file=${HELIX_GAMES_LAYOUT:-${XDG_CONFIG_HOME:-$HOME/.config}/helix/games.json}
+games_json=""
+if [[ -f $games_file && -n $panel_inset ]]; then
+  games_json=$(jq -ce 'if type=="object" and (.hamcade|type=="object" and (.app|type=="string" and length>0) and (((.caption // "")|type=="string") and ((.resourceName // "")|type=="string")) and (((.caption // "")|length>0) or ((.resourceName // "")|length>0))) then {hamcade:(.hamcade|{app,caption,resourceName})} else error("invalid Games layout") end' "$games_file")
+fi
+# Match QKeySequence Meta+Num: MetaModifier | KeypadModifier | digit.
 # Fail closed on any conflict or unsupported registry query.
-for key in 0x01000008 0x01000026; do
+shortcut_keys=(0x31 0x30)
+if [[ -n $gaze_json ]]; then shortcut_keys+=(0x32); fi
+if [[ -n $games_json ]]; then shortcut_keys+=(0x33); fi
+for key in "${shortcut_keys[@]}"; do
   if [[ $(busctl --user call org.kde.kglobalaccel /kglobalaccel \
     org.kde.KGlobalAccel globalShortcutAvailable '(ai)s' \
-    4 "$((key | 0x10000000))" 0 0 0 "") != 'b true' ]]; then
+    4 "$((key | 0x10000000 | 0x20000000))" 0 0 0 "") != 'b true' ]]; then
     printf 'Desktop Prime shortcut occupied or unavailable: %s\n' "$key" >&2
     exit 1
   fi
@@ -165,9 +186,15 @@ for key in "${keys[@]}"; do
   } > "$runtime/helix-prime-preview-$key.service"
 done
 systemctl --user daemon-reload
-if [[ $login == true ]]; then
+if [[ $login == true || -n $gaze_json || -n $panel_inset || -n $games_json ]]; then
   generated_script=$(mktemp "$XDG_RUNTIME_DIR/helix-prime-login.XXXXXX.js")
-  { printf 'const desktopPrimeLogin = true;\n'; cat "$source_script"; } > "$generated_script"
+  {
+    if [[ $login == true ]]; then printf 'const desktopPrimeLogin = true;\n'; fi
+    if [[ -n $panel_inset ]]; then printf 'const helixPanelInset = %s;\n' "$panel_inset"; fi
+    if [[ -n $gaze_json ]]; then printf 'const helixGazeConfig = %s;\n' "$gaze_json"; fi
+    if [[ -n $games_json ]]; then printf 'const helixGamesConfig = %s;\n' "$games_json"; fi
+    cat "$source_script"
+  } > "$generated_script"
   source_script=$generated_script
 fi
 reply=$("${dbus[@]}" loadScript ss "$source_script" "$tag")
@@ -178,4 +205,7 @@ fi
 loaded=true
 busctl --user call org.kde.KWin "/Scripting/Script${BASH_REMATCH[1]}" org.kde.kwin.Script run
 success=true
-printf 'Desktop Prime loaded. Meta+Pause: recall; Meta+ScrollLock: Plane mode.\n'
+printf 'Desktop Prime loaded. Meta+Num+1: recall; Meta+Num+0: Plane mode.\n'
+if [[ -n $gaze_json ]]; then printf 'Gaze configured. Meta+Num+2: select Gaze.\n'; fi
+
+if [[ -n $games_json ]]; then printf 'Games configured. Meta+Num+3: select Games.\n'; fi
