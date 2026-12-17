@@ -102,6 +102,33 @@ panel thickness; acceptance writes the reservation, after which the controller p
 below the panel instead of relying on how it got there. The terminal is 1920 wide at `x=1920` (right edge 3840), so the
 gap check accepts a 1920 or 1921 wide slot anchored to the right edge.
 
+## Justification (commission #9)
+Left: K-menu (and the pager, tasks, separator as before). Right: the seven jewels (hamStatus pips, then the three
+activity lamps), the clock, the utility drawer (system tray chevron), then show-desktop. There is no spacer applet:
+the task manager is the flexible element. `RIGHT_GROUP` in `scripts/panel-consolidate.py` is the single rank list;
+the preview script arranges the panel from it, `panel_order()` mirrors it for tests, and `validate_preview` rejects
+a readback in any other order (so `auto-preview` rolls back automatically). Widget IDs, pins, theme, lamp telemetry
+and the drawer's `hiddenItems` are untouched; only the order changes.
+
+`org.alienrobot.helixtasks` declares `Layout.fillWidth` with a one-cell minimum: it grows into the gap and, under
+overflow, shrinks and clips instead of displacing the group to its right. Promotion of helixtasks into the stock
+task manager's slot must keep the group's order (the stock manager already fills the panel).
+
+Offline CI: `python3 scripts/test-panel-consolidate.py` (class `JustificationTests`: rank order, idempotence,
+script/Python rank agreement, readback rejection, QML elasticity). These cannot prove the rendering.
+
+### Physical acceptance (attended, not yet done)
+1. `auto-preview`, then `bash scripts/panel-geometry.sh`: dock still `1919,0,1921x49`, one side dock.
+2. Visually: K-menu flush left; tasks start immediately after it/pager/separator; jewels, clock and drawer flush
+   right with no gap between them; the free space is empty and every task icon stays left-packed.
+3. Pin enough launchers (or open windows) to exceed the free space: tasks shrink and clip; jewels, clock and drawer
+   do not move, and the drawer chevron still opens and dismisses.
+4. Lamps and hamStatus still update and hover; clock opens; pins identical to `inventory` before/after.
+5. Check the show-desktop button's last position is acceptable (owner decision), and that the stock task manager
+   (not only helixtasks) behaves the same way; if it does not, the stock widget needs an explicit fill, which is
+   outside this commission's file scope.
+6. `undo-preview` still restores the original layout, then log out/in for persistence.
+
 ## Safety of the live mutation
 Every mutating Plasma call must return its own success message; `evaluateScript` reports a thrown error as ordinary
 text, so anything else is a failure. If a preview fails at any point, or its readback does not match the plan, the
