@@ -165,8 +165,7 @@ function matches(spec) {
         });
         const prior = found.filter(w => w.output === ctx.output &&
             (w.onAllDesktops || w.desktops.includes(ctx.desktop)) &&
-            !w.minimized &&
-            Object.keys(previous).every(k => Math.abs(w.frameGeometry[k] - previous[k]) < 0.51));
+            !w.minimized && cellSnapped(w.frameGeometry, previous));
         if (prior.length === 1) return prior;
     }
     return found;
@@ -183,7 +182,7 @@ function cellSnapped(g, expected) {
         g.width * g.height >= 0.8 * expected.width * expected.height;
 }
 function targetRect(spec, ctx) {
-    const inset = spec.x === 1919 && spec.y === 0 ? panelInset : 0;
+    const inset = spec.x > 0 && spec.y === 0 ? panelInset : 0;
     return {
         x: ctx.output.geometry.x + spec.x,
         y: ctx.output.geometry.y + (plane && spec.name === "google-chat" ? 1532 : spec.y) + inset,
@@ -218,7 +217,8 @@ verify.timeout.connect(function () {
         const g = w.frameGeometry;
         const actual = {x: g.x, y: g.y, width: g.width, height: g.height};
         const aligned = spec.name === "ghostty" ? cellSnapped(actual, expected) :
-            Object.keys(expected).every(k => Math.abs(expected[k] - actual[k]) < (combined ? 0.01 : 0.51));
+            Object.keys(expected).every(k =>
+                Math.abs(expected[k] - actual[k]) < (combined ? 0.01 : 0.51));
         const state = (verifyVisibleOnly || w.minimized === spec.minimized) &&
             (!plane || w.noBorder);
         if (aligned && state) pass++;
@@ -361,7 +361,7 @@ function gazeRect(index, ctx) {
     const source = [layout.find(s => s.name === "firefox"),
         layout.find(s => s.name === "ghostty"),
         layout.find(s => s.name === "hamtunes"),
-        {x:1919,y:1532,width:1921,height:628}][index];
+        {x:combined?1920:1919,y:1532,width:combined?1920:1921,height:628}][index];
     const inset = index === 1 ? panelInset : 0;
     return {x:ctx.output.geometry.x+source.x,
         y:ctx.output.geometry.y+source.y+inset,
