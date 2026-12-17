@@ -44,7 +44,7 @@ in
       package = pkgs.ollama-cuda;
       user = "ollama";
       group = "ollama";
-      models = modelStore;
+      modelsDir = modelStore;
 
       # Binding explicitly to loopback prevents model access from the LAN without
       # relying on firewall policy alone.

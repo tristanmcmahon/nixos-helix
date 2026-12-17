@@ -30,6 +30,18 @@ runtime_check() {
   # helix.health in system/commands.nix.
   local unit
   for unit in "${critical_units[@]}"; do
+    if [[ $unit == helix-resource-arbiter.service ]]; then
+      case $(cat /run/helix-resources/status 2>/dev/null) in
+        idle|gaming) ;;
+        *) fail "resource arbiter is not in a stable state" ;;
+      esac
+    fi
+    if [[ $unit == ollama.service && -f /run/helix-resources/gaming &&
+      -r /run/helix-resources/status && $(</run/helix-resources/status) == gaming ]] &&
+      systemctl is-active --quiet helix-resource-arbiter.service &&
+      [[ $(systemctl show -p ActiveState --value "$unit") == inactive ]]; then
+      continue
+    fi
     systemctl is-active --quiet "$unit" 2>/dev/null || fail "$unit is not active"
   done
 
@@ -67,6 +79,13 @@ esac
 
 heading() { printf '\n%s\n' "$1"; }
 status_word() {
+  if [[ $1 == ollama.service && -r /run/helix-resources/status &&
+    $(</run/helix-resources/status) == gaming ]] &&
+    systemctl is-active --quiet helix-resource-arbiter.service &&
+    [[ $(systemctl show -p ActiveState --value "$1") == inactive ]]; then
+    printf 'yielded to gaming'
+    return
+  fi
   if systemctl is-active --quiet "$1" 2>/dev/null; then printf 'up'; else printf 'DOWN'; fi
 }
 

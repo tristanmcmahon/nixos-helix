@@ -16,6 +16,8 @@ let
             hamCade = null;
             monitoring = null;
             benchmark = null;
+            # Arbitration is shipped on and requires the local LLM profile, so it is switched off with it.
+            resources = null;
           }
           // {
             # hamComp's worker and workspace are optional features too; its
