@@ -196,11 +196,12 @@ class JustificationTests(unittest.TestCase):
         return [t for _, t in widgets]
 
     def test_group_is_right_justified_in_rank_order(self):
-        current = [(3, self.KICK), (4, self.PAGER), (5, self.TASKS), (6, self.SEP), (7, self.TRAY),
-                   (19, self.CLOCK), (20, self.SHOW), (77, panel.HEALTH), (90, panel.ACTIVITY)]
+        # show-desktop and the pager are retired (owner decision), so they are not part of the final panel
+        current = [(3, self.KICK), (5, self.TASKS), (6, self.SEP), (7, self.TRAY),
+                   (19, self.CLOCK), (77, panel.HEALTH), (90, panel.ACTIVITY)]
         self.assertEqual(self.types(panel.panel_order(current)),
-                         [self.KICK, self.PAGER, self.TASKS, self.SEP, panel.HEALTH, panel.ACTIVITY,
-                          self.CLOCK, self.TRAY, self.SHOW])
+                         [self.KICK, self.TASKS, self.SEP, panel.HEALTH, panel.ACTIVITY,
+                          self.CLOCK, self.TRAY])
 
     def test_left_widgets_keep_their_relative_order_and_ids(self):
         current = [(9, "x.b"), (3, self.KICK), (7, self.TRAY), (5, self.TASKS)]
@@ -242,6 +243,95 @@ class JustificationTests(unittest.TestCase):
             self.assertIn(needle, qml)
         self.assertNotIn("Layout.minimumWidth: tasksModel.count", qml)   # minimum must not equal natural width
 
+META_D = "Meta+D,Meta+D,Peek at Desktop"
+
+
+class RetirementTests(unittest.TestCase):
+    """Owner decision 15 Dec 2026: retire show-desktop and the pager; Meta+D must keep working; reversible."""
+
+    def plan(self, binding=META_D):
+        return panel.make_plan(with_geometry(live_fixture()), 49, PREFS, binding)
+
+    def test_the_retired_widgets_are_declared_once_and_not_in_the_right_group(self):
+        self.assertEqual(set(panel.RETIRED), {"org.kde.plasma.showdesktop", "org.kde.plasma.pager"})
+        self.assertFalse(set(panel.RETIRED) & set(panel.RIGHT_GROUP))
+
+    def test_the_plan_records_each_retired_widget_with_its_configuration_for_undo(self):
+        fixture = with_geometry(live_fixture())
+        for w in fixture["panels"][0]["widgets"]:
+            if w["type"] == "org.kde.plasma.pager":
+                w["general"] = {"displayedText": "None"}
+        plan = panel.make_plan(fixture, 49, PREFS, META_D)
+        got = {(r["id"], r["type"]): r for r in plan["retire"]}
+        self.assertEqual(set(got), {(4, "org.kde.plasma.pager"), (20, "org.kde.plasma.showdesktop")})
+        self.assertEqual(got[(4, "org.kde.plasma.pager")]["general"], {"displayedText": "None"})
+        self.assertNotIn(4, plan["move"] + plan["drop"])   # nothing else is touched
+
+    def test_retirement_is_refused_unless_meta_d_is_the_configured_shortcut(self):
+        for binding in ("", "none,none,Peek at Desktop", "Meta+Ctrl+D,Meta+D,Show Desktop"):
+            with self.assertRaises(ValueError) as caught:
+                self.plan(binding)
+            self.assertIn("Meta+D", str(caught.exception))
+        self.plan("Meta+D,Meta+D,Peek at Desktop")  # does not raise
+
+    def test_the_planner_never_touches_the_shortcut(self):
+        src = (Path(__file__).parent / "panel-consolidate.py").read_text()
+        for forbidden in ("writeConfig(\"Show Desktop", "kwriteconfig", "kglobalaccel"):
+            self.assertNotIn(forbidden, src)
+
+    def test_preview_removes_only_the_declared_widgets_after_checking_identity(self):
+        plan = self.plan()
+        js = panel.plan_preview(plan)
+        self.assertIn('"retire": [', js)
+        self.assertIn("Retired widget identity changed", js)
+        self.assertIn(".remove()", js)
+        self.assertNotIn("org.kde.plasma.showdesktop", json.dumps(panel.RIGHT_GROUP))
+
+    def test_undo_recreates_each_retired_widget_with_its_configuration_and_maps_its_new_id(self):
+        js = panel.undo(self.plan())
+        self.assertIn("b.addWidget(item.type)", js)
+        self.assertIn("writeConfig(k, item.general[k])", js)
+        self.assertIn("idmap", js)
+
+    def test_validate_preview_rejects_a_remaining_retired_widget(self):
+        plan = self.plan()
+        original = plan["original"]
+        def readback(extra):
+            bottom = [w for w in original["panels"][0]["widgets"] if w["type"] not in panel.RETIRED]
+            return {"panels": [dict(original["panels"][0], location="top", alignment="right", hiding="none", height=49,
+                                    minimumLength=1921, maximumLength=1921, floating=False,
+                                    widgets=bottom + extra), original["panels"][1]]}
+        with self.assertRaises(ValueError) as caught:
+            panel.validate_preview(plan, readback([{"id": 4, "type": "org.kde.plasma.pager", "index": 99, "launchers": []}]))
+        self.assertTrue("retired widget" in str(caught.exception) or "right-justified" in str(caught.exception)
+                        or "activity" in str(caught.exception))
+
+    def test_rollback_accepts_recreated_widgets_with_new_ids_but_nothing_else_changed(self):
+        plan = self.plan()
+        original = plan["original"]
+        recreated = json.loads(json.dumps(original))
+        for w in recreated["panels"][0]["widgets"]:
+            if w["type"] in panel.RETIRED:
+                w["id"] += 1000                                  # Plasma assigns a new id on recreation
+        with tempfile.TemporaryDirectory() as tmp:
+            active = Path(tmp) / "active.json"
+            active.write_text("{}")
+            with mock.patch.object(panel, "backup"), mock.patch.object(panel, "mutate"), \
+                 mock.patch.object(panel, "inventory", return_value=recreated), redirect_stdout(io.StringIO()):
+                panel.rollback(active, plan)
+            self.assertFalse(active.exists())
+        changed = json.loads(json.dumps(recreated))
+        changed["panels"][0]["widgets"][0]["id"] += 1             # a non-retired widget changed identity
+        with tempfile.TemporaryDirectory() as tmp:
+            active = Path(tmp) / "active.json"
+            active.write_text("{}")
+            with mock.patch.object(panel, "backup"), mock.patch.object(panel, "mutate"), \
+                 mock.patch.object(panel, "inventory", return_value=changed), redirect_stdout(io.StringIO()):
+                with self.assertRaises(ValueError):
+                    panel.rollback(active, plan)
+            self.assertTrue(active.exists())
+
+
 class MutationSafetyTests(unittest.TestCase):
     def test_a_script_error_is_not_success(self):
         with mock.patch.object(panel, "evaluate", return_value="file:///x.js:12: Error: Would lose hamStatus"):
@@ -265,6 +355,7 @@ class MutationSafetyTests(unittest.TestCase):
             with mock.patch.dict(os.environ, env), mock.patch.object(sys, "argv", ["panel-consolidate.py", "auto-preview"]), \
                  mock.patch.object(panel, "inventory", return_value=original), mock.patch.object(panel, "evaluate", side_effect=evaluate), \
                  mock.patch.object(panel, "measure_gap", return_value=49), mock.patch.object(panel, "preferred_apps", return_value=PREFS), \
+                 mock.patch.object(panel, "shortcut_binding", return_value=META_D), \
                  mock.patch.object(panel, "rendered_docks", return_value=rendered(dock(0, 2100, 1075, 60), SIDE)), \
                  redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
                 with self.assertRaises(RuntimeError):
@@ -288,6 +379,7 @@ class MutationSafetyTests(unittest.TestCase):
                  mock.patch.object(panel, "inventory", side_effect=lambda: next(readbacks)), \
                  mock.patch.object(panel, "evaluate", return_value="Preview requested. Original right panel retained."), \
                  mock.patch.object(panel, "measure_gap", return_value=49), mock.patch.object(panel, "preferred_apps", return_value=PREFS), \
+                 mock.patch.object(panel, "shortcut_binding", return_value=META_D), \
                  mock.patch.object(panel, "rendered_docks", return_value=rendered(dock(0, 2100, 1075, 60), SIDE)), \
                  redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
                 with self.assertRaises(Exception):
