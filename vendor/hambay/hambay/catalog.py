@@ -261,3 +261,31 @@ def agreement(arrival_ids, feed):
     ours = set(arrival_ids)
     a, b = sorted(ours - theirs), sorted(theirs - ours)
     return {"state": "agree" if not a and not b else "disagree", "only_hambay": a, "only_observatory": b}
+
+
+def _num(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value else None
+
+
+def ledger_alert(export):
+    """(severity, text) for the mast when hamLife's programme ledger is faulted or filling, else None. Pure; never raises.
+    A refused write is a factory fault (nothing advances); 80% and 95% are the early warnings hamLife itself uses."""
+    try:
+        led = export.get("ledger") if isinstance(export, dict) else None
+        if not isinstance(led, dict):
+            return None
+        level, fault = led.get("level"), led.get("fault")
+        used = _num(led.get("used"))
+        days = _num(led.get("days_to_full"))
+        eta = "" if days is None else (", about %d days to full" % round(days) if days >= 2 else ", under two days to full")
+        kind = fault.get("kind") if isinstance(fault, dict) else None
+        if level == "unknown" or kind == "unreadable":
+            return ("bad", "Factory fault: programme ledger unreadable")
+        if isinstance(fault, dict) or level == "full":
+            what = {"capacity": "ledger full", "transient": "ledger writes keep being refused"}.get(kind, "ledger full" if level == "full" else "ledger write refused")
+            return ("bad", "Factory fault: programme %s; nothing can advance" % what)
+        if level in ("critical", "warn") and used is not None:
+            return ("bad" if level == "critical" else "warn", "Programme ledger %d%% full%s" % (int(used * 100), eta))
+        return None
+    except Exception:  # noqa: BLE001
+        return None

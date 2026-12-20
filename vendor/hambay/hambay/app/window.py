@@ -231,6 +231,10 @@ class Window(QMainWindow):
                 self.disagree = True
                 status.append(("warn", "Observatory differs on %d item%s" % (len(agree["only_hambay"]) + len(agree["only_observatory"]),
                                                                               "" if len(agree["only_hambay"]) + len(agree["only_observatory"]) == 1 else "s")))
+        # only the LATEST read speaks for the ledger (an unreadable inbox may still carry it); an older read could show a cleared fault or hide a new one
+        alert = catalog.ledger_alert(snap.export if isinstance(snap.export, dict) else None)
+        if alert is not None:
+            status.insert(0, alert)               # a factory fault leads the mast: the bay is quiet because hamLife cannot advance work
         self.mast.set_status(status)
         self.render()
 
