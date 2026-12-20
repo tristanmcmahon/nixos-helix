@@ -1,0 +1,20 @@
+/* Opt-in tab-strip colour only. The relative import is a stable symlink to
+ * Helix's published palette.css, read afresh when Firefox starts. */
+@import url("helix-panel-palette.css");
+
+@-moz-document url("chrome://browser/content/browser.xhtml") {
+  @media not (forced-colors) {
+    #TabsToolbar {
+      background-color: var(--helix-surface, transparent) !important;
+      background-image: none !important;
+    }
+
+    /* Keep Firefox's active-tab colour pair; ensure inactive text and the
+     * window/new-tab controls remain legible, including Hot Dog Stand. */
+    #TabsToolbar .tabbrowser-tab:not([visuallyselected="true"], [selected="true"]),
+    #TabsToolbar :is(.titlebar-button, #tabs-newtab-button, #new-tab-button, #alltabs-button) {
+      color: var(--helix-text, inherit) !important;
+      color: contrast-color(var(--helix-surface)) !important;
+    }
+  }
+}
