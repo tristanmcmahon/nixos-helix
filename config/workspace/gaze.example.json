@@ -1,0 +1,11 @@
+{
+  "_comment": "Copy to ~/.config/helix/gaze.json after capturing exact identities with scripts/workspace-capture.sh --all. Open each surface as a Firefox web app (taskbar tab) so it has its own resourceClass firefox.webapp-<uuid>; plain Firefox windows share one class and would need exact captions. Keys starting with _ are documentation only and are dropped by the loader.",
+  "slots": [
+    {"_surface": "Observatory https://dev.alienrobot.org", "cell": 0,
+     "app": "firefox.webapp-REPLACE-OBSERVATORY", "resourceName": "REPLACE"},
+    {"_surface": "Infernalnexus Netdata parent https://netdata.home.alienrobot.org", "cell": 1,
+     "app": "firefox.webapp-REPLACE-NETDATA", "resourceName": "REPLACE"},
+    {"_surface": "hamFence service health https://home.alienrobot.org", "cell": 2,
+     "app": "firefox.webapp-REPLACE-HAMFENCE", "resourceName": "REPLACE", "optional": true}
+  ]
+}

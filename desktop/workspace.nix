@@ -6,6 +6,7 @@ let
     export PATH="${
       lib.makeBinPath [
         pkgs.coreutils
+        pkgs.jq
         pkgs.systemd
         pkgs.util-linux
         pkgs.kdePackages.kde-cli-tools

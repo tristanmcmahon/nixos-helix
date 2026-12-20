@@ -1,0 +1,5 @@
+# Phase 0 prototypes — shadow only
+
+Run `python3 -m unittest discover -s tests/autonomy -v` from the repository root. Standard-library fixtures cover synthetic decisions, bare Git observations, realized closure metadata, partial option projections and internal cross-record binding. Disposable CI additionally exercises real Nix store queries and canonical production evaluation with a mutation fixture. Local tests skip those Nix-dependent tests unless explicitly provisioned. See docs/autonomy-source-collector.md, docs/autonomy-closure-collector.md and docs/autonomy-effect-collector.md.
+
+The classifier accepts fabricated normalized facts for unit testing only. The evidence JSON Schema remains a draft, not connected to classifier. Candidate-owned CI is not an independent verifier. Collector digests and identity cross-checks are not authentication, full evaluated-effect coverage, provenance or authority. Trusted evaluator provisioning, signatures, freshness, nonce/replay protection and independent policy enforcement remain outstanding. Never treat any result as deployment authorization. Owner approval required for independent trust anchor and repository rules.

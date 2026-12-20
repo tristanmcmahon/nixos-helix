@@ -1,0 +1,16 @@
+{
+  "KPlugin": {
+    "Id": "helix",
+    "Name": "Helix",
+    "Description": "Helix Plasma Style: no fixed colours (every surface follows the active Helix colour scheme) and quiet task-button chrome. Overrides only widgets/tasks; everything else falls back to the default style.",
+    "Authors": [
+      {
+        "Name": "Helix"
+      }
+    ],
+    "License": "MIT",
+    "Version": "0.1.0",
+    "Website": "https://github.com/tristanmcmahon/nixos-helix"
+  },
+  "KPackageStructure": "Plasma/Theme"
+}

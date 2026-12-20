@@ -8,6 +8,20 @@ import org.kde.plasma.plasmoid
 PlasmoidItem {
     id: root
 
+    // The compact size, defined once. Plasma sizes a panel applet from the Layout hints on the root PlasmoidItem, not
+    // from the compact item's implicit size: without them it allots a square icon cell, which only ever suited the
+    // narrow vertical panel and made the four pips overflow into their neighbours in a horizontal panel.
+    readonly property real compactWidth: verticalPanel
+        ? Math.ceil(pipSize + 2 * compactSidePadding)
+        : Math.ceil(groups.length * pipSize + (groups.length - 1) * horizontalGap + 2 * compactSidePadding)
+    readonly property real compactHeight: verticalPanel
+        ? Math.ceil(groups.length * pipSize + (groups.length - 1) * verticalGap + 8 * verticalScale)
+        : Math.ceil(pipSize + 8 * verticalScale)
+    Layout.minimumWidth: compactWidth
+    Layout.preferredWidth: compactWidth
+    Layout.minimumHeight: compactHeight
+    Layout.preferredHeight: compactHeight
+
     readonly property real horizontalScale: Math.max(0.5, Math.min(2.0,
         plasmoid.configuration.horizontalScalePercent / 100.0))
     readonly property real verticalScale: Math.max(0.5, Math.min(2.0,
@@ -29,6 +43,8 @@ PlasmoidItem {
     property var currentRequest: null
     property int selectedGroup: 0
     property double lastUpdatedEpoch: 0
+    // Wall clock for the popup's feed-age text; advanced only while the popup is open.
+    property real nowEpoch: Date.now() / 1000
 
     readonly property var groups: [
         {
@@ -73,6 +89,17 @@ PlasmoidItem {
     activationTogglesExpanded: false
     toolTipMainText: i18n("alienrobot service health")
     toolTipSubText: root.overallSummary()
+
+    // Panel jewels: smoked glass and muted celadon, cooler and dimmer than the phosphor used in the popup.
+    function jewelTone(status) {
+        if (status === "up")
+            return {top: "#9bbcab", bottom: "#5b806f", glow: 0.7};
+        if (status === "degraded")
+            return {top: "#bfa873", bottom: "#826d3e", glow: 0.6};
+        if (status === "down")
+            return {top: "#bf7f77", bottom: "#7d4440", glow: 0.6};
+        return {top: "#3c4348", bottom: "#21272a", glow: 0};
+    }
 
     function statusColor(status) {
         if (status === "up")
@@ -136,18 +163,53 @@ PlasmoidItem {
 
         let degraded = 0;
         let down = 0;
+        let unknown = 0;
         for (let i = 0; i < groups.length; ++i) {
             const state = groupStatus(i);
             if (state === "degraded")
                 degraded += 1;
             else if (state === "down")
                 down += 1;
+            else if (state === "unknown")
+                unknown += 1;
         }
         if (down > 0)
             return i18np("%1 group down", "%1 groups down", down);
         if (degraded > 0)
             return i18np("%1 group degraded", "%1 groups degraded", degraded);
+        // A group with no known services must never read as healthy.
+        if (unknown > 0)
+            return i18np("%1 group unknown", "%1 groups unknown", unknown);
         return i18n("all groups healthy");
+    }
+
+    // The non-up services of one group, in table order, e.g. "Sonarr down, Prowlarr unknown".
+    // Empty when every service is up or the authority is unreachable (the lamp already says unknown).
+    function groupDetail(groupIndex) {
+        if (!authorityReachable)
+            return "";
+        const services = groups[groupIndex].services;
+        const parts = [];
+        for (let i = 0; i < services.length; ++i) {
+            const state = serviceStatus(services[i].key);
+            if (state !== "up")
+                parts.push(services[i].label + " " + statusLabel(state));
+        }
+        return parts.join(", ");
+    }
+
+    // Age of the last successful poll, for the popup footer. Negative ages (clock stepped back) read as "just now".
+    function ageText(now) {
+        if (lastUpdatedEpoch === 0)
+            return i18n("never");
+        const age = Math.max(0, now - lastUpdatedEpoch);
+        if (age < 5)
+            return i18n("just now");
+        if (age < 60)
+            return i18n("%1 s ago", Math.floor(age));
+        if (age < 3600)
+            return i18n("%1 min ago", Math.floor(age / 60));
+        return i18n("%1 h ago", Math.floor(age / 3600));
     }
 
     function finishRequest(success, payload) {
@@ -229,18 +291,21 @@ PlasmoidItem {
         }
     }
 
+    // Ticks only while the popup is expanded. Expansion is the PlasmoidItem's (root) property in Plasma 6;
+    // the attached Applet has none, so a binding to it would never run. It never issues requests.
+    Timer {
+        id: ageTimer
+        interval: 5000
+        running: root.expanded
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: root.nowEpoch = Date.now() / 1000
+    }
+
     compactRepresentation: Component {
         Item {
-            implicitWidth: root.verticalPanel
-                ? Math.ceil(root.pipSize + 2 * root.compactSidePadding)
-                : Math.ceil(root.groups.length * root.pipSize
-                    + (root.groups.length - 1) * root.horizontalGap
-                    + 2 * root.compactSidePadding)
-            implicitHeight: root.verticalPanel
-                ? Math.ceil(root.groups.length * root.pipSize
-                    + (root.groups.length - 1) * root.verticalGap
-                    + 8 * root.verticalScale)
-                : Math.ceil(root.pipSize + 8 * root.verticalScale)
+            implicitWidth: root.compactWidth
+            implicitHeight: root.compactHeight
 
             Flow {
                 anchors.centerIn: parent
@@ -256,6 +321,7 @@ PlasmoidItem {
                     model: root.groups.length
 
                     delegate: Item {
+                        id: pip
                         required property int index
                         readonly property var group: root.groups[index]
                         readonly property string state: root.groupStatus(index)
@@ -263,67 +329,47 @@ PlasmoidItem {
                         width: root.pipSize
                         height: root.pipSize
 
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: width / 2
-                            color: root.bezelDark
-                            border.width: Math.max(1, Math.round(width * 0.10))
-                            border.color: Qt.darker(root.statusColor(parent.state), 1.65)
-
+                        Item {
+                            id: jewel
+                            anchors.centerIn: parent
+                            readonly property real d: Math.round(root.pipSize * 0.68)
+                            width: d
+                            height: d
+                            // A softly shaded glass bead: no outline, no rings; a vertical tone gradient, a faint specular, and (only when
+                            // lit) a very soft halo. Drawn directly: a custom component type, inline or in a separate file, stops these
+                            // applets from loading under Plasma.
+                            readonly property color toneTop: root.jewelTone(pip.state).top
+                            readonly property color toneBottom: root.jewelTone(pip.state).bottom
+                            readonly property real glowAmount: root.jewelTone(pip.state).glow
+                            readonly property real specAmount: pip.state === "unknown" ? 0.08 : 0.16
+                            readonly property real bodyAlpha: pip.state === "unknown" ? 0.8 : 0.92
                             Rectangle {
                                 anchors.centerIn: parent
-                                width: parent.width * 0.72
+                                visible: jewel.glowAmount > 0
+                                width: jewel.d * 1.55
                                 height: width
                                 radius: width / 2
-                                color: "transparent"
-                                border.width: Math.max(1, Math.round(parent.width * 0.08))
-                                border.color: root.statusColor(parent.parent.state)
-                                opacity: parent.parent.state === "unknown" ? 0.45 : 0.95
+                                color: jewel.toneBottom
+                                opacity: Math.min(0.18, jewel.glowAmount * 0.15)
                             }
-
                             Rectangle {
-                                anchors.centerIn: parent
-                                width: parent.width * 0.34
-                                height: width
+                                anchors.fill: parent
                                 radius: width / 2
-                                color: root.statusColor(parent.parent.state)
-                                opacity: parent.parent.state === "unknown" ? 0.45 : 1.0
+                                opacity: jewel.bodyAlpha
+                                gradient: Gradient {
+                                    GradientStop { position: 0.0; color: jewel.toneTop }
+                                    GradientStop { position: 1.0; color: jewel.toneBottom }
+                                }
                             }
-
                             Rectangle {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                anchors.top: parent.top
-                                width: Math.max(1, parent.width * 0.10)
-                                height: Math.max(2, parent.height * 0.18)
-                                color: root.statusColor(parent.parent.state)
-                                opacity: 0.65
-                            }
-
-                            Rectangle {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                anchors.bottom: parent.bottom
-                                width: Math.max(1, parent.width * 0.10)
-                                height: Math.max(2, parent.height * 0.18)
-                                color: root.statusColor(parent.parent.state)
-                                opacity: 0.65
-                            }
-
-                            Rectangle {
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.left: parent.left
-                                width: Math.max(2, parent.width * 0.18)
-                                height: Math.max(1, parent.height * 0.10)
-                                color: root.statusColor(parent.parent.state)
-                                opacity: 0.65
-                            }
-
-                            Rectangle {
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.right: parent.right
-                                width: Math.max(2, parent.width * 0.18)
-                                height: Math.max(1, parent.height * 0.10)
-                                color: root.statusColor(parent.parent.state)
-                                opacity: 0.65
+                                visible: jewel.specAmount > 0
+                                x: jewel.d * 0.24
+                                y: jewel.d * 0.13
+                                width: jewel.d * 0.40
+                                height: jewel.d * 0.24
+                                radius: height / 2
+                                color: "white"
+                                opacity: jewel.specAmount * jewel.bodyAlpha
                             }
                         }
 
@@ -333,7 +379,7 @@ PlasmoidItem {
                             repeat: false
                             onTriggered: {
                                 root.selectedGroup = parent.index;
-                                plasmoid.expanded = true;
+                                root.expanded = true;
                             }
                         }
 
@@ -354,6 +400,7 @@ PlasmoidItem {
                             QQC2.ToolTip.visible: containsMouse
                             QQC2.ToolTip.delay: 350
                             QQC2.ToolTip.text: parent.group.label + " · " + root.statusLabel(parent.state)
+                                + (root.groupDetail(parent.index) ? ": " + root.groupDetail(parent.index) : "")
                         }
                     }
                 }
@@ -555,8 +602,8 @@ PlasmoidItem {
                     Text {
                         Layout.fillWidth: true
                         text: root.authorityReachable
-                            ? i18n("hamFence · cached reachability")
-                            : i18n("hamFence health feed unavailable")
+                            ? i18n("hamFence · updated %1", root.ageText(root.nowEpoch))
+                            : i18n("hamFence feed unavailable · last good %1", root.ageText(root.nowEpoch))
                         color: root.authorityReachable
                             ? Kirigami.Theme.disabledTextColor
                             : Kirigami.Theme.negativeTextColor
@@ -572,6 +619,7 @@ PlasmoidItem {
                         MouseArea {
                             anchors.fill: parent
                             anchors.margins: -6
+                            hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: root.refresh()
 

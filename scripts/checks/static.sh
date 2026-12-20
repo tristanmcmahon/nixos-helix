@@ -157,7 +157,21 @@ static_started=$SECONDS
 printf 'Validating the Helix theme family and merge fixtures...\n'
 fixture_started=$SECONDS
 python3 scripts/test-theme-settings.py
+python3 scripts/test-panel-consolidate.py
+python3 "$repo_root/scripts/test-firefox-theme.py"
 helix_timing "subphase=fixture-theme seconds=$((SECONDS - fixture_started))"
+
+fixture_started=$SECONDS
+printf 'Running the Named Plane and panel applet fixtures...\n'
+# These execute the real KWin script and applet functions; node is required
+# (shell.nix), so the behavioural cases can never be silently skipped here.
+command -v node >/dev/null
+node scripts/test-named-planes.cjs >/dev/null
+node scripts/test-ghostty-identity.cjs >/dev/null
+node scripts/test-activity-lamps.cjs >/dev/null
+python3 tests/test_issue_203_feature.py
+python3 -m unittest tests/test_issue_219_feature.py tests/test_issue_220_feature.py
+helix_timing "subphase=fixture-planes-applets seconds=$((SECONDS - fixture_started))"
 
 fixture_started=$SECONDS
 python3 scripts/test-fan-commission.py
@@ -166,6 +180,7 @@ helix_timing "subphase=fixture-fan seconds=$((SECONDS - fixture_started))"
 fixture_started=$SECONDS
 python3 tests/test-benchmark-profile.py
 python3 tests/test-game-benchmarks.py
+python3 tests/test-resource-arbitration.py
 helix_timing "subphase=fixture-benchmark-profile seconds=$((SECONDS - fixture_started))"
 
 fixture_started=$SECONDS

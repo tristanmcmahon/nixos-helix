@@ -5,6 +5,7 @@ in
 assert config.services.ollama.enable;
 assert config.services.ollama.environmentVariables.OLLAMA_FLASH_ATTENTION == "1";
 assert config.services.ollama.environmentVariables.OLLAMA_KV_CACHE_TYPE == "q8_0";
+assert config.services.ollama.environmentVariables.OLLAMA_GPU_OVERHEAD == "1610612736";
 # Model pulls happen once per boot or Ollama restart, not on every rebuild.
 assert config.systemd.services.ollama-model-loader.serviceConfig.RemainAfterExit;
 assert config.services.ollama.host == "127.0.0.1";
@@ -12,7 +13,7 @@ assert !config.services.ollama.openFirewall;
 assert config.services.ollama.package == system.pkgs.ollama-cuda;
 assert config.services.ollama.user == "ollama";
 assert config.services.ollama.group == "ollama";
-assert config.services.ollama.models == "/mnt/games_nvme/ollama/models";
+assert config.services.ollama.modelsDir == "/mnt/games_nvme/ollama/models";
 assert
   config.services.ollama.loadModels == [
     "deepseek-r1:8b"

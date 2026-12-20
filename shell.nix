@@ -18,6 +18,8 @@ pkgs.mkShell {
       # The reinstall restore test generates throwaway SSH host keys.
       openssh
       python3
+      # Runs the KWin controller and applet fixtures (scripts/checks/static.sh).
+      nodejs
       time
       nixfmt
       shellcheck

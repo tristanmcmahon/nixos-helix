@@ -58,6 +58,9 @@ require_contains "$lock_ui/LockScreenUi.qml" 'onShutdownRequested: sessionManage
 require_contains "$sddm_ui/Main.qml" 'HelixPowerButton {'
 require_contains "$sddm_ui/Main.qml" 'HelixWallpaperFader {'
 require_contains "$sddm_ui/Main.qml" 'sddm.login(username, password, sessionButton.currentIndex)'
+require_executable "$system_closure/sw/bin/dolphin"
+require_readable "$system_closure/sw/share/helix/dolphin-presentation"
+require_contains "$system_closure/sw/share/helix/dolphin-presentation" 'Belligerent Simplicity'
 require_executable "$system_closure/sw/bin/helix-apply-theme"
 # Plasma/KDE helper commands are private runtime dependencies of
 # helix-apply-theme; they need not all be exposed as global system commands.
@@ -99,6 +102,20 @@ require_contains "$helix_theme" '--key showMediaControls --type bool false'
 grep -qF -- '--adw-accent-rgb: 103, 184, 122' "$system_closure/etc/helix/theme/steam.css"
 [[ -r $system_closure/sw/share/themes/Breeze-Dark/settings.ini ]]
 [[ -r $system_closure/sw/share/icons/breeze-dark/index.theme ]]
+# The Helix Plasma Style must exist and must follow the active colour scheme: a `colors` file would override it
+# again, which is exactly the blue-grey Breeze Dark surface it replaces.
+helix_style=$system_closure/sw/share/plasma/desktoptheme/helix
+[[ -r $helix_style/metadata.json && -r $helix_style/widgets/tasks.svg ]]
+grep -qF '"Id": "helix"' "$helix_style/metadata.json"
+[[ ! -e $helix_style/colors ]]
+[[ -r $helix_style/widgets/panel-background.svg ]]
+# The panel applets are system-provided (desktop/plasmoids.nix), each a complete
+# KPackage: metadata with the matching Id and a QML entry point.
+for applet in org.alienrobot.hamstatus org.alienrobot.helixactivity org.alienrobot.helixtasks; do
+  applet_dir=$system_closure/sw/share/plasma/plasmoids/$applet
+  [[ -r $applet_dir/metadata.json && -r $applet_dir/contents/ui/main.qml ]]
+  grep -qF "\"Id\": \"$applet\"" "$applet_dir/metadata.json"
+done
 # The login theme script also enforces Plasma's performance baseline every
 # login: no compositor eye-candy, no splash, tearing allowed for fullscreen
 # games, and Baloo's file indexer disabled.
@@ -108,6 +125,8 @@ grep -qF -- '--adw-accent-rgb: 103, 184, 122' "$system_closure/etc/helix/theme/s
 require_contains "$helix_theme" 'gsettings set org.gnome.desktop.interface color-scheme "$preference" 2>/dev/null || true'
 require_contains "$helix_theme" 'kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor 0'
 require_contains "$helix_theme" 'kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled false'
+require_contains "$helix_theme" 'kwriteconfig6 --file kwinrc --group Plugins --key screenedgeEnabled --type bool false'
+require_contains "$helix_theme" 'busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects unloadEffect s screenedge'
 require_contains "$helix_theme" 'kwriteconfig6 --file kwinrc --group Compositing --key AllowTearing true'
 require_contains "$helix_theme" 'balooctl6 disable'
 # Validate the installed Ghostty baseline, not merely the repository source,
@@ -162,3 +181,8 @@ require_executable "$system_closure/sw/bin/helix-desktop-prime"
 "$system_closure/sw/bin/helix-desktop-prime" --help | grep -qF -- '--login'
 require_readable "$system_closure/etc/xdg/autostart/helix-desktop-prime.desktop"
 require_contains "$system_closure/etc/xdg/autostart/helix-desktop-prime.desktop" 'helix-desktop-prime --login'
+
+printf 'Checking Firefox Appearance Authority registration...\n'
+require_readable "$system_closure/etc/helix/firefox/native-host.json"
+require_readable "$system_closure/etc/helix/firefox/adoption"
+require_contains "$system_closure/etc/helix/firefox/native-host.json" 'firefox-theme@helix.local'

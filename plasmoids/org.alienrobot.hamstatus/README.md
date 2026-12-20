@@ -42,6 +42,9 @@ rest of nixos-helix is being refactored.
 
 ```bash
 cd ~/Projects/nixos-helix/plasmoids/org.alienrobot.hamstatus
+# Development previews only: Helix ships this applet system-wide
+# (desktop/plasmoids.nix). A user install shadows the system copy; retire it
+# with scripts/plasmoids-adopt-system.sh --apply when done.
 ./install.sh validate
 ./install.sh install
 ```

@@ -86,9 +86,8 @@ if $promote; then
   # The committed configuration already enables the worker, workspace and timer;
   # nothing is generated. Acceptance below re-binds the marker to the exact
   # closure that was just deployed.
-  # shellcheck source=/dev/null
-  source "$repo_root/scripts/release-environment.sh"
-  sudo nixos-rebuild switch -I "nixos-config=$repo_root/configuration.nix"
+  # rebuild.sh records the revision and refuses a dirty or stale checkout.
+  "$repo_root/scripts/rebuild.sh" switch
   helix-health --check
 else
   step "4. Temporary activation (nixos-rebuild test; reverts on reboot)"
@@ -106,7 +105,14 @@ else
 NIX
   # shellcheck source=/dev/null
   source "$repo_root/scripts/release-environment.sh"
-  sudo nixos-rebuild test -I "nixos-config=$temporary/configuration.nix"
+  # Build as the owner so the checkout revision (with a "+hamcomp-test"
+  # suffix: this is not the committed configuration) is recorded, then
+  # activate exactly that closure; sudo would drop the environment.
+  candidate=$(HELIX_CONFIGURATION_REVISION="${HELIX_CONFIGURATION_REVISION:-unknown}+hamcomp-test" \
+    nix-build --no-out-link '<nixpkgs/nixos>' -A system \
+    -I "nixos-config=$temporary/configuration.nix")
+  sudo systemd-run --collect --no-ask-password --pipe --quiet --service-type=exec \
+    --unit=helix-switch-to-configuration "$candidate/bin/switch-to-configuration" test
   helix-health --check
 fi
 

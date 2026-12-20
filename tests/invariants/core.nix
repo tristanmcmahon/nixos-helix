@@ -111,6 +111,16 @@ assert
   && !(config.systemd.services.restic-backups-helix.serviceConfig ? Restart);
 # NIX_PATH exposes the repository's pinned Nixpkgs, not a moving channel.
 assert builtins.elem "nixpkgs=${import ../../nixpkgs.nix}" config.nix.nixPath;
+# A bare nixos-rebuild must never build a mutable checkout or /etc/nixos
+# (Operation Homecoming, 2026-12-20): <nixos-config> is the refusing guard,
+# in NIX_PATH and in nix.conf alike.
+assert
+  let
+    entries = builtins.filter (system.pkgs.lib.hasPrefix "nixos-config=") config.nix.nixPath;
+  in
+  builtins.length entries == 1
+  && system.pkgs.lib.hasSuffix "-helix-bare-rebuild-guard.nix" (builtins.head entries)
+  && config.nix.settings.nix-path == config.nix.nixPath;
 # Routine backups go to the NAS, cover the unrecreatable state, and keep the
 # password outside the store.
 assert

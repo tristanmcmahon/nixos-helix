@@ -107,6 +107,7 @@ implementation defect is indicated by the seven-palette retest.
 Desktop Prime ordering requires coordination with its separate PR #171;
 keep its changes separate and do not assume an arbitrary startup delay is a
 guarantee. A later change should coordinate via a verified login readiness
-signal, not poll continuously. hamTunes, keyboard RGB and Google Chat CSS
-remain optional independent adapters. No per-app font rewrite or Signal
+signal, not poll continuously. Firefox has a separate [native theme adapter](firefox-appearance.md),
+with signing and browser-rendering acceptance gated separately. hamTunes,
+keyboard RGB and Google Chat CSS remain optional independent adapters. No per-app font rewrite or Signal
 modification is part of this implementation.
