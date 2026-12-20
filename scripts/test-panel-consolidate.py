@@ -5,6 +5,9 @@ from pathlib import Path
 import io
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -386,6 +389,31 @@ class MutationSafetyTests(unittest.TestCase):
                     panel.main()
             self.assertIn("AUTOMATIC ROLLBACK FAILED", err.getvalue())
             self.assertTrue((__import__("pathlib").Path(tmp) / "helix" / "panel-preview" / "active.json").exists())
+
+
+class ReservationWidthTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("jq"), "jq is required to exercise the live validator")
+    def test_exact_and_legacy_panel_widths(self):
+        source = (Path(__file__).parent / "workspace-recall.sh").read_text()
+        match = re.search(r"panel_inset=\$\(jq -er '([^']+)' \"\$panel_file\"\)", source)
+        self.assertIsNotNone(match)
+        for record, expected in [
+            ({"output": "DP-3", "width": 1920, "topInset": 44}, "44"),
+            ({"output": "DP-3", "width": 1921, "topInset": 49}, "49"),
+            ({"output": "DP-3", "width": 1919, "topInset": 44}, None),
+            ({"output": "DP-3", "width": 3840, "topInset": 44}, None),
+            ({"output": "DP-4", "width": 1920, "topInset": 44}, None),
+            ({"output": "DP-3", "width": 1920, "topInset": 44.5}, None),
+        ]:
+            with self.subTest(record=record):
+                result = subprocess.run(["jq", "-er", match.group(1)], input=json.dumps(record),
+                                        text=True, capture_output=True)
+                if expected is None:
+                    self.assertNotEqual(result.returncode, 0)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), expected)
+
 
 if __name__=="__main__":
     unittest.main()
