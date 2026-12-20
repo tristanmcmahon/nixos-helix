@@ -12,7 +12,7 @@ byte-for-byte; nothing in this directory is edited by hand.
 To update a snapshot after the change has merged upstream:
 
 ```bash
-./scripts/vendor-sync.sh hamcade <commit>   # or hamllm, modern-bash, hamcomp
+./scripts/vendor-sync.sh hamcade <commit>   # or hamllm, modern-bash, hamcomp, hambay
 git diff vendor/
 ./scripts/dev-shell.sh --run './scripts/check.sh'
 ```
