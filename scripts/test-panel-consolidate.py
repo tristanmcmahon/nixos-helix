@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import xml.etree.ElementTree as ET
 import sys
 import tempfile
 import unittest
@@ -413,6 +414,33 @@ class ReservationWidthTests(unittest.TestCase):
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout.strip(), expected)
+
+
+
+class PanelEdgeArtworkTests(unittest.TestCase):
+    def test_flat_artwork_matches_generator_and_preserves_solid_edge_extents(self):
+        root = Path(__file__).parent.parent
+        generator_spec = importlib.util.spec_from_file_location(
+            "panel_style", root / "scripts/generate-helix-plasma-style.py")
+        generator = importlib.util.module_from_spec(generator_spec)
+        generator_spec.loader.exec_module(generator)
+        source = (root / "config/plasma/desktoptheme/helix/widgets/panel-background.svg").read_text()
+        self.assertEqual(generator.flat_panel_edges(source), source)
+        parts = {e.get("id"): e for e in ET.fromstring(source).iter() if e.get("id")}
+        svg_ns = "{http://www.w3.org/2000/svg}"
+        for edge, size in {"top": ("32", "6"), "bottom": ("32", "6"),
+                           "left": ("6", "32"), "right": ("6", "32")}.items():
+            with self.subTest(edge=edge):
+                children = list(parts[edge])
+                self.assertEqual(len(children), 1)
+                self.assertEqual(children[0].tag, svg_ns + "rect")
+                self.assertEqual((children[0].get("width"), children[0].get("height")), size)
+                self.assertIn("opacity:1", children[0].get("style"))
+        for corner, expected in generator.MASK_CORNERS.items():
+            self.assertEqual(parts["mask-" + corner].get("d"), expected)
+        for part in ("center", "top", "bottom", "left", "right", "topleft",
+                     "topright", "bottomleft", "bottomright"):
+            self.assertIn("opacity:0", parts["shadow-" + part].get("style"))
 
 
 if __name__=="__main__":
