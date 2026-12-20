@@ -1,7 +1,10 @@
 { pkgs, ... }:
 
 {
-  imports = [ ./workspace.nix ];
+  imports = [
+    ./workspace.nix
+    ./plasmoids.nix
+  ];
 
   services.displayManager.sddm.enable = true;
   services.desktopManager.plasma6.enable = true;

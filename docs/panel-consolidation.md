@@ -196,7 +196,9 @@ Not yet done, and not claimable without the attended session:
 - The live preview, physical inspection and acceptance on this display; login persistence; rollback exercised for real.
 - Validating the LLM proxy and the thresholds against the owner's actual workloads, and tuning them.
 - Measuring the panel's own overhead (plasmashell CPU/memory before and after).
-- Installing the activity package declaratively (today it is `kpackagetool6`, like hamStatus).
+- ~~Installing the activity package declaratively~~ Done: `desktop/plasmoids.nix` ships hamStatus, Helix Activity and
+  Helix Tasks system-wide. Stale user copies shadow it; retire them once with
+  `scripts/plasmoids-adopt-system.sh --apply` (reversible with `--restore`).
 - Gaze and Games (#203) are separate and wait for acceptance of this panel.
 
 Keep hamLife read-only. Keep hamFence the service-health authority and hamStatus its presentation.

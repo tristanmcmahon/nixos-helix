@@ -109,6 +109,13 @@ helix_style=$system_closure/sw/share/plasma/desktoptheme/helix
 grep -qF '"Id": "helix"' "$helix_style/metadata.json"
 [[ ! -e $helix_style/colors ]]
 [[ -r $helix_style/widgets/panel-background.svg ]]
+# The panel applets are system-provided (desktop/plasmoids.nix), each a complete
+# KPackage: metadata with the matching Id and a QML entry point.
+for applet in org.alienrobot.hamstatus org.alienrobot.helixactivity org.alienrobot.helixtasks; do
+  applet_dir=$system_closure/sw/share/plasma/plasmoids/$applet
+  [[ -r $applet_dir/metadata.json && -r $applet_dir/contents/ui/main.qml ]]
+  grep -qF "\"Id\": \"$applet\"" "$applet_dir/metadata.json"
+done
 # The login theme script also enforces Plasma's performance baseline every
 # login: no compositor eye-candy, no splash, tearing allowed for fullscreen
 # games, and Baloo's file indexer disabled.
