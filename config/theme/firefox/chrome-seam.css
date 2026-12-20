@@ -1,0 +1,14 @@
+/* Helix seam preview: browser chrome only, no site content.
+ * Local opt-in userChrome.css; do not enable automatically. */
+@-moz-document url("chrome://browser/content/browser.xhtml") {
+  :root[customtitlebar] body,
+  #navigator-toolbox,
+  #TabsToolbar,
+  #nav-bar {
+    border-radius: 0 !important;
+  }
+
+  #nav-bar {
+    border-top-color: transparent !important;
+  }
+}
