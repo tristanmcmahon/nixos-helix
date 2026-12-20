@@ -6,7 +6,7 @@ interest, not executable code; a future admitted installer consumes them.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -40,6 +40,43 @@ class Entry:
     maturity: str = "Unknown"
     status: str = "Unreviewed"
     note: str = ""
+    alternates: tuple = ()
+
+
+_STAGE_RANK = {"playable": 0, "beta": 1, "in-progress": 2, "early": 3}
+
+
+def _stage_rank(maturity):
+    word = (maturity or "").split(" ", 1)[0].casefold()
+    return _STAGE_RANK.get(word, 4)
+
+
+def curate(rows):
+    """One best implementation per (title, platform); order otherwise unchanged."""
+    rows = list(rows)
+    groups = {}
+    for i, r in enumerate(rows):
+        title = research._squash(r.name)
+        if not title or r.status == "Requested":
+            continue
+        groups.setdefault((title, research._squash(r.platform)), []).append(i)
+
+    def rank(r):
+        return (not r.game_id, _stage_rank(r.maturity), r.score is None,
+                -(r.score or 0), -(r.stars or 0), r.repo)
+
+    replaced, dropped = {}, set()
+    for idxs in groups.values():
+        if len(idxs) < 2:
+            continue
+        best = min(idxs, key=lambda i: rank(rows[i]))
+        others = sorted(rows[i].repo for i in idxs if i != best)
+        keep = rows[best]
+        sep = "\n" if keep.note else ""
+        replaced[best] = replace(keep, alternates=tuple(others),
+                                 note=keep.note + sep + "Alternatives: " + ", ".join(others))
+        dropped.update(i for i in idxs if i != best)
+    return [replaced.get(i, r) for i, r in enumerate(rows) if i not in dropped]
 
 
 @dataclass(frozen=True)
@@ -316,4 +353,4 @@ def snapshot(paths) -> Snapshot:
             warnings.append(f"{suspect} projects hidden: suspicious provenance (new, star-heavy or installer-lure repositories).")
         if pending_research:
             warnings.append(f"{pending_research} projects awaiting game identification (hidden until researched).")
-    return Snapshot(tuple(library), tuple(rows), tuple(warnings))
+    return Snapshot(tuple(library), tuple(curate(rows)), tuple(warnings))

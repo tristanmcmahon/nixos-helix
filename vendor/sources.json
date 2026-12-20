@@ -28,9 +28,12 @@
   },
   "hamcomp": {
     "repository": "tristanmcmahon/hamComp",
-    "commit": "4a08d8b74c30013e42f76c993232044f898f43e7",
+    "commit": "563c4154d687cad3ac8718f1aadbb298c1f53747",
     "paths": [
-      "hamcomp"
+      "bin/hamcomp",
+      "hamcomp",
+      "manifests",
+      "recipes"
     ]
   }
 }
