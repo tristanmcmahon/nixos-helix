@@ -22,6 +22,7 @@ import sys
 DEFAULT = "/run/current-system/sw/share/plasma/desktoptheme/default/widgets/tasks.svgz"
 OUT = pathlib.Path(__file__).resolve().parent.parent / "config/plasma/desktoptheme/helix/widgets/tasks.svg"
 PANEL_OUT = OUT.with_name("panel-background.svg")
+SOLID_PANEL_OUT = OUT.parent.parent / "solid/widgets/panel-background.svg"
 PANEL_DEFAULT = "/run/current-system/sw/share/plasma/desktoptheme/default/widgets/panel-background.svgz"
 SQUARE = "M 0,0 H 6 V 6 H 0 Z"
 
@@ -101,8 +102,11 @@ def main() -> None:
     print("wrote", OUT, "adjusted", sum(counts.values()), "groups")
     pdata = pathlib.Path(PANEL_DEFAULT).read_bytes()
     ptext = (gzip.decompress(pdata) if pdata[:2] == b"\x1f\x8b" else pdata).decode()
-    PANEL_OUT.write_text(panel_background(ptext))
-    print("wrote", PANEL_OUT)
+    panel = panel_background(ptext)
+    for output in (PANEL_OUT, SOLID_PANEL_OUT):
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(panel)
+        print("wrote", output)
 
 
 if __name__ == "__main__":
