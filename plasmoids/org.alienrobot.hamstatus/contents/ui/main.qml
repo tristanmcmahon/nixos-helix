@@ -161,18 +161,39 @@ PlasmoidItem {
 
         let degraded = 0;
         let down = 0;
+        let unknown = 0;
         for (let i = 0; i < groups.length; ++i) {
             const state = groupStatus(i);
             if (state === "degraded")
                 degraded += 1;
             else if (state === "down")
                 down += 1;
+            else if (state === "unknown")
+                unknown += 1;
         }
         if (down > 0)
             return i18np("%1 group down", "%1 groups down", down);
         if (degraded > 0)
             return i18np("%1 group degraded", "%1 groups degraded", degraded);
+        // A group with no known services must never read as healthy.
+        if (unknown > 0)
+            return i18np("%1 group unknown", "%1 groups unknown", unknown);
         return i18n("all groups healthy");
+    }
+
+    // The non-up services of one group, in table order, e.g. "Sonarr down, Prowlarr unknown".
+    // Empty when every service is up or the authority is unreachable (the lamp already says unknown).
+    function groupDetail(groupIndex) {
+        if (!authorityReachable)
+            return "";
+        const services = groups[groupIndex].services;
+        const parts = [];
+        for (let i = 0; i < services.length; ++i) {
+            const state = serviceStatus(services[i].key);
+            if (state !== "up")
+                parts.push(services[i].label + " " + statusLabel(state));
+        }
+        return parts.join(", ");
     }
 
     function finishRequest(success, payload) {
@@ -352,6 +373,7 @@ PlasmoidItem {
                             QQC2.ToolTip.visible: containsMouse
                             QQC2.ToolTip.delay: 350
                             QQC2.ToolTip.text: parent.group.label + " · " + root.statusLabel(parent.state)
+                                + (root.groupDetail(parent.index) ? ": " + root.groupDetail(parent.index) : "")
                         }
                     }
                 }
