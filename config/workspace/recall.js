@@ -229,6 +229,7 @@ function finishRecall() {
 function recall() {
     if (busy || !context()) return;
     settle.stop();
+    restorePlane();
     restoreBorders();
     plane = false;
     busy = true;
@@ -268,8 +269,127 @@ settle.timeout.connect(function () {
         scheduleVerify(settlePlaneOnly);
     }
 });
+// ---- Named planes (Gaze, Games): window compositions on the same desktop ----
+// A plane only minimizes/reveals/places uniquely identified managed windows.
+// It never launches apps, changes desktop/activity, polls, or touches
+// unrelated or fullscreen windows. Any ambiguity aborts before any change.
+const primeSpec = name => layout.find(s => s.name === name);
+const leftRect = {x: 0, y: 0, width: 1919, height: 2160};
+const planes = {
+  // Gaze: household observability (Infernalnexus Netdata parent, hamFence
+  // health). Slots stay empty until the monitoring surfaces are inventoried
+  // and the exact content is agreed in attended preview; empty = fail closed.
+  // Slot shape: {name, app, caption (optional substring), x, y, width, height}
+  gaze: {title: "Gaze", key: "Meta+F10", hide: [], slots: []},
+  // Games: Prime's right-hand windows and panel stay; the left region is
+  // substituted. hamCade identity (app) must be captured before promotion.
+  games: {
+    title: "Games", key: "Meta+F11", hide: ["firefox"],
+    slots: [
+      Object.assign({name: "heroic", app: primeSpec("heroic").app}, leftRect),
+      Object.assign({name: "steam", app: primeSpec("steam").app}, leftRect),
+      Object.assign({name: "hamcade", app: null}, leftRect)
+    ]
+  }
+};
+let activePlane = null;
+const planeSaved = new Map();
+
+function slotMatches(slot) {
+    return workspace.windowList().filter(w => w.normalWindow &&
+        String(w.resourceClass).toLowerCase() === slot.app.toLowerCase() &&
+        (!slot.caption || String(w.caption).includes(slot.caption)));
+}
+function slotValid(slot, ctx) {
+    const g = ctx.output.geometry;
+    return typeof slot.app === "string" && slot.app.length > 0 &&
+        ["x", "y", "width", "height"].every(k => Number.isFinite(slot[k])) &&
+        slot.width > 0 && slot.height > 0 && slot.x >= 0 && slot.y >= 0 &&
+        slot.x + slot.width <= g.width && slot.y + slot.height <= g.height;
+}
+function onCanonical(w, ctx) {
+    return w.output === ctx.output && (w.onAllDesktops || w.desktops.includes(ctx.desktop));
+}
+// Returns {members, hidden} or null (fail closed, nothing modified).
+function planPlane(plan, ctx) {
+    const fail = why => {
+        console.warn("DESKTOP_PRIME: plane " + plan.title + " refused: " + why);
+        return null;
+    };
+    if (!plan.slots.length) return fail("incomplete configuration");
+    if (workspace.windowList().some(w => w.fullScreen && w.output === ctx.output))
+        return fail("fullscreen window present");
+    const members = [];
+    for (const slot of plan.slots) {
+        if (!slotValid(slot, ctx)) return fail("incomplete slot " + slot.name);
+        const found = slotMatches(slot);
+        if (found.length !== 1) return fail(slot.name + " has " + found.length + " matches");
+        if (!onCanonical(found[0], ctx)) return fail(slot.name + " on wrong display/desktop");
+        if (!found[0].moveable || !found[0].resizeable) return fail(slot.name + " constrained");
+        members.push({w: found[0], slot});
+    }
+    if (new Set(members.map(m => m.w)).size !== members.length)
+        return fail("slots share a window");
+    const hidden = [];
+    for (const name of plan.hide) {
+        const found = matches(primeSpec(name));
+        if (found.length > 1) return fail(name + " ambiguous");
+        if (found.length === 1 && onCanonical(found[0], ctx) &&
+            !members.some(m => m.w === found[0])) hidden.push(found[0]);
+    }
+    return {members, hidden};
+}
+function saveState(w) {
+    if (planeSaved.has(w)) return;
+    const g = w.frameGeometry;
+    planeSaved.set(w, {minimized: w.minimized, noBorder: w.noBorder,
+        geometry: {x: g.x, y: g.y, width: g.width, height: g.height}});
+}
+function restorePlane() {
+    const live = workspace.windowList();
+    for (const [w, prior] of planeSaved) {
+        if (!live.includes(w)) continue;
+        if (!w.fullScreen) w.frameGeometry = prior.geometry;
+        w.noBorder = prior.noBorder;
+        w.minimized = prior.minimized;
+    }
+    planeSaved.clear();
+    activePlane = null;
+}
+function switchPlane(name) {
+    const plan = planes[name];
+    if (busy || !plan || !context()) return;
+    if (activePlane === name) {
+        // Same key again returns to Prime: restore only, never launch.
+        restorePlane();
+        console.warn("DESKTOP_PRIME: plane " + plan.title + " off");
+        return;
+    }
+    const ctx = context();
+    const result = planPlane(plan, ctx);
+    if (!result) return;
+    restorePlane();
+    for (const w of result.hidden) {
+        saveState(w);
+        w.minimized = true;
+    }
+    for (const {w, slot} of result.members) {
+        saveState(w);
+        w.minimized = false;
+        w.frameGeometry = {x: ctx.output.geometry.x + slot.x,
+            y: ctx.output.geometry.y + slot.y, width: slot.width, height: slot.height};
+        workspace.raiseWindow(w);
+    }
+    activePlane = name;
+    console.warn("DESKTOP_PRIME: plane " + plan.title + " on");
+}
+function returnToPrime() {
+    if (busy || !activePlane) return;
+    restorePlane();
+}
+
 function togglePlane() {
-    if (busy || !context()) return;
+    if (busy || activePlane || !context()) return;
     settle.stop();
     if (plane) {
         restoreBorders();
@@ -287,6 +407,11 @@ function togglePlane() {
 // Shell loader checks the actual global shortcut registry before loading.
 registerShortcut("HelixDesktopPrimeRecall", "Helix Desktop Prime Recall", "Meta+Pause", recall);
 registerShortcut("HelixDesktopPrimePlane", "Helix Desktop Prime Plane Mode", "Meta+ScrollLock", togglePlane);
+registerShortcut("HelixPlaneGaze", "Helix Plane Gaze (toggle)", planes.gaze.key,
+    function () { switchPlane("gaze"); });
+registerShortcut("HelixPlaneGames", "Helix Plane Games (toggle)", planes.games.key,
+    function () { switchPlane("games"); });
+registerShortcut("HelixPlanePrime", "Helix Plane Prime (return, no launch)", "", returnToPrime);
 
 // The packaged login loader opts in to a single initial recall. Manual
 // preview loads never launch anything until the operator presses the key.
