@@ -205,17 +205,19 @@ Two implementations of #203 existed: #208 (this controller; live since the
 implementation, on #208's framework, and delivers #216's intent:
 
 - Shortcuts stay on the numeric keypad (Meta+Num+1 recall, +0 Plane mode,
-  +2 Gaze, +3 Games), matching the live `kglobalshortcutsrc`. Meta+F10 is
-  KWin's stock "Toggle Present Windows (All desktops)" on Helix, so #216's
-  binding would have collided.
+  +2 Gaze, +3 Games), matching the live `kglobalshortcutsrc` and the owner's
+  muscle memory. Meta+F10 is one of KWin's default keys for "Toggle Present
+  Windows (All desktops)" (the live binding on Helix is Ctrl+F10), so #216's
+  key would collide with a KWin default.
 - Games no longer needs a local file: Steam/Heroic come from Prime's specs,
   hamCade from `games.json`; partial availability is handled (above).
 - Gaze accepts 1-4 slots with explicit cells and optional slots.
 - #216's return-without-launch is the `HelixNamedPlanePrime` action (no
   default key; bind it in System Settings if wanted). Repeating a Plane key
   stays an idempotent no-op; Meta+Num+1 remains the full recall.
-- A fullscreen window that Prime does not manage (a game) blocks recall,
-  Plane mode, entering and leaving Gaze/Games: nothing is raised, moved or
-  unminimized over it.
+- Any fullscreen window on DP-3 (a game, Steam Big Picture, a fullscreen
+  Firefox video), managed by Prime or not, blocks recall, Plane mode and
+  entering or leaving Gaze/Games: nothing is raised, moved, unminimized or
+  un-fullscreened over it. Recall never un-fullscreens a window.
 - #216's safety tests are ported to this controller in
   `tests/test_issue_203_feature.py` (run in CI).

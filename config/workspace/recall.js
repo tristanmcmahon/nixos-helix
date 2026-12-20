@@ -272,7 +272,12 @@ function applyLayout(visibleOnly, restack) {
             console.warn("DESKTOP_PRIME: skip constrained window " + spec.name);
             continue;
         }
-        if (w.fullScreen) w.fullScreen = false;
+        // Never un-fullscreen (a window can go fullscreen between the guard
+        // and a delayed settle pass); leave it exactly as it is.
+        if (w.fullScreen) {
+            console.warn("DESKTOP_PRIME: skip fullscreen window " + spec.name);
+            continue;
+        }
         if (w.maximizeMode !== 0) w.setMaximize(false, false);
         if (w.tile) w.tile = null;
         if (!visibleOnly) w.desktops = [ctx.desktop];
@@ -299,19 +304,17 @@ function finishRecall() {
         busy = false;
     }
 }
-// A fullscreen window that Desktop Prime does not manage is a running game
-// (or something equally deliberate). Nothing that raises, unminimizes or
-// moves windows may run over it: refuse and leave every window untouched.
-function fullscreenForeign(ctx) {
-    const managed = new Set();
-    for (const spec of layout) for (const w of matches(spec)) managed.add(w);
-    return workspace.windowList().some(w => onCanonical(w, ctx) && !w.minimized &&
-        w.fullScreen && !managed.has(w));
+// Any fullscreen window on the canonical display is a game, Steam Big Picture,
+// a video or something equally deliberate, whether or not Prime manages its
+// class. Nothing that raises, unminimizes, moves or un-fullscreens windows
+// may run over it: refuse and leave every window untouched.
+function fullscreenPresent(ctx) {
+    return workspace.windowList().some(w => onCanonical(w, ctx) && !w.minimized && w.fullScreen);
 }
 function recall() {
     const ctx = context();
     if (busy || !ctx) return;
-    if (fullscreenForeign(ctx)) {
+    if (fullscreenPresent(ctx)) {
         console.warn("DESKTOP_PRIME: fullscreen window; recall refused");
         return;
     }
@@ -360,7 +363,7 @@ settle.timeout.connect(function () {
 function togglePlane() {
     const ctx = context();
     if (busy || !ctx || activePlane !== "Prime") return;
-    if (fullscreenForeign(ctx)) {
+    if (fullscreenPresent(ctx)) {
         console.warn("DESKTOP_PRIME: fullscreen window; Plane mode refused");
         return;
     }
@@ -676,8 +679,9 @@ function returnToPrime() {
 
 // Shell loader checks the actual global shortcut registry before loading.
 // Numeric-keypad bindings are kept deliberately: they are the live,
-// owner-exercised muscle memory, and Meta+F10 (proposed by #216) is KWin's
-// stock "Toggle Present Windows (All desktops)" binding on this host.
+// owner-exercised muscle memory. Meta+F10 (proposed by #216) is one of
+// KWin's default keys for "Toggle Present Windows (All desktops)" (live on
+// Helix: Ctrl+F10), so claiming it would collide with a KWin default.
 registerShortcut("HelixDesktopPrimeRecall", "Helix Desktop Prime Recall", "Meta+Num+1", recall);
 registerShortcut("HelixDesktopPrimePlane", "Helix Desktop Prime Plane Mode", "Meta+Num+0", togglePlane);
 if (gazeConfig) registerShortcut("HelixNamedPlaneGaze", "Helix Named Plane: Gaze", "Meta+Num+2", toggleGaze);

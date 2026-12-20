@@ -108,7 +108,8 @@ class StaticTests(unittest.TestCase):
             self.assertIn(s, SRC)
 
     def test_meta_f10_not_claimed(self):
-        # KWin's stock Present Windows (all desktops) binding on this host.
+        # Meta+F10 is in KWin's default binding set for Present Windows (all
+        # desktops); the live keys are the numeric keypad.
         self.assertNotIn('"Meta+F10"', SRC)
 
     def test_no_polling_or_launch_in_plane_transitions(self):
@@ -184,6 +185,33 @@ class FixtureTests(unittest.TestCase):
             r = run({"windows": w, "steps": [step]})
             self.unchanged(r)
             self.assertEqual(r["launches"], [])
+
+    def assert_untouched_by_everything(self, windows, prime=False):
+        for step in (RECALL, PLANE, GAMES):
+            r = run({"windows": windows, "prime": prime, "panelInset": 49, "steps": [step]})
+            self.unchanged(r)
+            self.assertEqual(r["launches"], [])
+
+    def test_steam_big_picture_alone(self):
+        # Big Picture is class "steam": managed, yet it must never be
+        # un-fullscreened, moved or covered.
+        w = [win("firefox"), win(STEAM, fullScreen=True), win(HEROIC), win("signal")]
+        self.assert_untouched_by_everything(w)
+
+    def test_steam_big_picture_with_steam_main_window(self):
+        w = BASE + [win(STEAM, fullScreen=True, caption="Steam Big Picture Mode")]
+        self.assert_untouched_by_everything(w)
+
+    def test_firefox_fullscreen_video(self):
+        w = [win("firefox", fullScreen=True), win(STEAM), win(HEROIC), win("signal")]
+        self.assert_untouched_by_everything(w)
+
+    def test_fullscreen_prime_window_with_full_layout(self):
+        # Every Prime window present; one of them (Firefox) is fullscreen.
+        fx = {"prime": True, "panelInset": 49, "steps": [{"fullscreen": 2}, RECALL, PLANE]}
+        r = run(fx)
+        self.assertEqual(r["states"][2], r["states"][1])
+        self.assertEqual(r["states"][3], r["states"][1])
 
     def test_fullscreen_game_blocks_return(self):
         w = BASE + [win("somegame", minimized=True)]
