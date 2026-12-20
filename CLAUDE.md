@@ -97,7 +97,8 @@ a reckless improviser or an overprotective custodian.
 contain the running system's recorded revision
 (`/run/current-system/etc/helix/configuration-revision`) or reviewed
 `origin/main`; `HELIX_ALLOW_EXPERIMENT=1` is the deliberate experiment bypass.
-A bare `nixos-rebuild` is refused by design (`services/maintenance.nix`).
+A bare `nixos-rebuild` cannot build a system (`services/maintenance.nix`);
+`sudo nixos-rebuild switch --rollback` still works (`tests/bare-rebuild-guard.sh`).
 
 Activation is always the user's explicit decision. Do not run
 `./scripts/rebuild.sh test` or `switch` (or `nixos-rebuild`, garbage collection,
