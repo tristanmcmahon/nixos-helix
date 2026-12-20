@@ -28,7 +28,7 @@ remove_units() {
 # Remove only our action IDs, never an arbitrary binding.
 clear_shortcuts() {
   local action
-  for action in HelixDesktopPrimeRecall HelixDesktopPrimePlane HelixNamedPlaneGaze HelixNamedPlaneGames; do
+  for action in HelixDesktopPrimeRecall HelixDesktopPrimePlane HelixNamedPlaneGaze HelixNamedPlaneGames HelixNamedPlanePrime; do
     busctl --user call org.kde.kglobalaccel /kglobalaccel \
       org.kde.KGlobalAccel unregister ss kwin "$action" >/dev/null
   done
@@ -94,7 +94,13 @@ fi
 gaze_file=${HELIX_GAZE_LAYOUT:-${XDG_CONFIG_HOME:-$HOME/.config}/helix/gaze.json}
 gaze_json=""
 if [[ -f $gaze_file && -n $panel_inset ]]; then
-  gaze_json=$(jq -ce 'if type=="object" and (.slots|type=="array" and length==4 and all(.[]; type=="object" and (.app|type=="string" and length>0) and (((.caption // "")|type=="string") and ((.resourceName // "")|type=="string")) and (((.caption // "")|length>0) or ((.resourceName // "")|length>0)))) then {slots:[.slots[]|{app,caption,resourceName}]} else error("invalid Gaze layout") end' "$gaze_file")
+  # 1-4 slots; each names a lattice cell (default: its position) and may be
+  # optional (absent window = empty cell). Cells must be distinct.
+  gaze_json=$(jq -ce 'def ident: type=="object" and (.app|type=="string" and length>0) and (((.caption // "")|type=="string") and ((.resourceName // "")|type=="string")) and (((.caption // "")|length>0) or ((.resourceName // "")|length>0));
+    if type=="object" and (.slots|type=="array" and length>=1 and length<=4 and all(.[]; ident and ((.cell // 0)|type=="number" and .>=0 and .<=3 and floor==.) and ((.optional // false)|type=="boolean")))
+      and ([.slots|to_entries[]|(.value.cell // .key)]|length==(unique|length))
+    then {slots:[.slots|to_entries[]|(.value+{cell:(.value.cell // .key)})|{app,caption,resourceName,cell,optional:(.optional // false)}]}
+    else error("invalid Gaze layout") end' "$gaze_file")
 fi
 # Games is an optional exact local binding to the hamCade ES-DE frontend.
 games_file=${HELIX_GAMES_LAYOUT:-${XDG_CONFIG_HOME:-$HOME/.config}/helix/games.json}
@@ -104,9 +110,10 @@ if [[ -f $games_file && -n $panel_inset ]]; then
 fi
 # Match QKeySequence Meta+Num: MetaModifier | KeypadModifier | digit.
 # Fail closed on any conflict or unsupported registry query.
-shortcut_keys=(0x31 0x30)
+# Games (Meta+Num+3) is always registered: Steam and Heroic need no local
+# binding; games.json only adds the hamCade identity.
+shortcut_keys=(0x31 0x30 0x33)
 if [[ -n $gaze_json ]]; then shortcut_keys+=(0x32); fi
-if [[ -n $games_json ]]; then shortcut_keys+=(0x33); fi
 for key in "${shortcut_keys[@]}"; do
   if [[ $(busctl --user call org.kde.kglobalaccel /kglobalaccel \
     org.kde.KGlobalAccel globalShortcutAvailable '(ai)s' \
@@ -228,4 +235,4 @@ success=true
 printf 'Desktop Prime loaded. Meta+Num+1: recall; Meta+Num+0: Plane mode.\n'
 if [[ -n $gaze_json ]]; then printf 'Gaze configured. Meta+Num+2: select Gaze.\n'; fi
 
-if [[ -n $games_json ]]; then printf 'Games configured. Meta+Num+3: select Games.\n'; fi
+printf 'Meta+Num+3: select Games (Steam/Heroic%s).\n' "${games_json:+/hamCade}"
