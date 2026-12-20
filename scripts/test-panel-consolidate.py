@@ -426,6 +426,8 @@ class PanelEdgeArtworkTests(unittest.TestCase):
         generator_spec.loader.exec_module(generator)
         source = (root / "config/plasma/desktoptheme/helix/widgets/panel-background.svg").read_text()
         self.assertEqual(generator.flat_panel_edges(source), source)
+        solid = (root / "config/plasma/desktoptheme/helix/solid/widgets/panel-background.svg").read_text()
+        self.assertEqual(solid, source, "opaque and ordinary panel modes must render the same flat frame")
         parts = {e.get("id"): e for e in ET.fromstring(source).iter() if e.get("id")}
         svg_ns = "{http://www.w3.org/2000/svg}"
         for edge, size in {"top": ("32", "6"), "bottom": ("32", "6"),
