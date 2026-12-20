@@ -247,12 +247,6 @@
        width="32"
        x="0"
        y="0" />
-    <path
-       style="opacity:0.5;fill:currentColor"
-       d="M 0,0 V 1 H 32 V 0 Z"
-       id="path1337"
-       class="ColorScheme-Background"
-       fill="currentColor" />
   </g>
   <g
      id="bottom"
@@ -265,12 +259,6 @@
        width="32"
        x="0"
        y="0" />
-    <path
-       style="opacity:1;fill:currentColor"
-       d="M 0,5 V 6 H 32 V 5 Z"
-       id="path1671"
-       class="ColorScheme-Background"
-       fill="currentColor" />
   </g>
   <g
      id="left"
@@ -283,12 +271,6 @@
        width="6"
        x="0"
        y="0" />
-    <path
-       style="opacity:1;fill:currentColor"
-       d="M 0,32 H 1 V 0 H 0 Z"
-       id="path1785"
-       class="ColorScheme-Background"
-       fill="currentColor" />
   </g>
   <g
      id="right"
@@ -301,12 +283,6 @@
        width="6"
        x="0"
        y="0" />
-    <path
-       style="opacity:1;fill:currentColor"
-       d="M 5,32 H 6 V 0 H 5 Z"
-       id="path1902"
-       class="ColorScheme-Background"
-       fill="currentColor" />
   </g>
   <g
      id="center"
@@ -449,7 +425,7 @@
      y="16" />
   <path
      id="mask-topleft"
-     d="m 114,16 h -1 6 v -6 1 c -3.45746,-0.0052 -4.96328,1.572529 -5,5 z"
+     d="M 113,10 H 119 V 16 H 113 Z"
      sodipodi:nodetypes="cccccc" />
   <g
      id="shadow-center"
@@ -656,15 +632,15 @@
   </g>
   <path
      id="mask-topright"
-     d="m 156,16 h 1 -6 v -6 1 c 3.23259,0.0063 5.02079,1.824404 5,5 z"
+     d="M 151,10 H 157 V 16 H 151 Z"
      sodipodi:nodetypes="cccccc" />
   <path
      id="mask-bottomright"
-     d="m 156,48 h 1 -6 v 6 -1 c 3.53089,-0.03156 5,-1.55417 5,-5 z"
+     d="M 151,48 H 157 V 54 H 151 Z"
      sodipodi:nodetypes="cccccc" />
   <path
      id="mask-bottomleft"
-     d="m 114,48 h -1 6 v 6 -1 c -3.45746,0.0052 -4.98407,-1.580156 -5,-5 z"
+     d="M 113,48 H 119 V 54 H 113 Z"
      sodipodi:nodetypes="cccccc" />
   <text
      xml:space="preserve"
