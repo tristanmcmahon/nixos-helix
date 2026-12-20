@@ -121,6 +121,9 @@ in
     services.pipewire.alsa.support32Bit = true;
 
     environment.systemPackages = with pkgs; [
+      # hamComp's game library command from the reviewed vendor snapshot, so an
+      # accepted hamComp change reaches the owner through a Helix release.
+      (callPackage ../packages/hamcomp.nix { })
       adwsteamgtk
       doomrunner
       doomRunnerCommand

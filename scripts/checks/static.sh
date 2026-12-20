@@ -56,7 +56,9 @@ while IFS= read -r nix_file; do
     diff -u -- "$nix_file" "$temporary_file" || true
     exit 1
   fi
-done < <(find . -name '*.nix' -type f ! -name hardware-configuration.nix -print | sort)
+# vendor/ holds byte-for-byte upstream snapshots (vendor/README.md); their style
+# belongs to their own repositories. They are still evaluated and built.
+done < <(find . -name '*.nix' -type f ! -name hardware-configuration.nix ! -path './vendor/*' -print | sort)
 
 helix_timing "subphase=static-nix-format seconds=$((SECONDS - static_started))"
 
@@ -85,8 +87,8 @@ helix_timing "subphase=static-shellcheck seconds=$((SECONDS - static_started))"
 
 static_started=$SECONDS
 printf 'Checking Nix dead code and lint...\n'
-deadnix --fail --exclude hardware-configuration.nix -- .
-statix check . -i hardware-configuration.nix
+deadnix --fail --exclude hardware-configuration.nix vendor -- .
+statix check -i 'vendor/*' -i hardware-configuration.nix .
 
 helix_timing "subphase=static-nix-lint seconds=$((SECONDS - static_started))"
 

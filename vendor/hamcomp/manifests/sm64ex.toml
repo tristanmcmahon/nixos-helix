@@ -1,0 +1,15 @@
+id = "sm64ex"
+name = "Super Mario 64 (PC port)"
+platform = "n64"
+kind = "port"
+stability = "stable"
+tags = ["mario", "platformer"]
+
+[upstream]
+repo = "sm64pc/sm64ex"
+
+# Built from source against your own ROM; no prebuilt release asset is assumed.
+[[rom]]
+name = "Super Mario 64"
+region = "US"
+sha1 = ["9bef1128717f958171a4afac3ed78ee2bb4e86ce"]
