@@ -1,5 +1,28 @@
-_:
+{ lib, ... }:
 
+let
+  helix = import ../config/helix.nix;
+  # scripts/release-environment.sh exports the checkout's Git revision.
+  revision = builtins.getEnv "HELIX_CONFIGURATION_REVISION";
+  # What a bare `nixos-rebuild` (or anything else resolving <nixos-config>
+  # from the system NIX_PATH) evaluates. It used to be the checkout itself,
+  # so a bare rebuild deployed whatever that checkout happened to hold: on
+  # 2026-12-20 it was 12-12 main, which would have silently removed a week
+  # of deployed work. /etc/nixos holds only the installer's configuration.
+  bareRebuildGuard = builtins.toFile "helix-bare-rebuild-guard.nix" ''
+    throw '''
+      Helix: a bare `nixos-rebuild` (or <nixos-config> from NIX_PATH) is disabled.
+      Deploy from a reviewed, clean checkout with:
+        ${helix.checkout}/scripts/rebuild.sh {build|test|boot|switch}
+      or `helix-update` for reviewed main. Those pass -I nixos-config explicitly
+      and refuse a dirty or stale checkout. Do not use /etc/nixos.
+    '''
+  '';
+  nixPath = [
+    "nixpkgs=${import ../nixpkgs.nix}"
+    "nixos-config=${bareRebuildGuard}"
+  ];
+in
 {
   # Weekly maintenance runs unattended, so its failures raise an alert.
   helix.failureAlerts.units = [
@@ -11,12 +34,13 @@ _:
   services.fwupd.enable = true;
 
   nix = {
-    # Ad-hoc nix-shell, nix-build and a bare nixos-rebuild use the same pinned
-    # Nixpkgs as the repository scripts, never a separately updated channel.
-    nixPath = [
-      "nixpkgs=${import ../nixpkgs.nix}"
-      "nixos-config=${(import ../config/helix.nix).checkout}/configuration.nix"
-    ];
+    # Ad-hoc nix-shell and nix-build use the same pinned Nixpkgs as the
+    # repository scripts, never a separately updated channel. A bare
+    # nixos-rebuild is refused (bareRebuildGuard above).
+    nixPath = nixPath;
+    # Also in nix.conf: a root shell from sudo may not carry NIX_PATH, and Nix's
+    # built-in default would then resolve nixos-config to /etc/nixos.
+    settings.nix-path = nixPath;
 
     # Native NixOS garbage collection avoids a repository-owned generation
     # parser. Recent generations remain available through this age-based policy.
@@ -39,5 +63,9 @@ _:
     # The matching I/O class is not set: NVMe uses no I/O scheduler, so it
     # would have no effect.
     daemonCPUSchedPolicy = "idle";
+  };
+
+  environment.etc."helix/configuration-revision" = lib.mkIf (revision != "") {
+    text = revision + "\n";
   };
 }

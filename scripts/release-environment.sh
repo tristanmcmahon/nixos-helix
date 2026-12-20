@@ -49,3 +49,17 @@ if [[ $HELIX_SELECTED_RELEASE != "$HELIX_EXPECTED_RELEASE" ]]; then
   # shellcheck disable=SC2317 # exit is the direct-execution fallback.
   return 1 2>/dev/null || exit 1
 fi
+
+# The Git revision this configuration is built from, recorded in the system
+# as /etc/helix/configuration-revision (services/maintenance.nix) so the
+# running system can always be traced to a commit. "-dirty" marks
+# uncommitted or untracked changes. Empty outside a Git checkout.
+HELIX_CONFIGURATION_REVISION=""
+if helix_head=$(git -C "$HELIX_REPO_ROOT" -c core.fsmonitor=false rev-parse --verify --quiet HEAD 2>/dev/null); then
+  HELIX_CONFIGURATION_REVISION=$helix_head
+  if [[ -n $(git -C "$HELIX_REPO_ROOT" -c core.fsmonitor=false -c core.hooksPath=/dev/null \
+    status --porcelain --untracked-files=normal 2>/dev/null) ]]; then
+    HELIX_CONFIGURATION_REVISION+=-dirty
+  fi
+fi
+export HELIX_CONFIGURATION_REVISION
