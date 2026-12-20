@@ -31,6 +31,36 @@ TOP_LINE = {"normal": 0.22, "minimized": 0.12, "hover": 0.36, "focus": 0.78, "at
 EXTRA_STRIP = re.compile(r'\s*<path id="[^"]*" transform="scale\(1[ ,]+-1\)" d="m5-29h26v1h-26z"[^>]*/>')
 FRAME = re.compile(r'<g id="(?P<id>(?:north-|west-|east-)?(?P<state>normal|minimized|hover|focus|attention)-(?P<part>[a-z]+))"(?P<attrs>[^>]*)>')
 
+# The visual frame and the compositor mask must describe identical rectangles.
+# The default mask deliberately cuts one pixel out of each rounded corner.
+MASK_CORNERS = {
+    "topleft": "M 113,10 H 119 V 16 H 113 Z",
+    "topright": "M 151,10 H 157 V 16 H 151 Z",
+    "bottomleft": "M 113,48 H 119 V 54 H 113 Z",
+    "bottomright": "M 151,48 H 157 V 54 H 151 Z",
+}
+
+
+def flat_panel_edges(text: str) -> str:
+    """Use a single solid fill per edge and a square compositor mask."""
+    for corner, path in MASK_CORNERS.items():
+        pattern = rf'(<path\b[^>]*\bid="mask-{corner}"[^>]*\bd=")[^"]*(")'
+        text, count = re.subn(pattern, lambda m: m.group(1) + path + m.group(2), text)
+        assert count == 1, f"expected one mask-{corner}, found {count}"
+
+    def strip_edge(match):
+        # The stock side groups draw a rectangle plus a redundant 1px outline.
+        # Keep the rectangle and its extent; omit only the outline path.
+        group, count = re.subn(r'\n[ \t]*<path\b[^>]*/>', "", match.group(0))
+        assert count <= 1, "unexpected extra panel edge artwork"
+        return group
+
+    text, count = re.subn(r'<g\s+id="(?:top|bottom|left|right)"[^>]*>.*?</g>',
+                         strip_edge, text, flags=re.S)
+    assert count == 4, f"expected four panel edges, found {count}"
+    return text
+
+
 def panel_background(text: str) -> str:
     """Square corners, solid fill, no shadow parts; every hint-* element is left exactly as it is."""
     corners = 0
@@ -47,7 +77,7 @@ def panel_background(text: str) -> str:
         return tag[:-1] + ' style="opacity:0">' if not tag.endswith("/>") else tag[:-2] + ' style="opacity:0"/>'
     text = re.sub(r'<(?:g|rect|path)\b[^>]*\bid="shadow-(?:center|top|bottom|left|right|topleft|topright|bottomleft|bottomright)"[^>]*>', hide, text, flags=re.S)
     assert corners == 4, f"expected four corner parts, found {corners}"
-    return text
+    return flat_panel_edges(text)
 
 
 def main() -> None:
