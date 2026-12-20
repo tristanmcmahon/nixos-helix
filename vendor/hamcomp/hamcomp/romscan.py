@@ -10,11 +10,13 @@ from __future__ import annotations
 import hashlib
 import json
 import zipfile
-from pathlib import Path
+import zlib
+from pathlib import Path, PurePosixPath
 
 CHUNK = 1 << 20
 ROM_SUFFIXES = {".z64", ".v64", ".n64", ".sfc", ".smc", ".gba", ".gb", ".gbc", ".nds",
                 ".nes", ".iso", ".bin", ".md", ".gen", ".zip"}
+ZIP_MEMBER_SUFFIXES = ROM_SUFFIXES - {".zip"}
 # First four bytes of the three N64 byte orders.
 N64_Z64 = bytes.fromhex("80371240")
 N64_V64 = bytes.fromhex("37804012")
@@ -58,12 +60,16 @@ def hash_file(path: Path) -> str | None:
     if path.suffix.lower() == ".zip":
         try:
             with zipfile.ZipFile(path) as archive:
-                members = [m for m in archive.infolist() if not m.is_dir()]
+                members = [
+                    m for m in archive.infolist()
+                    if not m.is_dir()
+                    and PurePosixPath(m.filename).suffix.lower() in ZIP_MEMBER_SUFFIXES
+                ]
                 if len(members) != 1:
                     return None
                 with archive.open(members[0]) as stream:
                     return sha1_stream(stream)
-        except zipfile.BadZipFile:
+        except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, zlib.error):
             return None
     with path.open("rb") as stream:
         return sha1_stream(stream)
@@ -75,6 +81,8 @@ def scan(roms: Path, cache_path: Path, *, logical_root: Path | None = None) -> d
         cache = json.loads(cache_path.read_text())
     except (OSError, json.JSONDecodeError):
         cache = {}
+    if not isinstance(cache, dict):
+        cache = {}
     fresh: dict[str, dict] = {}
     for path in sorted(roms.rglob("*")):
         if path.is_symlink() or not path.is_file() or path.suffix.lower() not in ROM_SUFFIXES:
@@ -82,7 +90,14 @@ def scan(roms: Path, cache_path: Path, *, logical_root: Path | None = None) -> d
         stat = path.stat()
         key = str(logical_root / path.relative_to(roms)) if logical_root else str(path)
         entry = cache.get(key)
-        if entry and entry["size"] == stat.st_size and entry["mtime_ns"] == stat.st_mtime_ns:
+        if (
+            isinstance(entry, dict)
+            and type(entry.get("size")) is int
+            and type(entry.get("mtime_ns")) is int
+            and "sha1" in entry
+            and entry["size"] == stat.st_size
+            and entry["mtime_ns"] == stat.st_mtime_ns
+        ):
             fresh[key] = entry
             continue
         # Unsupported files are cached with a null digest so they are not retried.

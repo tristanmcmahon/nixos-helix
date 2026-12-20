@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import sys
 
 from . import candidates, manifest, match, romscan
 from .sources import github
-from .paths import Paths, default_paths, ROM_MOUNT
+from .paths import Paths, default_paths, ROM_MOUNT, DISCOVERY_MOUNT
 from .storage import checked_state, storage_check, StorageError
 
 
@@ -144,9 +145,113 @@ def cmd_game(paths: Paths, args) -> int:
     return 0
 
 
+MAX_STORE = 8 * 1024 * 1024
+FUNNEL_KEYS = ("discovered", "screened", "researched", "qualified", "playable")
+
+
+def _read_store(path: Path, label: str, reasons: dict, key: str):
+    """Entries of a JSON object store, or None (reason recorded). Never writes."""
+    try:
+        if path.stat().st_size > MAX_STORE:
+            raise ValueError("too large")
+        data = json.loads(path.read_text())
+        if label == "catalogue":
+            data = data["candidates"]
+        if not isinstance(data, dict) or not all(isinstance(v, dict) for v in data.values()):
+            raise ValueError("unexpected shape")
+        return data
+    except FileNotFoundError:
+        reasons[key] = f"the {label} store {path} does not exist"
+    except (OSError, ValueError, KeyError, TypeError):
+        reasons[key] = f"the {label} store {path} is unreadable or corrupt"
+    return None
+
+
+def _playable_count(paths: Paths, reasons: dict):
+    """Manifests whose ROM requirements are all present. Hashes in memory only."""
+    try:
+        if not paths.manifests.is_dir():
+            reasons["playable"] = f"manifest directory {paths.manifests} is unavailable"
+            return None
+        if not paths.roms.is_dir():
+            reasons["playable"] = f"ROM directory {paths.roms} is unavailable"
+            return None
+        manifests, _errors = manifest.load_dir(paths.manifests)
+        try:
+            cache = json.loads(paths.hash_cache.read_text())
+            if not isinstance(cache, dict):
+                cache = {}
+        except (OSError, ValueError):
+            cache = {}
+        logical = ROM_MOUNT if paths.production else None
+        index: dict[str, list[str]] = {}
+        for path in sorted(paths.roms.rglob("*")):
+            if path.is_symlink() or not path.is_file() or path.suffix.lower() not in romscan.ROM_SUFFIXES:
+                continue
+            info = path.stat()
+            entry = cache.get(str(logical / path.relative_to(paths.roms)) if logical else str(path))
+            if (isinstance(entry, dict) and entry.get("size") == info.st_size
+                    and entry.get("mtime_ns") == info.st_mtime_ns):
+                digest = entry.get("sha1")
+            else:
+                digest = romscan.hash_file(path)
+            if isinstance(digest, str):
+                index.setdefault(digest, []).append(str(path))
+        return sum(1 for m in manifests if match.evaluate(m, index).ready)
+    except (OSError, ValueError):
+        reasons["playable"] = "the manifests or ROM archive could not be read"
+        return None
+
+
+def funnel(paths: Paths) -> tuple[dict, dict]:
+    """(counts, reasons) for the discovery-to-play funnel. Read-only."""
+    reasons: dict[str, str] = {}
+    override = os.environ.get("HAMCOMP_DISCOVERY")
+    directory = Path(override) if override else (DISCOVERY_MOUNT if paths.production else paths.state)
+    seen = _read_store(directory / "catalogue.json", "catalogue", reasons, "catalogue")
+    queue = _read_store(paths.candidates, "candidate queue", reasons, "queue")
+    counts: dict[str, int | None] = {k: None for k in FUNNEL_KEYS}
+    if seen is not None:
+        counts["screened"] = sum(1 for v in seen.values() if isinstance(v.get("provenance"), dict))
+        counts["researched"] = sum(1 for v in seen.values() if isinstance(v.get("research"), dict))
+    if seen is not None or queue is not None:
+        keys = {str(k).lower() for s in (seen, queue) if s is not None for k in s}
+        counts["discovered"] = len(keys)
+    if queue is not None:
+        counts["qualified"] = sum(1 for v in queue.values() if v.get("state") == "approved")
+    counts["playable"] = _playable_count(paths, reasons)
+    why = {}
+    if seen is None:
+        for key in ("screened", "researched"):
+            why[key] = reasons["catalogue"]
+    if counts["discovered"] is None:
+        why["discovered"] = f"{reasons['catalogue']}; {reasons['queue']}"
+    if queue is None:
+        why["qualified"] = reasons["queue"]
+    if "playable" in reasons:
+        why["playable"] = reasons["playable"]
+    return counts, why
+
+
+def cmd_progress(paths: Paths, args) -> int:
+    counts, why = funnel(paths)
+    if args.json:
+        print(json.dumps(counts, sort_keys=True))
+        for key, reason in why.items():
+            print(f"{key}: unknown, {reason}", file=sys.stderr)
+        return 0
+    for key in FUNNEL_KEYS:
+        print(f"{key:11} {counts[key] if counts[key] is not None else 'unknown'}")
+        if key in why:
+            print(f"            unknown because {why[key]}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hamcomp", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    progress = sub.add_parser("progress", help="read-only discovered-to-playable funnel counts")
+    progress.add_argument("--json", action="store_true", help="print one JSON object")
     sub.add_parser("discover", help="show configured paths")
     sub.add_parser("check", help="validate manifests")
     sub.add_parser("storage-check", help="inspect storage identities and headroom without writes")
@@ -198,7 +303,8 @@ def main(argv: list[str] | None = None, paths: Paths | None = None) -> int:
         handler = {"discover": cmd_discover, "check": cmd_check, "status": cmd_status,
                    "candidates": cmd_candidates, "crawl": cmd_crawl,
                    "storage-check": cmd_storage_check, "build": cmd_build,
-                   "install": cmd_game, "play": cmd_game, "accept": cmd_game}[args.command]
+                   "install": cmd_game, "play": cmd_game, "accept": cmd_game,
+                   "progress": cmd_progress}[args.command]
         if args.command in {"status", "candidates", "crawl"}:
             with checked_state(paths, roms=args.command == "status") as checked:
                 return handler(checked, args)
