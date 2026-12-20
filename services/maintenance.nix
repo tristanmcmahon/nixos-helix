@@ -37,7 +37,7 @@ in
     # Ad-hoc nix-shell and nix-build use the same pinned Nixpkgs as the
     # repository scripts, never a separately updated channel. A bare
     # nixos-rebuild is refused (bareRebuildGuard above).
-    nixPath = nixPath;
+    inherit nixPath;
     # Also in nix.conf: a root shell from sudo may not carry NIX_PATH, and Nix's
     # built-in default would then resolve nixos-config to /etc/nixos.
     settings.nix-path = nixPath;
