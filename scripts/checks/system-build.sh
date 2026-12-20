@@ -32,6 +32,9 @@ grep -qF 'nix-env --profile /nix/var/nix/profiles/system --set "$candidate"' \
 # the overrides. Canonical hamCade enablement and launcher presence are
 # asserted during the evaluation phase before this build.
 
+printf 'Checking the bare-rebuild guard and the rollback re-exec path...\n'
+bash tests/bare-rebuild-guard.sh "$system_closure"
+
 printf 'Checking Vim and modern-bash in the built default system...\n'
 ./scripts/test-modern-bash.sh "$system_closure"
 

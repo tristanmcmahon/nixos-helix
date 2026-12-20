@@ -9,14 +9,28 @@ let
   # so a bare rebuild deployed whatever that checkout happened to hold: on
   # 2026-12-20 it was 12-12 main, which would have silently removed a week
   # of deployed work. /etc/nixos holds only the installer's configuration.
+  # It is a module with a failing assertion, not a bare throw, so that only
+  # building a system fails:
+  # `nixos-rebuild switch --rollback` first re-executes the pinned
+  # nixos-rebuild built from this configuration (config.system.build.
+  # nixos-rebuild) and must keep working (tests/bare-rebuild-guard.sh).
   bareRebuildGuard = builtins.toFile "helix-bare-rebuild-guard.nix" ''
-    throw '''
-      Helix: a bare `nixos-rebuild` (or <nixos-config> from NIX_PATH) is disabled.
-      Deploy from a reviewed, clean checkout with:
-        ${helix.checkout}/scripts/rebuild.sh {build|test|boot|switch}
-      or `helix-update` for reviewed main. Those pass -I nixos-config explicitly
-      and refuse a dirty or stale checkout. Do not use /etc/nixos.
-    '''
+    _: {
+      # Assertions are checked only when a system (toplevel) is built.
+      assertions = [
+        {
+          assertion = false;
+          message = '''
+            Helix: a bare `nixos-rebuild` (or <nixos-config> from NIX_PATH) cannot build a system.
+            Deploy from a reviewed, clean checkout with:
+              ${helix.checkout}/scripts/rebuild.sh {build|test|boot|switch}
+            or `helix-update` for reviewed main. Those pass -I nixos-config explicitly
+            and refuse a dirty or stale checkout. Do not use /etc/nixos.
+            Rolling back still works: sudo nixos-rebuild switch --rollback
+          ''';
+        }
+      ];
+    }
   '';
   nixPath = [
     "nixpkgs=${import ../nixpkgs.nix}"

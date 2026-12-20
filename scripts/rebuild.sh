@@ -44,9 +44,17 @@ deployment_guard() {
   fi
   if [[ -r /run/current-system/etc/helix/configuration-revision ]]; then
     running=$(</run/current-system/etc/helix/configuration-revision)
-    running=${running%-dirty}
+    # Strip "-dirty" / "+experiment" markers; the commit is what matters.
+    running=${running%%[-+]*}
+    # Accept the running revision as an ancestor of HEAD, or a commit whose
+    # tree HEAD's history contains (a squash- or rebase-merged branch).
+    # Merge release branches with a merge commit to keep the first form.
     if ! "${git[@]}" merge-base --is-ancestor "$running" HEAD 2>/dev/null; then
-      problems+=("HEAD does not contain the running system's revision $running")
+      if ! running_tree=$("${git[@]}" rev-parse --verify --quiet "$running^{tree}"); then
+        problems+=("the running system's revision $running is unknown here; fetch it or check out a branch containing it")
+      elif ! grep -qxF "$running_tree" <<<"$("${git[@]}" log --format=%T HEAD)"; then
+        problems+=("HEAD contains neither the running system's revision $running nor its tree")
+      fi
     fi
   else
     printf 'Note: the running system records no revision (deployed before the guard); skipping that comparison.\n'
@@ -98,6 +106,10 @@ test | boot | switch)
   if [[ $action != test ]]; then
     sudo nix-env --profile /nix/var/nix/profiles/system --set "$system_closure"
   fi
-  sudo "$system_closure/bin/switch-to-configuration" "$action"
+  # Like nixos-rebuild: run the switch as a transient system unit, so it
+  # completes even if this terminal or the graphical session dies mid-switch.
+  sudo systemd-run --collect --no-ask-password --pipe --quiet --service-type=exec \
+    --unit=helix-switch-to-configuration -E LOCALE_ARCHIVE -E NIXOS_INSTALL_BOOTLOADER \
+    "$system_closure/bin/switch-to-configuration" "$action"
   ;;
 esac
