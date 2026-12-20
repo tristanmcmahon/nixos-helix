@@ -42,6 +42,7 @@ in
       claude-agent-acp
       zedAgentSetup
       (callPackage ../packages/hamllm.nix { })
+      (callPackage ../packages/hambay.nix { })
 
       fzf
       dust

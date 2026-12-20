@@ -1,0 +1,509 @@
+"""The gallery's painted views: product stage, arrival cards, collection cases, detail and state plates."""
+from __future__ import annotations
+
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPen, QRadialGradient
+from PySide6.QtWidgets import QHBoxLayout, QScrollArea, QSizePolicy, QWidget
+
+from .. import catalog
+from . import art, paint
+from .theme import TONE, Type, c
+
+TYPE = None
+
+
+def type_():
+    global TYPE
+    if TYPE is None:
+        TYPE = Type()
+    return TYPE
+
+
+class Canvas(QWidget):
+    scale = 1.0
+
+    def f(self, role):
+        return type_().font(role, self.scale)
+
+    def u(self, v):
+        return v * self.scale
+
+    def set_scale(self, scale):
+        self.scale = scale
+        self.updateGeometry()
+        self.update()
+
+
+def evidence_lines(card):
+    """[(label, value, tone)] for the qualification plaques, in owner language."""
+    q = card.get("qualification") or {}
+    out = []
+    r = q.get("review")
+    if r and r.get("verdict"):
+        findings = r.get("findings")
+        f = "no findings" if findings == 0 else ("%d finding%s" % (findings, "" if findings == 1 else "s") if findings else "findings not recorded")
+        out.append(("Independent review", "%s · %s" % (r["verdict"].capitalize(), f), "good" if r["verdict"] == "fit" else "warn"))
+    else:
+        out.append(("Independent review", "No review recorded", "warn"))
+    ci = q.get("ci")
+    if ci:
+        out.append(("Continuous integration", "All checks passed at %s" % ci["head"][:7], "good"))
+    else:
+        out.append(("Continuous integration", "No CI result recorded", "warn"))
+    ident = card.get("identity") or {}
+    if ident.get("head") and ident.get("pr"):
+        out.append(("Your acceptance", "Merges exactly %s of %s#%d" % (ident["head"][:7], (card.get("ham") or "?"), ident["pr"]), "info"))
+    else:
+        out.append(("Your acceptance", "Records your decision with hamLife", "info"))
+    return out
+
+
+# --------------------------------------------------------------------------------------------- stage
+class ProductStage(Canvas):
+    """The hero: one product presented large, on a plinth, with its case and its qualification plaques."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.card = None
+        self.now = None
+        self.compact = False
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def set_card(self, card, now=None):
+        self.card, self.now = card, now
+        self.update()
+
+    def sizeHint(self):
+        return QSize(int(self.u(1200)), int(self.u(520)))
+
+    def minimumSizeHint(self):
+        return QSize(int(self.u(520)), int(self.u(300)))
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        r = QRectF(self.rect())
+        self.paint_backdrop(p, r)
+        if self.card is None:
+            p.end()
+            return
+        card = self.card
+        ident = card.get("identity_art") or {}
+        accent = QColor(ident.get("accent") or "#8a8178")
+        narrow = r.width() < self.u(900)
+        zone = r.width() * (0.30 if not narrow else 0.0)
+        pad = self.u(44)
+        if not narrow:
+            cx, cy = zone * 0.5 + self.u(14), r.height() * 0.42
+            rad = min(zone * 0.34, r.height() * 0.25)
+            glow = QRadialGradient(QPointF(cx, cy), rad * 2.6)
+            glow.setColorAt(0, QColor(accent.red(), accent.green(), accent.blue(), 52))
+            glow.setColorAt(1, QColor(0, 0, 0, 0))
+            p.fillRect(QRectF(0, 0, zone + pad, r.height()), glow)
+            art.plinth(p, QRectF(cx - rad * 1.3, cy + rad * 1.02, rad * 2.6, rad * 0.56), accent)
+            art.emblem(p, QPointF(cx, cy), rad, ident)
+            y = cy + rad * 1.78
+            paint.line(p, cx - rad * 1.3, y, ident.get("display") or "", self.f("kicker"), c("ivory"), rad * 2.6)
+            if ident.get("role") and y + self.u(46) < r.height():
+                paint.line(p, cx - rad * 1.3, y + self.u(24), ident["role"], self.f("small"), c("dim"), rad * 2.6)
+        x = zone + pad
+        w = r.width() - x - pad
+        y = self.u(48)
+        kicker = "New arrival  ·  %s  ·  presented %s" % (ident.get("display") or "Unattributed", paint.ago(card.get("presented_at"), self.now))
+        if card.get("lane") == "owner_decision":
+            kicker = "Needs your decision  ·  %s" % (ident.get("display") or "")
+        paint.line(p, x, y, kicker, self.f("kicker"), c("amber"), w)
+        y += self.u(34)
+        # fixed bottom band: plaques, then the key hints; the copy above shrinks to fit (never overlaps them)
+        plaques_y = r.height() - self.u(170)
+        hint_room = r.height() - self.u(40) >= plaques_y + self.u(100)
+        if not hint_room:
+            plaques_y = r.height() - self.u(110)
+        hero = self.f("hero")
+        hero_lh = QFontMetricsF(hero).lineSpacing() * 1.04
+        title_lines = max(1, min(3, int((plaques_y - y - self.u(60)) / hero_lh)))
+        y += paint.text(p, x, y, w, card.get("title"), hero, c("ivory"), max_lines=title_lines, leading=1.04)
+        y += self.u(18)
+        body_lh = QFontMetricsF(self.f("body")).lineSpacing() * 1.25
+        why_lines = min(4, int((plaques_y - y - self.u(24)) / body_lh))
+        if why_lines >= 1:
+            y += paint.text(p, x, y, min(w, self.u(900)), card.get("why"), self.f("body"), c("ivory2"), max_lines=why_lines, leading=1.25)
+        y += self.u(16)
+        if y + self.u(30) < plaques_y:
+            # the commissioning viewport, stated truthfully: no isolated preview is qualified yet (charter #249 slice 3)
+            p.setPen(QPen(c("line2"), 1, Qt.PenStyle.DashLine))
+            p.drawLine(QPointF(x, y + self.u(10)), QPointF(x + self.u(18), y + self.u(10)))
+            paint.line(p, x + self.u(28), y, "Try it: no isolated preview is qualified for %s yet. Inspect the reviewed change instead (O)."
+                       % (ident.get("display") or "this Ham"), self.f("small"), c("dim"), w - self.u(28))
+        self.paint_plaques(p, x, plaques_y, w, card)
+        if hint_room:
+            paint.line(p, x, r.height() - self.u(40), "Enter  inspect      A  accept      R  return for work      D  defer      ←  →  browse",
+                       self.f("small"), c("faint"), w)
+        p.end()
+
+    def paint_backdrop(self, p, r):
+        g = QLinearGradient(r.topLeft(), r.bottomRight())
+        g.setColorAt(0, c("rosewood"))
+        g.setColorAt(0.45, c("graphite2"))
+        g.setColorAt(1, c("graphite"))
+        p.fillRect(r, g)
+        art.survey_lines(p, QRectF(r.left(), r.top(), r.width(), r.height() - 1), c("line", 0.55), self.u(14))
+        p.setPen(QPen(c("line"), 1))
+        p.drawLine(r.bottomLeft(), r.bottomRight())
+
+    def paint_plaques(self, p, x, y, w, card):
+        items = evidence_lines(card)
+        gap = self.u(18)
+        pw = (w - gap * (len(items) - 1)) / len(items)
+        for i, (label, value, tone) in enumerate(items):
+            px = x + i * (pw + gap)
+            rect = QRectF(px, y, pw, self.u(92))
+            art.brushed(p, rect, base="panel", seed=i + 3, strength=0.035, radius=self.u(3))
+            p.setPen(QPen(c("line2"), 1))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(rect, self.u(3), self.u(3))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(TONE[tone]))
+            p.drawEllipse(QPointF(px + self.u(20), y + self.u(26)), self.u(4), self.u(4))
+            paint.line(p, px + self.u(34), y + self.u(17), label, self.f("label"), c("dim"), pw - self.u(44))
+            paint.text(p, px + self.u(20), y + self.u(42), pw - self.u(36), value, self.f("card"), c("ivory"), max_lines=2)
+
+
+# ---------------------------------------------------------------------------------------------- cards
+class ArrivalCard(Canvas):
+    activated = Signal(str)
+    focused = Signal(str)
+
+    def __init__(self, card, parent=None):
+        super().__init__(parent)
+        self.card = card
+        self.selected = False
+        self.ordinal = ""
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAccessibleName("%s: %s" % (card.get("ham") or "", card.get("title") or ""))
+
+    def sizeHint(self):
+        return QSize(int(self.u(300)), int(self.u(178)))
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def set_selected(self, on):
+        self.selected = on
+        self.update()
+
+    def mousePressEvent(self, e):
+        self.setFocus()
+        self.focused.emit(self.card["id"])
+
+    def mouseDoubleClickEvent(self, e):
+        self.activated.emit(self.card["id"])
+
+    def focusInEvent(self, e):
+        self.focused.emit(self.card["id"])
+        super().focusInEvent(e)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, self.u(6), -1, -1)
+        if self.selected:
+            r = r.translated(0, -self.u(5))
+        art.brushed(p, r, base="panel2" if self.selected else "panel", seed=hash(self.card["id"]) % 50, strength=0.03, radius=self.u(4))
+        ident = self.card.get("identity_art") or {}
+        accent = QColor(ident.get("accent") or "#8a8178")
+        p.setPen(QPen(c("amber") if self.selected else c("line2"), self.u(1.5) if self.selected else 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(r, self.u(4), self.u(4))
+        p.setPen(QPen(accent, self.u(3)))
+        p.drawLine(QPointF(r.left() + self.u(4), r.top() + 1), QPointF(r.left() + self.u(60), r.top() + 1))
+        rad = self.u(24)
+        art.emblem(p, QPointF(r.left() + self.u(18) + rad, r.top() + self.u(18) + rad), rad, ident, lit=self.selected)
+        tx = r.left() + self.u(30) + rad * 2
+        paint.line(p, tx, r.top() + self.u(22), ident.get("display") or "", self.f("label"), c("ivory2"), r.right() - tx - self.u(76))
+        if self.ordinal:
+            paint.line(p, r.right() - self.u(64), r.top() + self.u(20), self.ordinal, self.f("mono"), c("faint"), self.u(56))
+        q = self.card.get("qualification") or {}
+        good = bool((q.get("review") or {}).get("verdict") == "fit" and q.get("ci"))
+        paint.line(p, tx, r.top() + self.u(42), "Reviewed · CI passed" if good else "Evidence incomplete", self.f("small"),
+                   c("good") if good else c("warn"), r.right() - tx - self.u(12))
+        paint.text(p, r.left() + self.u(18), r.top() + self.u(82), r.width() - self.u(36), self.card.get("title"), self.f("card"),
+                   c("ivory") if self.selected else c("ivory2"), max_lines=3, leading=1.1)
+        if self.hasFocus():
+            p.setPen(QPen(c("amber", 0.5), 1, Qt.PenStyle.DashLine))
+            p.drawRoundedRect(r.adjusted(3, 3, -3, -3), self.u(3), self.u(3))
+        p.end()
+
+
+class Shelf(QScrollArea):
+    """A horizontal row of arrival cards."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.inner = QWidget()
+        self.row = QHBoxLayout(self.inner)
+        self.row.setContentsMargins(0, 0, 0, 0)
+        self.setWidget(self.inner)
+        self.cards = []
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+    def set_cards(self, widgets, scale):
+        """Lay out ``widgets``; only cards that are being REPLACED are deleted. A rescale passes the current cards back in, and deleting
+        those (the original behaviour) left the shelf holding dead widgets: every later refresh then crashed and the bay stopped updating."""
+        gone = [w for w in self.cards if not any(w is k for k in widgets)]
+        for w in gone:          # silence them ALL first: hiding a focused card hands focus to the next old card, whose focusInEvent would
+            w.blockSignals(True)    # re-select it, cascading the owner's selection onto the last card on every refresh
+        for w in gone:
+            w.setParent(None)
+            w.deleteLater()
+        while self.row.count():
+            self.row.takeAt(0)
+        self.cards = widgets
+        self.row.setSpacing(int(18 * scale))
+        for i, w in enumerate(widgets):
+            w.ordinal = "%02d/%02d" % (i + 1, len(widgets))
+            w.set_scale(scale)
+            self.row.addWidget(w)
+        self.row.addStretch(1)
+        self.setFixedHeight(int(196 * scale) + 14)
+
+
+# --------------------------------------------------------------------------------------------- states
+class StatePlate(Canvas):
+    """Full-bleed state: unreadable, unavailable, stale or empty. Never ambiguous."""
+
+    COPY = {
+        "unreadable": ("bad", "The inbox could not be read", "hamBay cannot tell what is waiting for you, so it shows nothing rather than "
+                       "an empty bay. hamLife's inbox is the only source of truth."),
+        "unavailable": ("bad", "hamLife is not reachable from here", "hamBay reads the owner inbox from the hamLife pilot checkout on this "
+                        "machine. It was not found, so nothing can be shown."),
+        "loading": ("info", "Reading hamLife's inbox", "One moment."),
+        "empty": ("good", "Nothing new in the bay", "Every finished capability has been decided. The factory is still at work; new arrivals "
+                  "appear here once they are independently reviewed and pass CI."),
+    }
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.mode, self.detail, self.extra, self.caution = "empty", None, None, False
+
+    def set_state(self, mode, detail=None, extra=None, caution=False):
+        self.mode, self.detail, self.extra, self.caution = mode, detail, extra, caution
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect())
+        g = QLinearGradient(r.topLeft(), r.bottomRight())
+        g.setColorAt(0, c("graphite2"))
+        g.setColorAt(1, c("graphite"))
+        p.fillRect(r, g)
+        tone, head, body = self.COPY.get(self.mode, self.COPY["unreadable"])
+        if self.mode == "empty" and self.caution:
+            tone, head, body = ("warn", "Nothing new in hamLife's inbox", "hamLife's inbox has nothing awaiting you, but the Observatory "
+                                "lists items that hamBay does not see. Refresh before treating everything as decided.")
+        rad = min(r.height() * 0.16, self.u(90))
+        cx = r.width() * 0.5
+        cy = r.height() * 0.32
+        art.insignia(p, QPointF(cx, cy), rad) if self.mode == "empty" else self.paint_fault(p, QPointF(cx, cy), rad)
+        w = min(r.width() - self.u(80), self.u(760))
+        x = cx - w / 2
+        y = cy + rad * 1.5
+        paint.line(p, x, y, {"bad": "Inbox unavailable", "good": "All decided", "warn": "Check before relying on this"}.get(tone, ""), self.f("kicker"), QColor(TONE[tone]), w)
+        y += self.u(30)
+        y += paint.text(p, x, y, w, head, self.f("title"), c("ivory"), max_lines=2)
+        y += self.u(12)
+        y += paint.text(p, x, y, w, body, self.f("body"), c("ivory2"), leading=1.3)
+        if self.detail:
+            y += self.u(16)
+            y += paint.text(p, x, y, w, "Reason: %s" % self.detail, self.f("mono"), c("dim"), max_lines=3, leading=1.3)
+        if self.extra:
+            y += self.u(16)
+            paint.text(p, x, y, w, self.extra, self.f("small"), c("dim"), leading=1.3)
+        p.end()
+
+    def paint_fault(self, p, center, rad):
+        p.save()
+        p.setPen(QPen(c("bad"), self.u(3)))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(art.toothed_ring(center.x(), center.y(), rad, rad * 0.8, 12, 0.08))
+        p.drawLine(QPointF(center.x(), center.y() - rad * 0.35), QPointF(center.x(), center.y() + rad * 0.1))
+        p.setBrush(c("bad"))
+        p.drawEllipse(QPointF(center.x(), center.y() + rad * 0.3), self.u(4), self.u(4))
+        p.restore()
+
+
+# ----------------------------------------------------------------------------------------- collection
+ACCEPT_WORD = {"signed": ("good", "Accepted · your signature"), "delegated": ("info", "Accepted · delegated routine policy"),
+               "claimed": ("warn", "Accepted · claimed, signature not verified"), None: ("info", "Integrated by hamLife")}
+
+
+def merge_word(row):
+    if row["merged"] is True:
+        return "good", "Merged · reviewed head"
+    if row["merged"] is False:
+        return "warn", "Merge pending · hamLife merges at its next tick"
+    return "info", "Merge · not recorded"
+
+
+class CollectionCanvas(Canvas):
+    """Accepted history: Ham display cases, newest first, each row saying accepted / merged / installed truthfully."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.cat = None
+        self.grouping = "ham"
+        self.rows_at = []
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set_catalogue(self, cat, grouping="ham"):
+        self.cat, self.grouping = cat, grouping
+        self.setFixedHeight(int(self.layout_height()))
+        self.update()
+
+    def groups(self):
+        rows = (self.cat or {}).get("collection") or []
+        if self.grouping == "time":
+            months = {}
+            for r in rows:
+                months.setdefault(paint.day(r["at"])[3:] if r["at"] else "Date not recorded", []).append(r)
+            return [(k, v, None) for k, v in months.items()]
+        return [(k, v, k) for k, v in catalog.by_ham(rows)]
+
+    def waiting(self):
+        cat = self.cat or {}
+        return [(r, "Returned for work", r.get("feedback")) for r in cat.get("returned") or []] + \
+               [(r, "Deferred until %s" % (r.get("until") or "?"), None) for r in cat.get("deferred") or []]
+
+    def layout_height(self):
+        h = self.u(150)
+        if self.waiting():
+            h += self.u(70) + len(self.waiting()) * self.u(64)
+        for _, rows, _ in self.groups():
+            h += self.u(110) + len(rows) * self.u(58)
+        return h + self.u(60)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect())
+        p.fillRect(r, c("graphite"))
+        pad = self.u(56)
+        w = min(r.width() - pad * 2, self.u(1500))
+        x = (r.width() - w) / 2
+        y = self.u(44)
+        rows = (self.cat or {}).get("collection") or []
+        paint.line(p, x, y, "My collection", self.f("kicker"), c("amber"))
+        y += self.u(30)
+        signed = sum(1 for r_ in rows if r_["accepted"] == "signed")
+        merged = sum(1 for r_ in rows if r_["merged"] is True)
+        paint.line(p, x, y, "%d capabilities accepted, %d merged from their reviewed heads" % (signed, merged), self.f("title"), c("ivory"), w)
+        y += self.u(46)
+        paint.text(p, x, y, w, "Installed · unknown for every item: hamLife records acceptance and merge but does not observe deployment, "
+                   "so hamBay never claims a capability is installed or in use.", self.f("small"), c("dim"), leading=1.3)
+        y = self.u(150)
+        self.rows_at = []
+        waiting = self.waiting()
+        if waiting:
+            paint.line(p, x, y, "With the factory", self.f("label"), c("dim"))
+            paint.rule(p, x, x + w, y + self.u(24))
+            y += self.u(40)
+            for row, status, note in waiting:
+                ident = row.get("identity_art") or {}
+                art.emblem(p, QPointF(x + self.u(18), y + self.u(20)), self.u(17), ident, lit=False)
+                paint.line(p, x + self.u(50), y + self.u(4), row.get("title") or row["id"], self.f("card"), c("ivory"), w * 0.6)
+                paint.line(p, x + self.u(50), y + self.u(30), status + (": “%s”" % note if note else ""), self.f("small"), c("warn"), w - self.u(60))
+                y += self.u(64)
+            y += self.u(30)
+        for title, items, ham in self.groups():
+            ident = items[0] and (catalog.hams.identity(ham) if ham else None)
+            if ident:
+                art.emblem(p, QPointF(x + self.u(26), y + self.u(30)), self.u(26), ident)
+                paint.line(p, x + self.u(68), y + self.u(10), ident["display"], self.f("title"), c("ivory"), w * 0.5)
+                if ident.get("role"):
+                    paint.line(p, x + self.u(68), y + self.u(52), ident["role"], self.f("small"), c("dim"), w * 0.6)
+            else:
+                paint.line(p, x, y + self.u(18), title, self.f("title"), c("ivory"), w)
+            y += self.u(84)
+            paint.rule(p, x, x + w, y)
+            y += self.u(14)
+            for row in items:
+                self.paint_row(p, x, y, w, row, show_ham=ham is None)
+                self.rows_at.append((QRectF(x, y, w, self.u(52)), row))
+                y += self.u(58)
+            y += self.u(12)
+        p.end()
+
+    def paint_row(self, p, x, y, w, row, show_ham):
+        date_w = self.u(120)
+        paint.line(p, x, y + self.u(4), paint.day(row["at"]), self.f("mono"), c("dim"), date_w)
+        tx = x + date_w
+        title = row["title"] if not show_ham else "%s  ·  %s" % (row["ham"], row["title"])
+        paint.line(p, tx, y + self.u(2), title, self.f("card"), c("ivory"), w * 0.62 - date_w - self.u(24))
+        sx = x + w * 0.62
+        for tone, label in (ACCEPT_WORD.get(row["accepted"], ACCEPT_WORD[None]), merge_word(row)):
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(TONE[tone]))
+            p.drawEllipse(QPointF(sx, y + self.u(11)), self.u(3), self.u(3))
+            sx += self.u(10) + paint.line(p, sx + self.u(10), y + self.u(3), label, self.f("small"), c("ivory2"), w * 0.3) + self.u(26)
+            if sx > x + w - self.u(60):
+                break
+        paint.rule(p, tx, x + w, y + self.u(48), "graphite2")
+
+    def row_at(self, pos):
+        for rect, row in self.rows_at:
+            if rect.contains(QPointF(pos)):
+                return row
+        return None
+
+
+# ------------------------------------------------------------------------------------------- masthead
+class Masthead(Canvas):
+    """Insignia, wordmark and the truth line (where the data came from, when, and whether the Observatory agrees)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.status = []   # [(tone, text)]
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set_status(self, status):
+        self.status = status
+        self.update()
+
+    def sizeHint(self):
+        return QSize(int(self.u(1200)), int(self.u(84)))
+
+    def set_scale(self, scale):
+        super().set_scale(scale)
+        self.setFixedHeight(int(self.u(84)))
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect())
+        p.fillRect(r, c("void"))
+        pad = self.u(40)
+        rad = self.u(29)
+        art.insignia(p, QPointF(pad + rad, r.height() / 2), rad)
+        x = pad + rad * 2 + self.u(18)
+        x += paint.line(p, x, r.height() / 2 - self.u(20), "hamBay", self.f("wordmark"), c("ivory"))
+        paint.line(p, pad + rad * 2 + self.u(18), r.height() / 2 + self.u(8), "The Acceptance Bay  ·  aboard Bagger 388", self.f("label"), c("dim"))
+        sx = r.width() - pad
+        for tone, label in reversed(self.status):
+            fm_w = QFontMetricsF(self.f("small")).horizontalAdvance(label)
+            sx -= fm_w
+            paint.line(p, sx, r.height() / 2 - self.u(9), label, self.f("small"), c("ivory2"))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(TONE.get(tone, TONE["info"])))
+            p.drawEllipse(QPointF(sx - self.u(10), r.height() / 2), self.u(3.5), self.u(3.5))
+            sx -= self.u(34)
+        art.slashes(p, QRectF(0, r.height() - self.u(3), self.u(60), self.u(3)))
+        p.setPen(QPen(c("line"), 1))
+        p.drawLine(r.bottomLeft(), r.bottomRight())
+        p.end()

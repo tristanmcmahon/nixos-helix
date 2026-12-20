@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=hamBay
+GenericName=Acceptance Bay
+Comment=See what the factory made, try it, then accept, return or defer it
+Exec=hambay
+Icon=hambay
+Terminal=false
+Categories=Utility;Development;
+Keywords=hamLife;inbox;accept;Bagger;
+StartupWMClass=hambay

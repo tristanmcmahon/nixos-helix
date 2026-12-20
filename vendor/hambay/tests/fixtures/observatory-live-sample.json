@@ -1,0 +1,546 @@
+{
+ "decisions": {
+  "count": 7,
+  "items": [
+   {
+    "benefit": "The current cards() expects head_sha and evidence fields that the hamLife inbox never emits, so a showroom built on it would mislabel every genuine capability.",
+    "consequence": "If you accept, hamLife merges exactly the reviewed head into hamBay main; until then nothing merges",
+    "ham": "hamBay",
+    "item": "hamLife#81/cap-product-hambay-5-327",
+    "route": "hamlife inbox",
+    "title": "Build showroom shelves from the real hamLife inbox classification",
+    "url": "https://github.com/tristanmcmahon/hamBay/pull/11"
+   },
+   {
+    "benefit": "The charter requires that a UI click is never a signed decision; hamBay needs a tested way to turn the owner's choice into the exact hamlife decide-prepare request that the existing signing path consumes, with...",
+    "consequence": "If you accept, hamLife merges exactly the reviewed head into hamBay main; until then nothing merges",
+    "ham": "hamBay",
+    "item": "hamLife#81/cap-product-hambay-6-329",
+    "route": "hamlife inbox",
+    "title": "Prepare accept/return/defer as an exact unsigned decide-prepare request",
+    "url": "https://github.com/tristanmcmahon/hamBay/pull/12"
+   },
+   {
+    "benefit": "The README's install summary says bootstrap installs Ghostty, Bash, completion and CLI tools, but Brewfile also installs the tailscale-app cask and the doctor checks it; an accurate list matters because this is the...",
+    "consequence": "If you accept, hamLife merges exactly the reviewed head into hamCintosh main; until then nothing merges",
+    "ham": "hamCintosh",
+    "item": "hamLife#81/cap-product-hamcintosh-5-330",
+    "route": "hamlife inbox",
+    "title": "Make README's managed-software list match the Brewfile (Tailscale)",
+    "url": "https://github.com/tristanmcmahon/hamCintosh/pull/6"
+   },
+   {
+    "benefit": "hamcomp status and hamcomp progress decide whether a game is playable.",
+    "consequence": "If you accept, hamLife merges exactly the reviewed head into hamComp main; until then nothing merges",
+    "ham": "hamComp",
+    "item": "hamLife#81/cap-product-hamcomp-26-332",
+    "route": "hamlife inbox",
+    "title": "Stop one odd ZIP in the ROM archive from aborting status and progress",
+    "url": "https://github.com/tristanmcmahon/hamComp/pull/29"
+   },
+   {
+    "benefit": "The AGENTS.md curation rule says to prefer one excellent implementation per game.",
+    "consequence": "If you accept, hamLife merges exactly the reviewed head into hamComp main; until then nothing merges",
+    "ham": "hamComp",
+    "item": "hamLife#81/cap-product-hamcomp-27-333",
+    "route": "hamlife inbox",
+    "title": "Show one best implementation per game in the discovery view",
+    "url": "https://github.com/tristanmcmahon/hamComp/pull/30"
+   },
+   {
+    "benefit": "POST /api/acquire and /api/acquire-batch trigger real downloads via Seerr/Mylar/Prowlarr; the cross-origin, content-type and size guards and the HTTP status mapping have no test, so a regression would silently open...",
+    "consequence": "If you accept, hamLife merges exactly the reviewed head into hamFence main; until then nothing merges",
+    "ham": "hamFence",
+    "item": "hamLife#81/cap-product-hamfence-40-336",
+    "route": "hamlife inbox",
+    "title": "Pin the home console acquisition POST gate with offline tests",
+    "url": "https://github.com/tristanmcmahon/hamFence/pull/43"
+   },
+   {
+    "benefit": "execute() in the private-routes deployer writes DSM reverse-proxy routes and certificate bindings on the NAS; its no-op path, backend-mismatch refusal and rollback are untested, and a regression could leave ingress...",
+    "consequence": "If you accept, hamLife merges exactly the reviewed head into hamFence main; until then nothing merges",
+    "ham": "hamFence",
+    "item": "hamLife#81/cap-product-hamfence-41-337",
+    "route": "hamlife inbox",
+    "title": "Test the DSM ingress execute transaction: idempotence and rollback",
+    "url": "https://github.com/tristanmcmahon/hamFence/pull/44"
+   }
+  ]
+ },
+ "deliveries": [
+  {
+   "at": 1797737233,
+   "ham": "hamCade",
+   "n": 325,
+   "stage": "merged",
+   "title": "Give clear errors with suggestions for unknown machines in play/verify",
+   "url": "https://github.com/tristanmcmahon/hamCade/pull/22"
+  },
+  {
+   "at": 1797736816,
+   "ham": "hamCade",
+   "n": 322,
+   "stage": "merged",
+   "title": "Name the mismatched games when hamcade check finds a frontend drift",
+   "url": "https://github.com/tristanmcmahon/hamCade/pull/21"
+  },
+  {
+   "at": 1797736805,
+   "ham": "hamCade",
+   "n": 321,
+   "stage": "merged",
+   "title": "Fix literal \\n\\n sequences in README.md and CONTROLS.md handoff docs",
+   "url": "https://github.com/tristanmcmahon/hamCade/pull/20"
+  },
+  {
+   "at": 1797736793,
+   "ham": "nixos-helix",
+   "n": 310,
+   "stage": "merged",
+   "title": "Generalise Desktop Prime into named Planes: Gaze and Games",
+   "url": "https://github.com/tristanmcmahon/nixos-helix/pull/216"
+  },
+  {
+   "at": 1797723061,
+   "ham": "hamComp",
+   "n": 300,
+   "stage": "merged",
+   "title": "Add a read-only 'hamcomp progress' funnel report (discovered to playable)",
+   "url": "https://github.com/tristanmcmahon/hamComp/pull/25"
+  },
+  {
+   "at": 1797723049,
+   "ham": "hamBay",
+   "n": 299,
+   "stage": "merged",
+   "title": "Showroom data contract: cards() and summary() from an inbox snapshot",
+   "url": "https://github.com/tristanmcmahon/hamBay/pull/4"
+  },
+  {
+   "at": 1797723038,
+   "ham": "hamLife",
+   "n": 307,
+   "stage": "merged",
+   "title": "Observatory A01: Live-state contract: heartbeat jobs and recent (producer)",
+   "url": "https://github.com/tristanmcmahon/hamLife/pull/305"
+  },
+  {
+   "at": 1797723023,
+   "ham": "hamTunes",
+   "n": 283,
+   "stage": "merged",
+   "title": "MPRIS2 player so KDE media keys reach hamTunes",
+   "url": "https://github.com/tristanmcmahon/hamTunes/pull/7"
+  },
+  {
+   "at": 1797723011,
+   "ham": "hamCade",
+   "n": 280,
+   "stage": "merged",
+   "title": "Allow idle suspend at the ES-DE menu",
+   "url": "https://github.com/tristanmcmahon/hamCade/pull/15"
+  },
+  {
+   "at": 1797650843,
+   "ham": "hamTunes",
+   "n": 248,
+   "stage": "merged",
+   "title": "Phase 2 on-demand playlist library",
+   "url": "https://github.com/tristanmcmahon/hamTunes/pull/8"
+  },
+  {
+   "at": 1797640444,
+   "ham": "hamLife",
+   "n": 184,
+   "stage": "integrated",
+   "title": "Integrated 8 capabilities",
+   "url": "https://github.com/tristanmcmahon/hamLife/pull/245"
+  },
+  {
+   "at": 1797585979,
+   "ham": "hamLife",
+   "n": 177,
+   "stage": "integrated",
+   "title": "Programme item hamLife#177",
+   "url": "https://github.com/tristanmcmahon/hamLife/pull/181"
+  },
+  {
+   "at": 1797585603,
+   "ham": "hamLife",
+   "n": 123,
+   "stage": "integrated",
+   "title": "Integrated 15 capabilities",
+   "url": "https://github.com/tristanmcmahon/hamLife/pull/186"
+  }
+ ],
+ "hams": {
+  "hamBay": {
+   "active": [],
+   "awaiting": [
+    327,
+    329
+   ],
+   "backlog": 0,
+   "delivered_7d": 1,
+   "gear": {
+    "source": "override",
+    "value": 5
+   },
+   "group": "command",
+   "last": {
+    "at": 1797737819,
+    "text": "Retired after 2 attempts: pre-publication tests failed after 2 repair turns"
+   },
+   "maturity": null,
+   "reason": null,
+   "state": "awaiting_owner"
+  },
+  "hamCade": {
+   "active": [],
+   "awaiting": [],
+   "backlog": 0,
+   "delivered_7d": 4,
+   "gear": {
+    "source": "master",
+    "value": 3
+   },
+   "group": "gaming",
+   "last": {
+    "at": 1797737233,
+    "text": "Merged into hamCade main"
+   },
+   "maturity": null,
+   "reason": null,
+   "state": "idle"
+  },
+  "hamCintosh": {
+   "active": [],
+   "awaiting": [
+    330
+   ],
+   "backlog": 0,
+   "delivered_7d": 0,
+   "gear": {
+    "source": "master",
+    "value": 3
+   },
+   "group": "platform",
+   "last": {
+    "at": 1797737862,
+    "text": "Presented for your acceptance"
+   },
+   "maturity": null,
+   "reason": null,
+   "state": "awaiting_owner"
+  },
+  "hamComp": {
+   "active": [],
+   "awaiting": [
+    332,
+    333
+   ],
+   "backlog": 1,
+   "delivered_7d": 1,
+   "gear": {
+    "source": "override",
+    "value": 5
+   },
+   "group": "gaming",
+   "last": {
+    "at": 1797740268,
+    "text": "hamComp: corrective attempt 2 entered the programme as commission #339 \u2014 Add a read-only 'hamcomp backlog' ranking researched playable games"
+   },
+   "maturity": null,
+   "reason": null,
+   "state": "awaiting_owner"
+  },
+  "hamFence": {
+   "active": [],
+   "awaiting": [
+    336,
+    337
+   ],
+   "backlog": 0,
+   "delivered_7d": 0,
+   "gear": {
+    "source": "master",
+    "value": 3
+   },
+   "group": "platform",
+   "last": {
+    "at": 1797740725,
+    "text": "Presented for your acceptance"
+   },
+   "maturity": null,
+   "reason": null,
+   "state": "awaiting_owner"
+  },
+  "hamGwen": {
+   "active": [],
+   "awaiting": [],
+   "backlog": null,
+   "delivered_7d": null,
+   "gear": null,
+   "group": "intelligence",
+   "last": {
+    "at": null,
+    "text": ""
+   },
+   "maturity": null,
+   "reason": "not in the factory's product grant",
+   "state": "unknown"
+  },
+  "hamKeyDist": {
+   "active": [],
+   "awaiting": [],
+   "backlog": 0,
+   "delivered_7d": 0,
+   "gear": {
+    "source": "master",
+    "value": 3
+   },
+   "group": "platform",
+   "last": {
+    "at": null,
+    "text": ""
+   },
+   "maturity": null,
+   "reason": null,
+   "state": "idle"
+  },
+  "hamLLM": {
+   "active": [],
+   "awaiting": [],
+   "backlog": 1,
+   "delivered_7d": 0,
+   "gear": {
+    "source": "master",
+    "value": 3
+   },
+   "group": "intelligence",
+   "last": {
+    "at": 1797740678,
+    "text": "hamLLM: corrective attempt 2 entered the programme as commission #340 \u2014 Stop malformed tool arguments from crashing a whole eval run"
+   },
+   "maturity": null,
+   "reason": null,
+   "state": "idle"
+  },
+  "hamLife": {
+   "active": [],
+   "awaiting": [],
+   "backlog": 0,
+   "delivered_7d": 4,
+   "gear": {
+    "source": "override",
+    "value": 5
+   },
+   "group": "command",
+   "last": {
+    "at": 1797724978,
+    "text": "Retired after 2 attempts: ci_failed; review required"
+   },
+   "maturity": null,
+   "reason": null,
+   "state": "idle"
+  },
+  "hamLights": {
+   "active": [],
+   "awaiting": [],
+   "backlog": 0,
+   "delivered_7d": 0,
+   "gear": {
+    "source": "master",
+    "value": 3
+   },
+   "group": "home",
+   "last": {
+    "at": 1797730620,
+    "text": "Estate evaluation raised 2 issues in hamLights"
+   },
+   "maturity": null,
+   "reason": null,
+   "state": "idle"
+  },
+  "hamSidian": {
+   "active": [],
+   "awaiting": [],
+   "backlog": 0,
+   "delivered_7d": 0,
+   "gear": {
+    "source": "master",
+    "value": 3
+   },
+   "group": "intelligence",
+   "last": {
+    "at": 1797731414,
+    "text": "Estate evaluation raised 1 issue in hamSidian"
+   },
+   "maturity": null,
+   "reason": null,
+   "state": "idle"
+  },
+  "hamSteam": {
+   "active": [],
+   "awaiting": [],
+   "backlog": 0,
+   "delivered_7d": 0,
+   "gear": {
+    "source": "master",
+    "value": 3
+   },
+   "group": "gaming",
+   "last": {
+    "at": 1797731414,
+    "text": "Estate evaluation raised 3 issues in hamSteam"
+   },
+   "maturity": null,
+   "reason": null,
+   "state": "idle"
+  },
+  "hamTunes": {
+   "active": [],
+   "awaiting": [],
+   "backlog": 0,
+   "delivered_7d": 2,
+   "gear": {
+    "source": "override",
+    "value": 5
+   },
+   "group": "gaming",
+   "last": {
+    "at": 1797730620,
+    "text": "Estate evaluation raised 3 issues in hamTunes"
+   },
+   "maturity": null,
+   "reason": null,
+   "state": "idle"
+  },
+  "hamWorld": {
+   "active": [],
+   "awaiting": [],
+   "backlog": 0,
+   "delivered_7d": 0,
+   "gear": {
+    "source": "master",
+    "value": 3
+   },
+   "group": "home",
+   "last": {
+    "at": 1797731414,
+    "text": "Estate evaluation raised 2 issues in hamWorld"
+   },
+   "maturity": null,
+   "reason": null,
+   "state": "idle"
+  },
+  "hamYak": {
+   "active": [],
+   "awaiting": [],
+   "backlog": 0,
+   "delivered_7d": 0,
+   "gear": {
+    "source": "master",
+    "value": 3
+   },
+   "group": "home",
+   "last": {
+    "at": 1797730620,
+    "text": "Estate evaluation raised 2 issues in hamYak"
+   },
+   "maturity": null,
+   "reason": null,
+   "state": "idle"
+  },
+  "hamology": {
+   "active": [],
+   "awaiting": [],
+   "backlog": 0,
+   "delivered_7d": 0,
+   "gear": {
+    "source": "override",
+    "value": 5
+   },
+   "group": "platform",
+   "last": {
+    "at": 1797731414,
+    "text": "Estate evaluation raised 2 issues in hamology"
+   },
+   "maturity": null,
+   "reason": null,
+   "state": "idle"
+  },
+  "nixos-helix": {
+   "active": [],
+   "awaiting": [],
+   "backlog": 0,
+   "delivered_7d": 1,
+   "gear": {
+    "source": "override",
+    "value": 5
+   },
+   "group": "substrate",
+   "last": {
+    "at": 1797736793,
+    "text": "Merged into nixos-helix main"
+   },
+   "maturity": null,
+   "reason": null,
+   "state": "idle"
+  }
+ },
+ "observed_at": 1797740864,
+ "schema": 1,
+ "sources": {
+  "arbiter": {
+   "at": 1797740864,
+   "label": "Resource arbiter (read now): idle",
+   "state": "fresh"
+  },
+  "curation": {
+   "at": 1797740511,
+   "label": "Inbox curation",
+   "state": "fresh"
+  },
+  "decisions": {
+   "at": 1797736779,
+   "label": "Owner decision records",
+   "state": "fresh"
+  },
+  "estate": {
+   "at": 1797740511,
+   "label": "Estate evaluation: product work in progress is at its bound: nothing raised now could be taken",
+   "state": "fresh"
+  },
+  "gearbox": {
+   "at": 1797740665,
+   "label": "Gearbox journal",
+   "state": "fresh"
+  },
+  "ledger": {
+   "at": 1797740725,
+   "label": "Programme ledger (hash-chained)",
+   "state": "fresh"
+  },
+  "page": {
+   "at": null,
+   "label": "The published page is not observed by this feed",
+   "state": "unavailable"
+  },
+  "pilot": {
+   "at": 1797740846,
+   "label": "Pilot tick running now",
+   "state": "fresh"
+  },
+  "queue": {
+   "at": 1797740659,
+   "label": "Queue slots (selection and attempt records)",
+   "state": "fresh"
+  },
+  "reviews": {
+   "at": 1797740708,
+   "label": "Independent review verdicts",
+   "state": "fresh"
+  }
+ }
+}

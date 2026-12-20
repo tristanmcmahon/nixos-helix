@@ -49,6 +49,9 @@ The current boundaries are:
   and remote-access policy.
 - `hamKeyDist` owns SSH identities, authorized-key distribution and managed
   SSH aliases. `nixos-helix` owns Helix's SSH server and firewall settings.
+- `hamBay` and `hamLife` own the owner inbox, decisions and the signing
+  ceremony. `nixos-helix` only packages hamBay from a vendored snapshot and
+  provides the system `ssh-keygen` and 1Password agent the ceremony uses.
 
 Host facts may be repeated where a client genuinely needs them, but authority
 must not be duplicated. For example, Helix may choose `192.168.1.8` as its DNS

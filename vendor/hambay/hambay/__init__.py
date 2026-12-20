@@ -1,0 +1,1 @@
+"""hamBay - The Acceptance Bay."""

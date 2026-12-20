@@ -35,5 +35,15 @@
       "manifests",
       "recipes"
     ]
+  },
+  "hambay": {
+    "repository": "tristanmcmahon/hamBay",
+    "commit": "7837649e821080b0c9caf1735dcd1b4c72b682e9",
+    "paths": [
+      "pyproject.toml",
+      "README.md",
+      "hambay",
+      "tests"
+    ]
   }
 }
