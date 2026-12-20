@@ -108,7 +108,8 @@ helix_style=$system_closure/sw/share/plasma/desktoptheme/helix
 [[ -r $helix_style/metadata.json && -r $helix_style/widgets/tasks.svg ]]
 grep -qF '"Id": "helix"' "$helix_style/metadata.json"
 [[ ! -e $helix_style/colors ]]
-[[ -r $helix_style/widgets/panel-background.svg ]]
+[[ -r $helix_style/widgets/panel-background.svg && -r $helix_style/solid/widgets/panel-background.svg ]]
+cmp -s "$helix_style/widgets/panel-background.svg" "$helix_style/solid/widgets/panel-background.svg"
 # The panel applets are system-provided (desktop/plasmoids.nix), each a complete
 # KPackage: metadata with the matching Id and a QML entry point.
 for applet in org.alienrobot.hamstatus org.alienrobot.helixactivity org.alienrobot.helixtasks; do
