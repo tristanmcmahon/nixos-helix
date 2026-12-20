@@ -47,6 +47,28 @@ def _commission(root, read_json, n, estate, book):
             "issue": key, "review": review if isinstance(review, dict) else None}
 
 
+LEDGER_KEYS = ("level", "used", "bytes", "limit", "remaining", "growth_bytes_per_day", "days_to_full")
+FAULT_KEYS = ("at", "kind", "reason", "count")
+
+
+def _ledger(programme, root):
+    """hamLife's own ledger capacity record (``programme.capacity``), or None when the pilot predates it or it fails. A refused ledger write is a
+    factory fault: hamLife stops advancing work, so hamBay must say so instead of showing a quiet bay."""
+    capacity = getattr(programme, "capacity", None)
+    if capacity is None:
+        return None
+    try:
+        cap = capacity(root)
+    except Exception:  # noqa: BLE001 - the export never fails for this
+        return None
+    if not isinstance(cap, dict):
+        return None
+    out = {k: cap.get(k) for k in LEDGER_KEYS}
+    f = cap.get("fault")
+    out["fault"] = {k: f.get(k) for k in FAULT_KEYS} if isinstance(f, dict) else None
+    return out
+
+
 def export(pilot):
     sys.path.insert(0, pilot)
     from hamlife import dashboard, programme
@@ -57,6 +79,7 @@ def export(pilot):
     box = (model.get("programme") or {}).get("inbox") or {}
     out = {"schema": SCHEMA, "observed_at": time.time(), "root": str(root), "inbox": box,
            "nodes": {}, "times": {}, "commissions": {}}
+    out["ledger"] = _ledger(programme, root)
     if box.get("state") != "ok":
         return out
     view, _ = programme.load(root)
