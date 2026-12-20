@@ -43,6 +43,8 @@ PlasmoidItem {
     property var currentRequest: null
     property int selectedGroup: 0
     property double lastUpdatedEpoch: 0
+    // Wall clock for the popup's feed-age text; advanced only while the popup is open.
+    property real nowEpoch: Date.now() / 1000
 
     readonly property var groups: [
         {
@@ -196,6 +198,20 @@ PlasmoidItem {
         return parts.join(", ");
     }
 
+    // Age of the last successful poll, for the popup footer. Negative ages (clock stepped back) read as "just now".
+    function ageText(now) {
+        if (lastUpdatedEpoch === 0)
+            return i18n("never");
+        const age = Math.max(0, now - lastUpdatedEpoch);
+        if (age < 5)
+            return i18n("just now");
+        if (age < 60)
+            return i18n("%1 s ago", Math.floor(age));
+        if (age < 3600)
+            return i18n("%1 min ago", Math.floor(age / 60));
+        return i18n("%1 h ago", Math.floor(age / 3600));
+    }
+
     function finishRequest(success, payload) {
         requestWatchdog.stop();
         requestInFlight = false;
@@ -273,6 +289,16 @@ PlasmoidItem {
             root.requestInFlight = false;
             root.authorityReachable = false;
         }
+    }
+
+    // Ticks only while the popup is expanded; it never issues requests.
+    Timer {
+        id: ageTimer
+        interval: 5000
+        running: plasmoid.expanded
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: root.nowEpoch = Date.now() / 1000
     }
 
     compactRepresentation: Component {
@@ -575,8 +601,8 @@ PlasmoidItem {
                     Text {
                         Layout.fillWidth: true
                         text: root.authorityReachable
-                            ? i18n("hamFence · cached reachability")
-                            : i18n("hamFence health feed unavailable")
+                            ? i18n("hamFence · updated %1", root.ageText(root.nowEpoch))
+                            : i18n("hamFence feed unavailable · last good %1", root.ageText(root.nowEpoch))
                         color: root.authorityReachable
                             ? Kirigami.Theme.disabledTextColor
                             : Kirigami.Theme.negativeTextColor
@@ -592,6 +618,7 @@ PlasmoidItem {
                         MouseArea {
                             anchors.fill: parent
                             anchors.margins: -6
+                            hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: root.refresh()
 

@@ -25,6 +25,8 @@ jobs:
         run: node scripts/test-named-planes.cjs
       - name: Named Plane safety fixtures (#203, #216 properties)
         run: python3 tests/test_issue_203_feature.py
+      - name: hamStatus presentation fixtures (#219, #220)
+        run: python3 -m unittest tests/test_issue_219_feature.py tests/test_issue_220_feature.py
       - name: Activity lamp fixture
         run: node scripts/test-activity-lamps.cjs
       - name: Ghostty identity fixture
