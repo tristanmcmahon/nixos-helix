@@ -291,11 +291,12 @@ PlasmoidItem {
         }
     }
 
-    // Ticks only while the popup is expanded; it never issues requests.
+    // Ticks only while the popup is expanded. Expansion is the PlasmoidItem's (root) property in Plasma 6;
+    // the attached Applet has none, so a binding to it would never run. It never issues requests.
     Timer {
         id: ageTimer
         interval: 5000
-        running: plasmoid.expanded
+        running: root.expanded
         repeat: true
         triggeredOnStart: true
         onTriggered: root.nowEpoch = Date.now() / 1000
@@ -378,7 +379,7 @@ PlasmoidItem {
                             repeat: false
                             onTriggered: {
                                 root.selectedGroup = parent.index;
-                                plasmoid.expanded = true;
+                                root.expanded = true;
                             }
                         }
 

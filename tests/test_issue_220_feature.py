@@ -31,7 +31,12 @@ class TextTests(unittest.TestCase):
 
     def test_timer_bound_to_expanded_without_requests(self):
         timer = block(QML, "id: ageTimer")
-        self.assertIn("running: plasmoid.expanded", timer)
+        # Plasma 6: expansion lives on the PlasmoidItem (root), not on the
+        # Applet attached as `plasmoid`; `plasmoid.expanded` is undefined and
+        # a timer bound to it never runs (the age would never advance).
+        self.assertIn("running: root.expanded", timer)
+        self.assertNotIn("plasmoid.expanded", QML)
+        self.assertIn("triggeredOnStart: true", timer)
         self.assertIn("root.nowEpoch", timer)
         self.assertNotIn("XMLHttpRequest", timer)
         self.assertNotIn("refresh(", timer)
@@ -49,6 +54,15 @@ class TextTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node unavailable")
 class BehaviourTests(unittest.TestCase):
+    def test_age_advances_with_the_clock(self):
+        # What the open popup shows as the timer advances nowEpoch every 5 s.
+        ticks = [1000 + 5 * i for i in range(0, 30)]
+        texts = age_texts(1000, ticks)
+        self.assertEqual(texts[0], "just now")
+        self.assertEqual(texts[2], "10 s ago")
+        self.assertEqual(texts[13], "1 min ago")
+        self.assertGreater(len(set(texts)), 10)
+
     def test_age_text(self):
         self.assertEqual(age_texts(0, [100]), ["never"])
         self.assertEqual(age_texts(1000, [1002, 1030, 1000 + 125, 1000 + 7300, 990]),
