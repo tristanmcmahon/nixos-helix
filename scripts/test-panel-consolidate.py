@@ -5,6 +5,10 @@ from pathlib import Path
 import io
 import json
 import os
+import re
+import shutil
+import subprocess
+import xml.etree.ElementTree as ET
 import sys
 import tempfile
 import unittest
@@ -386,6 +390,60 @@ class MutationSafetyTests(unittest.TestCase):
                     panel.main()
             self.assertIn("AUTOMATIC ROLLBACK FAILED", err.getvalue())
             self.assertTrue((__import__("pathlib").Path(tmp) / "helix" / "panel-preview" / "active.json").exists())
+
+
+class ReservationWidthTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("jq"), "jq is required to exercise the live validator")
+    def test_exact_and_legacy_panel_widths(self):
+        source = (Path(__file__).parent / "workspace-recall.sh").read_text()
+        match = re.search(r"panel_inset=\$\(jq -er '([^']+)' \"\$panel_file\"\)", source)
+        self.assertIsNotNone(match)
+        for record, expected in [
+            ({"output": "DP-3", "width": 1920, "topInset": 44}, "44"),
+            ({"output": "DP-3", "width": 1921, "topInset": 49}, "49"),
+            ({"output": "DP-3", "width": 1919, "topInset": 44}, None),
+            ({"output": "DP-3", "width": 3840, "topInset": 44}, None),
+            ({"output": "DP-4", "width": 1920, "topInset": 44}, None),
+            ({"output": "DP-3", "width": 1920, "topInset": 44.5}, None),
+        ]:
+            with self.subTest(record=record):
+                result = subprocess.run(["jq", "-er", match.group(1)], input=json.dumps(record),
+                                        text=True, capture_output=True)
+                if expected is None:
+                    self.assertNotEqual(result.returncode, 0)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), expected)
+
+
+
+class PanelEdgeArtworkTests(unittest.TestCase):
+    def test_flat_artwork_matches_generator_and_preserves_solid_edge_extents(self):
+        root = Path(__file__).parent.parent
+        generator_spec = importlib.util.spec_from_file_location(
+            "panel_style", root / "scripts/generate-helix-plasma-style.py")
+        generator = importlib.util.module_from_spec(generator_spec)
+        generator_spec.loader.exec_module(generator)
+        source = (root / "config/plasma/desktoptheme/helix/widgets/panel-background.svg").read_text()
+        self.assertEqual(generator.flat_panel_edges(source), source)
+        solid = (root / "config/plasma/desktoptheme/helix/solid/widgets/panel-background.svg").read_text()
+        self.assertEqual(solid, source, "opaque and ordinary panel modes must render the same flat frame")
+        parts = {e.get("id"): e for e in ET.fromstring(source).iter() if e.get("id")}
+        svg_ns = "{http://www.w3.org/2000/svg}"
+        for edge, size in {"top": ("32", "6"), "bottom": ("32", "6"),
+                           "left": ("6", "32"), "right": ("6", "32")}.items():
+            with self.subTest(edge=edge):
+                children = list(parts[edge])
+                self.assertEqual(len(children), 1)
+                self.assertEqual(children[0].tag, svg_ns + "rect")
+                self.assertEqual((children[0].get("width"), children[0].get("height")), size)
+                self.assertIn("opacity:1", children[0].get("style"))
+        for corner, expected in generator.MASK_CORNERS.items():
+            self.assertEqual(parts["mask-" + corner].get("d"), expected)
+        for part in ("center", "top", "bottom", "left", "right", "topleft",
+                     "topright", "bottomleft", "bottomright"):
+            self.assertIn("opacity:0", parts["shadow-" + part].get("style"))
+
 
 if __name__=="__main__":
     unittest.main()

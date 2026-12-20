@@ -88,7 +88,7 @@ remove_units
 panel_file=${XDG_CONFIG_HOME:-$HOME/.config}/helix/panel.json
 panel_inset=""
 if [[ -f $panel_file ]]; then
-  panel_inset=$(jq -er 'if .output=="DP-3" and .width==1921 and (.topInset|type=="number" and .>=20 and .<=100 and floor==.) then .topInset else error("invalid panel reservation") end' "$panel_file")
+  panel_inset=$(jq -er 'if .output=="DP-3" and (.width==1920 or .width==1921) and (.topInset|type=="number" and .>=20 and .<=100 and floor==.) then .topInset else error("invalid panel reservation") end' "$panel_file")
 fi
 # Optional local composition. Validate before embedding data in KWin code.
 gaze_file=${HELIX_GAZE_LAYOUT:-${XDG_CONFIG_HOME:-$HOME/.config}/helix/gaze.json}
