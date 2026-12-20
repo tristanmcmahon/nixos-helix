@@ -6,9 +6,16 @@
 #   desktop-state-backup.sh                 back up (default)
 #   desktop-state-backup.sh --restore DIR   show what would be restored
 #   desktop-state-backup.sh --restore DIR --yes
-#                                           restore: first backs up the current
-#                                           state, stops plasmashell, copies the
-#                                           files back, starts plasmashell
+#                                           restore (preferred: logged out of
+#                                           Plasma, from a text console such as
+#                                           Ctrl+Alt+F3): backs up the current
+#                                           state, then replaces each item by
+#                                           copy-then-rename
+#   ... --restore DIR --yes --live          restore inside a running Plasma
+#                                           session: also stops plasmashell and
+#                                           kglobalaccel first; KWin may still
+#                                           rewrite kwinrc/kglobalshortcutsrc,
+#                                           so log out and in immediately after
 #
 # Covered: Plasma panels and shell, KWin and global shortcuts, colours/theme
 # globals, Dolphin settings and view state, Helix panel/Plane configuration,
@@ -65,7 +72,7 @@ backup() {
 }
 
 restore() {
-  local src=$1 apply=$2 item
+  local src=$1 apply=$2 live=$3 item tmp old
   [[ -f $src/MANIFEST && -d $src/home ]] || {
     printf 'not a desktop-state backup: %s\n' "$src" >&2
     exit 1
@@ -82,26 +89,50 @@ restore() {
     fi
   done
   if [[ $apply != yes ]]; then
-    printf 'Dry run. Re-run with --yes to restore (current state is backed up first).\n'
+    printf 'Dry run. Re-run with --yes (logged out, from a text console) to restore.\n'
     return
   fi
+  # Match command lines: NixOS wraps these binaries, so process names differ.
+  if pgrep -u "$(id -u)" -f '(^|/)\.?(kwin_wayland|kwin_x11|plasmashell)(-wrapped)?( |$)' >/dev/null; then
+    if [[ $live != yes ]]; then
+      printf 'A Plasma session is running: KWin and plasmashell rewrite these files on exit.\n' >&2
+      printf 'Log out, switch to a text console (Ctrl+Alt+F3), log in and re-run; or add --live.\n' >&2
+      exit 1
+    fi
+    systemctl --user stop plasma-plasmashell.service plasma-kglobalaccel.service 2>/dev/null || true
+  fi
   printf 'Current state saved to %s\n' "$(backup)"
-  systemctl --user stop plasma-plasmashell.service || true
   for item in "${items[@]}"; do
     [[ -e $src/home/$item ]] || continue
-    rm -rf -- "${HOME:?}/$item"
+    # Copy beside the target, then rename into place: a crash leaves either
+    # the old or the restored item, never a half-copied one.
+    tmp=$HOME/$item.helix-restore.$$
+    old=$HOME/$item.helix-old.$$
     mkdir -p -- "$HOME/$(dirname -- "$item")"
-    cp -a -- "$src/home/$item" "$HOME/$item"
+    rm -rf -- "$tmp"
+    cp -a -- "$src/home/$item" "$tmp"
+    if [[ -d $HOME/$item && ! -L $HOME/$item ]]; then
+      mv -T -- "$HOME/$item" "$old"
+      mv -T -- "$tmp" "$HOME/$item"
+      rm -rf -- "$old"
+    else
+      mv -fT -- "$tmp" "$HOME/$item"
+    fi
   done
-  systemctl --user start plasma-plasmashell.service
-  printf 'Restored. KWin and shortcut changes apply fully after logging out and in.\n'
+  if [[ $live == yes ]]; then
+    systemctl --user start plasma-kglobalaccel.service plasma-plasmashell.service 2>/dev/null || true
+    printf 'Restored inside the session. Log out and back in now.\n'
+  else
+    printf 'Restored. Log in to Plasma normally.\n'
+  fi
 }
 
 case ${1:-} in
   "") backup ;;
   --restore)
-    [[ -n ${2:-} ]] || { printf 'Usage: %s [--restore DIR [--yes]]\n' "$0" >&2; exit 2; }
-    restore "$2" "$([[ ${3:-} == --yes ]] && echo yes || echo no)"
+    [[ -n ${2:-} ]] || { printf 'Usage: %s [--restore DIR [--yes [--live]]]\n' "$0" >&2; exit 2; }
+    restore "$2" "$([[ ${3:-} == --yes ]] && echo yes || echo no)" \
+      "$([[ ${4:-} == --live ]] && echo yes || echo no)"
     ;;
-  *) printf 'Usage: %s [--restore DIR [--yes]]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s [--restore DIR [--yes [--live]]]\n' "$0" >&2; exit 2 ;;
 esac
