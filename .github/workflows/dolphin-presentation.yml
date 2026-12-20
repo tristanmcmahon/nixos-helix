@@ -1,0 +1,31 @@
+name: Dolphin Presentation
+
+on:
+  pull_request:
+    paths:
+      - 'desktop/plasma.nix'
+      - 'packages/helix-dolphin.nix'
+      - 'config/dolphin/**'
+      - 'nixpkgs.json'
+      - '.github/workflows/dolphin-presentation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dolphin-presentation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dolphin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v31
+      - name: Compile patched Dolphin against pinned KDE Gear
+        env:
+          TMPDIR: /tmp
+        run: |
+          ./scripts/dev-shell.sh --run 'nix-build --no-out-link -E "let pkgs = import (import ./nixpkgs.nix) {}; in import ./packages/helix-dolphin.nix { inherit pkgs; }"'

@@ -249,6 +249,11 @@ def snapshot(paths) -> Snapshot:
                     extra = identity.get(key)
                     if isinstance(extra, dict) and isinstance(extra.get("quote"), str):
                         note += f"\n{label} evidence: " + extra["quote"]
+                investigation = raw.get("investigation", {})
+                if isinstance(investigation, dict) and isinstance(investigation.get("findings"), list):
+                    for finding in investigation["findings"][:12]:
+                        if isinstance(finding, dict):
+                            note += "\n" + str(finding.get("topic", "")) + ": " + str(finding.get("claim", ""))[:350]
             title = m.name if m else identity["title"]
             score, review_source = _review(reviews, key)
             if score is None:

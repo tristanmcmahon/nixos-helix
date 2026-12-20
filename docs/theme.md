@@ -47,7 +47,16 @@ compatibility command.
 
 Plasma, Qt applications, Dolphin, settings, dialogs, panel surfaces, launcher,
 tray, notifications, and task states use the active `Helix Graphite` KDE colour
-scheme with Breeze Dark rendering. Breeze also remains the icon, cursor, widget,
+scheme with Breeze rendering.
+
+Plasma's own surfaces come from the **Helix Plasma Style** (`config/plasma/desktoptheme/helix`, applied at login). It
+replaces `breeze-dark` because that style ships a fixed `colors` file (Window background `#202326`, a blue-grey) which
+overrides the active scheme on every Plasma surface, so the panel looked like stock KDE whatever palette was chosen. The
+Helix style has no `colors` file, so the panel, popups and tooltips take the active palette's own surface, text and
+highlight colours (warm graphite under Oxide, and so on); a static check requires that it stays that way. It also quiets
+the task-button chrome: no tiles at all; state is a 2 px line on the panel's top edge (muted focus colour for the focused window,
+a much dimmer neutral line for running ones, nothing for launchers that are not running). It overrides only `widgets/tasks`; everything else falls
+back to Plasma's default style, except `widgets/panel-background`, which is regenerated with square corners, a solid fill and no shadow so the panel meets adjacent windows in a clean edge (every margin and size hint is untouched, so geometry does not change). Breeze also remains the icon, cursor, widget,
 and KWin decoration family. Active windows gain the selected theme's restrained
 blend/focus cue, inactive windows recede, and Breeze uses a small border with
 conservative outline and shadow settings. The existing Plasma panel layout
@@ -158,6 +167,12 @@ actions with unsaved work.
 Retain the previous boot generation and use an attended isolated promotion
 only after these checks. No automatic deployment.
 
+## Belligerent Simplicity — Dolphin
+
+The interface-complexity pass is independent of the seven colour palettes.
+See [Dolphin presentation](dolphin-presentation.md) for mode behavior,
+ownership and qualification.
+
 ## How themes are rendered
 
 `packages/helix-theme-family.nix` passes `palettes.nix` as JSON to
@@ -179,6 +194,21 @@ autostart that rotates among civilized themes; each login applies exactly one
 theme. The same login script also force-writes Plasma's performance baseline
 (animations, compositor effects, splash, tearing, Baloo indexing) every time,
 so a change made through System Settings does not outlive the next login.
+
+The screen-edge glow (the approach hint before an auto-hidden panel appears)
+is disabled with the native KWin `[Plugins] screenedgeEnabled=false` setting.
+The theme applicator also explicitly unloads the running `screenedge` effect
+through KWin's D-Bus interface: reconfigure alone was insufficient on Helix.
+A failed live unload is non-fatal; the persisted setting remains. This affects
+the visual hint at all screen edges, not the underlying panel or edge activation.
+To inspect the live state:
+
+```bash
+busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects isEffectLoaded s screenedge
+```
+
+Expected: `b false`. This tweak uses stock KDE and is independent of the
+parked Dolphin presentation experiment.
 Theme application updates selected KDE keys and merges only repository-owned
 GTK and Zed keys (`theme` and `experimental.theme_overrides`; Zed's
 `agent_servers`, set separately by `helix-zed-agent-setup`, is untouched).

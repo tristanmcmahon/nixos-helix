@@ -15,6 +15,10 @@ let
       file = ./emulation-disabled.nix;
     }
     {
+      name = "resource-arbitration-enabled";
+      file = ./resource-arbitration-enabled.nix;
+    }
+    {
       name = "features-disabled";
       file = ./features-disabled.nix;
     }

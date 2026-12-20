@@ -26,6 +26,7 @@ in
     ./hardware/corsair-k70.nix
 
     ./desktop/plasma.nix
+    ./desktop/power-management.nix
     ./desktop/applications.nix
     ./desktop/fonts.nix
     ./desktop/ghostty.nix
@@ -45,6 +46,7 @@ in
     ./system/users.nix
     ./system/locale.nix
     ./system/memory-pressure.nix
+    ./system/resources.nix
     ./system/commands.nix
     ./services/maintenance.nix
     ./services/backup.nix
@@ -81,6 +83,11 @@ in
     hamCade.enable = true;
     monitoring.enable = true;
     benchmark.enable = true;
+
+    # Gaming-first arbitration of local inference (docs/resource-arbitration.md). Production-on: hamLife's factory
+    # starts work only when `helix-resources status` is exactly idle, so without the arbiter local engineering stops and
+    # a game no longer preempts Ollama. Set false to return to the previous behaviour.
+    resources.enable = true;
 
     # hamComp's bounded discovery worker. Physically commissioned 2026-12-13
     # (containment matrix, sandbox probe, gate, one attended tick, local
