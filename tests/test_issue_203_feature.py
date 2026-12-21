@@ -1,4 +1,13 @@
-"""Offline safety tests for named Planes (Prime, Gaze, Games) in the KWin
+"""CONTRACT ACCOUNTING (nixos-helix#223)
+R1: NOT MET | config/workspace/recall.js:layout,recall | tests/test_issue_223_feature.py::HamYakOnlyTests. recall.js now has hamYak as the only messaging layout member and launch target in every mode (login, recall, preview), and reports a failed launcher call. Code reading (no live evidence) shows the observed standalone launches come from scripts/workspace-recall.sh (outside the allowed files): login mode needs the ~/.config/helix/desktop-prime-hamyak marker AND the hamYak desktop entry, else it prints "retaining standalone messaging slots" and writes signal/google-chat launch units; --preview does the same. Those fallback units are now never started by recall.js, but the loader fallback itself, the stale-controller determination and any independent KDE autostart entries were not traced or changed here.
+R2: MET | config/workspace/recall.js:targetRect,gazeRect,enterGames | test_issue_203_feature.py::FixtureTests, test_issue_223_feature.py::PreservedBehaviourTests
+R3: NOT MET | scripts/workspace-capture.sh is outside the allowed files; the object-spread on line 45 is unchanged.
+R4: NOT MET | capture-construction test and real-KWin qualification need scripts/workspace-capture.sh and a live KWin; hamYak-only, missing launcher, repeated recall and Games/Gaze/panel/geometry tests are in test_issue_223_feature.py. Attended steps are in that file's docstring.
+R5: NOT MET | needs live login/recall on the owner's KWin and the capture fix; unverified.
+R6: MET | tests/test_issue_223_feature.py | status: mocked-KWin offline tests only (node); not run in this session (no shell); no physical or real-KWin evidence.
+R7: MET | config/workspace/recall.js | #203 tests updated for exact-halves geometry; Games/Gaze/shortcuts from #201/#203/#208/#216 preserved.
+
+Offline safety tests for named Planes (Prime, Gaze, Games) in the KWin
 recall controller (nixos-helix#203).
 
 Ported from #216's tests onto the #208 controller that Helix runs: the same
@@ -97,7 +106,7 @@ def by_class(state):
 STEAM, HEROIC = "steam", "com.heroicgameslauncher.hgl"
 BASE = [win("firefox"), win(STEAM), win(HEROIC), win("signal")]
 ARCADE = {"hamcade": {"app": "es-de", "resourceName": "es-de"}}
-LEFT = {"x": 0, "y": 0, "width": 1919, "height": 2160}
+LEFT = {"x": 0, "y": 0, "width": 1920, "height": 2160}  # exact half (#223)
 
 
 class StaticTests(unittest.TestCase):
@@ -239,7 +248,7 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(r["shortcuts"][GAZE], "Meta+Num+2")
         s = by_class(r["states"][1])
         self.assertFalse(s["firefox.webapp-obs"]["minimized"])
-        self.assertEqual(s["firefox.webapp-obs"]["frameGeometry"]["width"], 1919)
+        self.assertEqual(s["firefox.webapp-obs"]["frameGeometry"]["width"], 1920)
         self.assertTrue(s["com.mitchellh.ghostty"]["minimized"])
         self.assertEqual(r["states"][2], r["states"][1])
         self.unchanged(r)

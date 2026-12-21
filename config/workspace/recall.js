@@ -1,5 +1,9 @@
 // Desktop Prime — operator recapture 2026-12-13. No KDE source modifications.
-const combined = typeof desktopPrimeHamYak !== "undefined" && desktopPrimeHamYak;
+// hamYak is the sole Prime messaging identity (#223). The combined exact-halves
+// layout is unconditional: whether or not the loader injected desktopPrimeHamYak
+// (missing marker, stale loader, legacy --preview), standalone Signal and the
+// Google Chat webapp are never layout members and are never launched.
+const combined = true;
 const layout = [
   {
     "name": "heroic",
@@ -37,7 +41,7 @@ const layout = [
     "height": 676,
     "minimized": false
   },
-  ...(combined ? [{
+  {
     "name": "hamyak",
     "app": "org.helix.hamYak",
     "x": 1919,
@@ -45,26 +49,7 @@ const layout = [
     "width": 1921,
     "height": 628,
     "minimized": false
-  }] : [
-  {
-    "name": "signal",
-    "app": "signal",
-    "x": 1919,
-    "y": 1532,
-    "width": 1023,
-    "height": 628,
-    "minimized": false
   },
-  {
-    "name": "google-chat",
-    "app": "firefox.webapp-5c7fd9c2-aa82-4517-b09d-9267515e6561",
-    "x": 2942,
-    "y": 1529,
-    "width": 898,
-    "height": 631,
-    "minimized": false
-  }
-  ]),
   {
     "name": "zed",
     "app": "dev.zed.Zed",
@@ -190,9 +175,9 @@ function targetRect(spec, ctx) {
     const inset = spec.x > 0 && spec.y === 0 ? panelInset : 0;
     return {
         x: ctx.output.geometry.x + spec.x,
-        y: ctx.output.geometry.y + (plane && spec.name === "google-chat" ? 1532 : spec.y) + inset,
+        y: ctx.output.geometry.y + spec.y + inset,
         width: spec.width,
-        height: (plane && spec.name === "google-chat" ? 628 : spec.height) - inset
+        height: spec.height - inset
     };
 }
 const verify = new QTimer();
@@ -336,9 +321,14 @@ function recall() {
         deadline = Date.now() + 30000;
         for (const spec of missing) {
             console.warn("DESKTOP_PRIME: requesting " + spec.name);
-            callDBus("org.freedesktop.systemd1", "/org/freedesktop/systemd1",
-                "org.freedesktop.systemd1.Manager", "StartUnit",
-                "helix-prime-preview-" + spec.name + ".service", "replace");
+            try {
+                callDBus("org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+                    "org.freedesktop.systemd1.Manager", "StartUnit",
+                    "helix-prime-preview-" + spec.name + ".service", "replace");
+            } catch (e) {
+                // Never substitute a standalone messenger: report and leave the slot empty.
+                console.warn("DESKTOP_PRIME: launcher unavailable for " + spec.name + ": " + e);
+            }
         }
         poll.start();
     } catch (e) {
