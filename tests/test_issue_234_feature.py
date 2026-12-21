@@ -1,13 +1,11 @@
 """CONTRACT ACCOUNTING
-R1: MET | desktop/plasma.nix:environment.etc."xdg/kwinrc".text | test_kwinrc_inside_environment_with_comment
-R2: MET | desktop/plasma.nix:environment.etc."xdg/kwinrc".text | test_kwinrc_text_exact_and_not_immutable
-R3: MET | desktop/plasma.nix:environment | test_single_environment_key_contains_kwinrc
-R4: MET | desktop/plasma.nix:environment.etc."xdg/kwinrc".text | test_kwinrc_text_exact_and_not_immutable
-R5: MET | desktop/plasma.nix:environment | test_packages_unchanged
-R6: NOT MET | statix/deadnix/nixfmt cannot be run here (no shell); the change follows the formatting and single-environment-set rules, but it is unverified
-R7: NOT MET | existing tests could not be run here (no shell); no existing file was modified
-R8: NOT MET | owner post-merge steps (rebuild, check at the machine under hamLife #79) need live hardware and are not part of this issue
-R9: NOT MET | owner-side note about raising ElectricBorderDelay; needs the live machine and is not part of this issue
+R1: MET | desktop/plasma.nix:environment | tests/test_issue_236_feature.py:XdgDefaultsTests.test_single_environment_and_single_kwinrc (also test_issue_234_feature.py:test_single_environment_key_contains_kwinrc, test_kwinrc_text_exact_and_not_immutable)
+R2: MET | desktop/plasma.nix:environment.etc."xdg/kdeglobals".text | tests/test_issue_236_feature.py:XdgDefaultsTests.test_kdeglobals
+R3: MET | desktop/plasma.nix:environment.etc."xdg/ksplashrc".text | tests/test_issue_236_feature.py:XdgDefaultsTests.test_ksplashrc
+R4: MET | desktop/plasma.nix:environment.etc."xdg/baloofilerc".text | tests/test_issue_236_feature.py:XdgDefaultsTests.test_baloofilerc
+R5: MET | desktop/plasma.nix:environment.etc | tests/test_issue_236_feature.py:XdgDefaultsTests.test_not_immutable
+R6: MET | desktop/theme.nix unchanged | tests/test_issue_236_feature.py:XdgDefaultsTests.test_theme_script_keeps_kwriteconfig6_line
+Note: tests were not executed here (no shell), and nix evaluation/formatting was not run.
 """
 import pathlib
 import re

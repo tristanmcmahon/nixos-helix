@@ -28,5 +28,26 @@
       [Effect-overview]
       BorderActivate=1
     '';
+
+    # hamLife #236: disable KDE animations (refinement previously applied only
+    # by helix-theme). Not immutable, so System Settings can still override it.
+    etc."xdg/kdeglobals".text = ''
+      [KDE]
+      AnimationDurationFactor=0
+    '';
+
+    # hamLife #236: disable the splash screen (refinement previously applied
+    # only by helix-theme). Not immutable.
+    etc."xdg/ksplashrc".text = ''
+      [KSplash]
+      Theme=None
+    '';
+
+    # hamLife #236: disable Baloo file indexing (refinement previously applied
+    # only by helix-theme via balooctl6). Not immutable.
+    etc."xdg/baloofilerc".text = ''
+      [Basic Settings]
+      Indexing-Enabled=false
+    '';
   };
 }
