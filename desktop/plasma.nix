@@ -20,5 +20,13 @@
       dolphin
     ];
     systemPackages = [ (import ../packages/helix-dolphin.nix { inherit pkgs; }) ];
+
+    # hamLife #134: move the Overview hot corner from top-left (the KWin
+    # default, ElectricTopLeft = 7) to top-right (ElectricTopRight = 1). Not
+    # immutable, so System Settings can still override it.
+    etc."xdg/kwinrc".text = ''
+      [Effect-overview]
+      BorderActivate=1
+    '';
   };
 }
