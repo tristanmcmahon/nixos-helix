@@ -1,4 +1,19 @@
-"""Offline safety tests for named Planes (Prime, Gaze, Games) in the KWin
+"""CONTRACT ACCOUNTING (nixos-helix#225, Gaze Netdata presets)
+R1: NOT MET | no preset collection written; the owning files (services/netdata.nix, docs/) are outside the allowed files and the deployed parent's version, nodes and contexts cannot be inventoried offline
+R2: NOT MET | no coverage claimed; only guard rails pinned (no Grafana/Prometheus, loopback-only child) in tests/test_issue_225_feature.py NoNewMonitoringStackTests
+R3: NOT MET | umbrella for views R4-R8, none implemented
+R4: NOT MET | Estate overview needs the parent's real node and context inventory (live service)
+R5: NOT MET | Network view needs real interface/link-speed contexts (live service)
+R6: NOT MET | Storage and services view needs live Infernalnexus collectors; no storage mount is read or written by this change, so no mount refusal path exists to test
+R7: NOT MET | Factory view needs live Helix collector data and the Observatory link target
+R8: NOT MET | History view and 4K slot layout need owner visual review on the live Gaze pane
+R9: NOT MET | visibility gaps cannot be identified without the parent inventory; nothing was invented
+R10: NOT MET | native preset mechanism of the deployed version is unverified; any alternative must be proposed to the owner and approved before implementing
+R11: MET | tests/test_issue_225_feature.py:NotLinkedBeforeOwnerReviewTests | test_gaze_netdata_slot_is_plain_parent_url (plus test_no_secret_material_in_scope, test_helix_child_stays_loopback_only); nothing is linked into Gaze
+R12: NOT MET | acceptance needs live data in the Gaze pane and owner review
+R13: MET | no production file changed; deferred tuning, no impact on gaming or the factory (tests/test_issue_225_feature.py:NotLinkedBeforeOwnerReviewTests | test_recall_controller_does_not_embed_dashboards_or_launch)
+
+Offline safety tests for named Planes (Prime, Gaze, Games) in the KWin
 recall controller (nixos-helix#203).
 
 Ported from #216's tests onto the #208 controller that Helix runs: the same
