@@ -1,4 +1,19 @@
-"""Offline safety tests for named Planes (Prime, Gaze, Games) in the KWin
+"""CONTRACT ACCOUNTING (nixos-helix#225; the preset collection is the JSON in desktop/workspace.nix)
+R1: NOT MET | desktop/workspace.nix:presetsJson | tests/test_issue_225_feature.py:DocumentTests.test_unverified_inventory_is_stated_not_invented (collection delivered; deployed Netdata version, native preset mechanism, streamed nodes and contexts cannot be inventoried offline and are recorded as unverified)
+R2: MET | desktop/workspace.nix:presetsJson (inventory, constraints) | test_no_new_stack_secrets_or_exposure
+R3: MET | desktop/workspace.nix:presetsJson (views, navigation) | test_five_views_in_navigation_order
+R4: MET | desktop/workspace.nix:presetsJson (view estate) | test_estate_is_per_node_and_never_summed
+R5: MET | desktop/workspace.nix:presetsJson (view network) | test_network_separates_physical_from_virtual_and_keeps_both_ends_apart (WAN/LAN and overlay not provided: listed as gaps)
+R6: MET | desktop/workspace.nix:presetsJson (view storage-services) | test_storage_leaves_service_health_to_hamfence (NAS-facing traffic stays unknown until the interface is named; the change reads and writes no mount, so the storage mount-check guidance has nothing to guard: test_workspace_nix_adds_no_services_ports_or_mounts)
+R7: MET | desktop/workspace.nix:presetsJson (view factory) | test_factory_links_to_observatory_and_does_not_attribute
+R8: MET | desktop/workspace.nix:presetsJson (view history, windows, states, layout) | test_history_reuses_estate_series_with_comparable_windows, test_missing_data_states_are_distinct, test_panel_budget_fits_the_right_hand_slot
+R9: MET | desktop/workspace.nix:presetsJson (gaps) | test_visibility_gaps_are_listed_without_metrics
+R10: MET | desktop/workspace.nix:presetsJson (inventory.if_native_unavailable) | test_unverified_inventory_is_stated_not_invented (mechanism unverified; only a proposal needing owner approval is recorded, no alternative implemented)
+R11: MET | desktop/workspace.nix:presetsJson (linked_into_gaze false, rollback) | test_proposed_not_linked_and_has_rollback, test_recall_controller_neither_embeds_dashboards_nor_launches_them
+R12: NOT MET | owner-reviewed selection and visible data in the actual Gaze pane need the live parent, a browser and the owner; contexts are unverified candidates; Gaze slot linking is deliberately not done
+R13: MET | nothing in recall.js, Gaze slots or production services changed; the data file is inert | test_recall_controller_neither_embeds_dashboards_nor_launches_them
+
+Offline safety tests for named Planes (Prime, Gaze, Games) in the KWin
 recall controller (nixos-helix#203).
 
 Ported from #216's tests onto the #208 controller that Helix runs: the same
