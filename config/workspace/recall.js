@@ -37,7 +37,10 @@ const layout = [
     "height": 676,
     "minimized": false
   },
-  ...(combined ? [{
+  // hamYak is the sole messaging identity and the only messaging launch
+  // target (nixos-helix#223). Standalone Signal and Google Chat are never
+  // placed or launched by Prime; they remain installed and untouched.
+  {
     "name": "hamyak",
     "app": "org.helix.hamYak",
     "x": 1919,
@@ -45,26 +48,7 @@ const layout = [
     "width": 1921,
     "height": 628,
     "minimized": false
-  }] : [
-  {
-    "name": "signal",
-    "app": "signal",
-    "x": 1919,
-    "y": 1532,
-    "width": 1023,
-    "height": 628,
-    "minimized": false
   },
-  {
-    "name": "google-chat",
-    "app": "firefox.webapp-5c7fd9c2-aa82-4517-b09d-9267515e6561",
-    "x": 2942,
-    "y": 1529,
-    "width": 898,
-    "height": 631,
-    "minimized": false
-  }
-  ]),
   {
     "name": "zed",
     "app": "dev.zed.Zed",
@@ -190,9 +174,9 @@ function targetRect(spec, ctx) {
     const inset = spec.x > 0 && spec.y === 0 ? panelInset : 0;
     return {
         x: ctx.output.geometry.x + spec.x,
-        y: ctx.output.geometry.y + (plane && spec.name === "google-chat" ? 1532 : spec.y) + inset,
+        y: ctx.output.geometry.y + spec.y + inset,
         width: spec.width,
-        height: (plane && spec.name === "google-chat" ? 628 : spec.height) - inset
+        height: spec.height - inset
     };
 }
 const verify = new QTimer();
@@ -349,6 +333,12 @@ function recall() {
 poll.timeout.connect(function () {
     if (layout.every(spec => matches(spec).length !== 0) || Date.now() >= deadline) {
         poll.stop();
+        for (const spec of layout.filter(s => matches(s).length === 0)) {
+            // A missing launcher unit cannot be observed through callDBus;
+            // report it plainly. Never substitute a standalone application.
+            console.warn("DESKTOP_PRIME: " + spec.name + " window did not appear; " +
+                "launcher unavailable or failed; no standalone fallback launched");
+        }
         settlePlaneOnly = false;
         settle.start();
     }

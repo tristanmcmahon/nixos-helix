@@ -1,4 +1,13 @@
-"""Offline safety tests for named Planes (Prime, Gaze, Games) in the KWin
+"""CONTRACT ACCOUNTING
+R1: NOT MET | config/workspace/recall.js:layout,poll.timeout | test_issue_223_feature.py:test_cold_login_launches_only_hamyak_for_messaging (controller now launches/places only hamYak, flag or not; the marker/entry gating and standalone fallback message live in scripts/workspace-recall.sh, outside allowed files, and the cause of the observed launches was not traced: no shell/journal access)
+R2: MET | config/workspace/recall.js:targetRect,enterGames,enterGaze (unchanged, panel inset/fullscreen/ambiguity preserved; layout values not re-measured) | test_issue_223_feature.py:test_games_and_gaze_round_trip_preserve_layout
+R3: NOT MET | scripts/workspace-capture.sh is outside the allowed files; the object-spread line is unfixed
+R4: NOT MET | hamYak-only, missing launcher, repeated recall and Games/Gaze/inset tests added in test_issue_223_feature.py (attended steps in its docstring), but no capture-construction test and no real-KWin qualification
+R5: NOT MET | no physical or real-KWin evidence; capture utility not fixed; measured layout not compared with the approved capture
+R6: MET | tests/test_issue_203_feature.py:this block | tests not run by the author (no execution available); no physical evidence
+R7: MET | tests/test_issue_203_feature.py:StaticTests,FixtureTests | existing #203 tests retained unchanged
+
+Offline safety tests for named Planes (Prime, Gaze, Games) in the KWin
 recall controller (nixos-helix#203).
 
 Ported from #216's tests onto the #208 controller that Helix runs: the same
