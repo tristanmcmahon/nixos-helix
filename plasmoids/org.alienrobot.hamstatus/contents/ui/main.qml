@@ -53,7 +53,6 @@ PlasmoidItem {
             services: [
                 { key: "sonarr", label: "Sonarr", detail: "television", url: "https://sonarr.home.alienrobot.org" },
                 { key: "radarr", label: "Radarr", detail: "movies", url: "https://radarr.home.alienrobot.org" },
-                { key: "whisparr", label: "Whisparr", detail: "adult media", url: "https://xxx.home.alienrobot.org" },
                 { key: "prowlarr", label: "Prowlarr", detail: "indexers", url: "https://prowlarr.home.alienrobot.org" }
             ]
         },
@@ -63,8 +62,7 @@ PlasmoidItem {
             services: [
                 { key: "plex", label: "Plex", detail: "library", url: "http://plex.home.alienrobot.org:32400/web" },
                 { key: "seerr", label: "Seerr", detail: "requests", url: "https://seerr.home.alienrobot.org" },
-                { key: "mylar", label: "Mylar", detail: "comics", url: "https://mylar.home.alienrobot.org" },
-                { key: "books", label: "LazyLibrarian", detail: "books", url: "https://books.home.alienrobot.org" }
+                { key: "mylar", label: "Mylar", detail: "comics", url: "https://mylar.home.alienrobot.org" }
             ]
         },
         {
