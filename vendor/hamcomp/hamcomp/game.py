@@ -7,17 +7,23 @@ gameplay acceptance.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import signal
+import stat
 import subprocess
 import sys
+import tempfile
+import tomllib
 
-from . import evidence, inputs, launch, pipeline, publish, runtime, smoke, trust, verifier
+from . import (evidence, inputs, launch, manifest as manifest_mod, pipeline, publish, romscan,
+               runtime, smoke, trust, verifier)
 from .paths import NAS_STATE, ROM_MOUNT, Paths
-from .recipes import SM64EX, Recipe, recipe_digest
+from .recipes import SM64EX, Recipe, nix_recipe_digest, recipe_digest
 from .storage import checked_state, storage_check
 
 REPO = Path(__file__).resolve().parent.parent
@@ -76,20 +82,219 @@ def _build(paths, recipe, *, source, rom, env, bwrap, python, prefix):
     return scratch, result
 
 
+def recipe_file(paths: Paths, game: str) -> Path:
+    return paths.manifests.parent / "recipes" / f"{game}.nix"
+
+
+def manifest_game(paths: Paths, game: str):
+    """The manifest of a game that has manifests/ID.toml and recipes/ID.nix, else None."""
+    if not manifest_mod.ID.fullmatch(game):
+        return None
+    path = paths.manifests / f"{game}.toml"
+    if not path.is_file() or not recipe_file(paths, game).is_file():
+        return None
+    try:
+        m = manifest_mod.parse(tomllib.loads(path.read_text()), path.name)
+    except (manifest_mod.ManifestError, tomllib.TOMLDecodeError, OSError, UnicodeDecodeError):
+        return None
+    return m if m.id == game else None
+
+
+def known_game(paths: Paths, game: str) -> bool:
+    return game in RECIPES or manifest_game(paths, game) is not None
+
+
+def policy_digests(paths: Paths) -> dict[str, str]:
+    """Recipe digests of every installable game: sm64ex and each Nix-route manifest game."""
+    digests = {g: recipe_digest(r) for g, r in RECIPES.items()}
+    try:
+        names = sorted(p.stem for p in paths.manifests.glob("*.toml"))
+    except OSError:
+        names = []
+    for name in names:
+        m = manifest_game(paths, name)
+        if m is not None and m.route == "nix" and m.entrypoint and name not in RECIPES:
+            digests[name] = nix_recipe_digest(recipe_file(paths, name), m.attr, m.entrypoint)
+    return digests
+
+
+def _init_trust(paths: Paths):
+    """trust.init over every installable game; a refusal names the games to review."""
+    tdir, digests = trust.trust_dir(), policy_digests(paths)
+    try:
+        trust.init(tdir, digests)
+    except verifier.VerifierError as exc:
+        try:
+            approved = json.loads((tdir / "policy.json").read_text()).get("recipes", {})
+        except (OSError, ValueError, AttributeError):
+            approved = {}
+        names = sorted(g for g, d in digests.items()
+                       if not isinstance(approved, dict) or approved.get(g) != d)
+        raise GameError(f"trust policy does not cover: {', '.join(names) or 'unknown'} ({exc}); "
+                        "the owner must review and replace it") from exc
+    return trust.load(tdir)
+
+
+SANDBOX_QUERY = ("nix", "config", "show", "sandbox")
+
+
+def _sandbox_ok() -> bool:
+    try:
+        out = subprocess.run(list(SANDBOX_QUERY), capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return out.returncode == 0 and out.stdout.strip() == "true"
+
+
+def _rom_ok(paths: Paths, manifest) -> bool:
+    index = romscan.sha1_index(romscan.load_inventory(paths.state / "inventory" / "inventory.json"))
+    for requirement in manifest.roms:
+        for sha1 in requirement.sha1:
+            for rel in index.get(sha1, []):
+                try:
+                    if romscan.hash_file(paths.roms / rel) == sha1:
+                        return True
+                except OSError:
+                    continue
+    return False
+
+
+def _copy_output(source: Path, dest: Path) -> None:
+    """Copy a Nix output: regular files and directories only (a symlink is an error)."""
+    for directory, dirs, files in os.walk(source, followlinks=False):
+        target = dest / Path(directory).relative_to(source)
+        target.mkdir(exist_ok=True)
+        for name in sorted(dirs + files):
+            info = Path(directory, name).lstat()
+            if stat.S_ISLNK(info.st_mode):
+                raise GameError(f"build output contains a symlink: "
+                                f"{Path(directory, name).relative_to(source)}")
+            if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                raise GameError(f"build output contains a special file: "
+                                f"{Path(directory, name).relative_to(source)}")
+        for name in sorted(files):
+            copy = target / name
+            shutil.copyfile(Path(directory, name), copy)
+            copy.chmod(0o755 if Path(directory, name).lstat().st_mode & 0o100 else 0o644)
+
+
+def _nix_build(paths, game, manifest, scratches, *, prefix, check):
+    """One Nix attempt into its own scratch; returns a pipeline.Build with honest checks."""
+    recipe = recipe_file(paths, game)
+    scratch = _new_scratch(paths, prefix)
+    scratches.append(scratch)
+    install = scratch / "install"
+    install.mkdir()
+    checks = {name: evidence.UNKNOWN for name in evidence.REQUIRED_CHECKS}
+    checks["mount_preflight"] = evidence.PASS
+    checks["sandbox_preflight"] = evidence.PASS if _sandbox_ok() else evidence.FAIL
+    checks["rom_verification"] = evidence.PASS if _rom_ok(paths, manifest) else evidence.FAIL
+    tail = ""
+    if checks["sandbox_preflight"] == evidence.PASS and checks["rom_verification"] == evidence.PASS:
+        argv = ["nix-build", f"recipes/{game}.nix", "-A", manifest.attr, "--no-out-link"]
+        if check:
+            argv.append("--check")
+        try:
+            result = subprocess.run(argv, capture_output=True, text=True, timeout=3600,
+                                    cwd=recipe.parent.parent)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise GameError(f"nix-build could not run: {exc}") from exc
+        tail = (result.stderr or "")[-1500:]
+        built = Path(result.stdout.strip().splitlines()[-1]) if result.stdout.strip() else None
+        if result.returncode == 0 and built is not None and built.is_dir():
+            _copy_output(built, install)
+            entry = install / manifest.entrypoint
+            if entry.is_file() and not entry.is_symlink():
+                checks["build"] = evidence.PASS
+                try:
+                    evidence.tree_digest(install)
+                    checks["install_tree_digest"] = evidence.PASS
+                except evidence.EvidenceError:
+                    checks["install_tree_digest"] = evidence.FAIL
+            else:
+                checks["build"] = evidence.FAIL
+        else:
+            checks["build"] = evidence.FAIL
+    artifact = (evidence.tree_digest(install)
+                if checks["install_tree_digest"] == evidence.PASS else "0" * 64)
+    record = {
+        "candidate_commit": "unbound",
+        "recipe_digest": nix_recipe_digest(recipe, manifest.attr, manifest.entrypoint),
+        "upstream_revision": f"nix:{game}#{manifest.attr}", "artifact_sha256": artifact,
+        "toolchain": f"nix-build recipes/{game}.nix", "policy_version": "pilot-0",
+        "evaluator": "builder-self-report-unverified", "checks": checks,
+    }
+    return pipeline.Build(install, record, tail)
+
+
+def _install_nix(paths: Paths, game: str, manifest) -> dict:
+    if not manifest.entrypoint:
+        raise GameError("manifest has no [runtime] entrypoint")
+    bwrap = shutil.which("bwrap") or "bwrap"
+    storage_check(paths)
+    policy, key = _init_trust(paths)
+    scratches: list[Path] = []
+    try:
+        candidate = _nix_build(paths, game, manifest, scratches, prefix="build", check=False)
+        bad = [k for k in ("sandbox_preflight", "rom_verification", "build", "install_tree_digest")
+               if candidate.record["checks"][k] != evidence.PASS]
+        if bad:
+            raise GameError(f"candidate build failed ({', '.join(bad)}):\n" + candidate.log_tail)
+
+        def rebuild():
+            return _nix_build(paths, game, manifest, scratches, prefix="verify", check=True)
+
+        machine = verifier.verify_candidate(
+            candidate.record, candidate.install, recipe_id=game, policy=policy, key=key,
+            rebuild=rebuild, mount_check=lambda: storage_check(paths) is not None)
+        failed = [k for k, v in machine["checks"].items()
+                  if k not in ("runtime_smoke", "save_recovery") and v != evidence.PASS]
+        if failed:
+            raise GameError(f"independent verification did not pass: {failed}")
+
+        digest = candidate.record["artifact_sha256"]
+        stage = candidates_dir(paths, game) / digest
+        if stage.exists():
+            shutil.rmtree(stage)
+        stage.mkdir(parents=True)
+        shutil.copytree(candidate.install, stage / "tree", symlinks=True)
+        if evidence.tree_digest(stage / "tree") != digest:
+            raise GameError("staged tree digest differs from the verified artifact")
+        (stage / "record.json").write_text(json.dumps(candidate.record, sort_keys=True, indent=1))
+        (stage / "machine.json").write_text(json.dumps(machine, sort_keys=True, indent=1))
+
+        exe = stage / "tree" / manifest.entrypoint
+        refs = runtime.pin(exe, gcroot_dir(game))
+        result = smoke.headless_smoke(exe, stage, bwrap=bwrap)
+        (stage / "smoke.json").write_text(json.dumps(result.__dict__, indent=1))
+        if result.status != "PASS":
+            raise GameError(f"headless smoke failed: {result.detail}")
+        return {"game": game, "artifact_sha256": digest, "staged": str(stage),
+                "reproducible": True, "runtime_pins": len(refs), "smoke": result.detail,
+                "machine_checks": {k: v for k, v in machine["checks"].items()}}
+    except verifier.VerifierError as exc:
+        raise GameError(f"verification refused: {exc}") from exc
+    finally:
+        for s in scratches:
+            if s.parent == paths.workspace and (s.name.startswith("build-") or s.name.startswith("verify-")):
+                shutil.rmtree(s, ignore_errors=True)
+
+
 def install(paths: Paths, game: str, *, rom: Path | None = None, source: Path | None = None) -> dict:
     recipe = RECIPES.get(game)
     if recipe is None:
-        raise GameError("unknown game")
+        manifest = manifest_game(paths, game)
+        if manifest is None or manifest.route != "nix":
+            raise GameError("unknown game")
+        return _install_nix(paths, game, manifest)
     bwrap, python = shutil.which("bwrap"), shutil.which("python3")
     if not bwrap or not python:
         raise GameError("bubblewrap and python3 are required")
     storage_check(paths)                        # workspace ceiling, NAS identities, headroom
     rom = rom or find_rom(game)
     source = source or fetch_source(REPO / "recipes" / f"{game}.nix")
-    tdir = trust.trust_dir()
-    trust.init(tdir, {game: recipe_digest(recipe)})
-    policy, key = trust.load(tdir)
-    env = pipeline.toolchain_env(REPO / "recipes" / f"{game}.nix")
+    policy, key = _init_trust(paths)
+    env =pipeline.toolchain_env(REPO / "recipes" / f"{game}.nix")
     python = os.path.realpath(python)
 
     scratches = []
@@ -148,15 +353,306 @@ def latest_candidate(paths: Paths, game: str) -> Path | None:
     return found[-1] if found else None
 
 
+STAGES = ("manifest", "recipe", "rom", "built", "verified", "playable")
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _read_json(path: Path):
+    """Parsed JSON, or None when missing, unreadable or invalid."""
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _hashed_sha1s(data) -> set[str]:
+    """Every sha1 recorded with status "hashed" anywhere in an inventory document."""
+    found: set[str] = set()
+    stack = [data]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            if item.get("status") == "hashed" and isinstance(item.get("sha1"), str):
+                found.add(item["sha1"].lower())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return found
+
+
+def _candidate_checks(paths: Paths, game: str):
+    """(candidate, verified) from the newest machine.json; None when unreadable."""
+    try:
+        files = sorted(candidates_dir(paths, game).glob("*/machine.json"),
+                       key=lambda p: p.stat().st_mtime)
+    except FileNotFoundError:
+        return False, False
+    except OSError:
+        return None, None
+    if not files:
+        return False, False
+    machine = _read_json(files[-1])
+    checks = machine.get("checks") if isinstance(machine, dict) else None
+    if not isinstance(checks, dict) or not checks:
+        return True, None
+    return True, all(v == evidence.PASS for k, v in checks.items()
+                     if k not in ("runtime_smoke", "save_recovery"))
+
+
+def _published(library: Path, game: str):
+    """(version or None, pointer_unreadable)."""
+    try:
+        pointer = publish.read_pointer(library / game)
+    except (publish.PublishError, ValueError, OSError):
+        return None, True
+    return (pointer["version"] if pointer else None), False
+
+
+def _save_count(state: Path, game: str):
+    try:
+        return sum(1 for p in (state / "saves" / game).iterdir()
+                   if not p.name.startswith(".") and p.is_file())
+    except OSError:
+        return None
+
+
+def production_snapshot(paths: Paths, now: datetime | None = None, *, workspace_ok: bool = True) -> dict:
+    """Read-only per-title production status. Never hashes, writes or fetches.
+
+    Callers in production must pass paths from ``checked_state`` (and set
+    ``workspace_ok`` from ``storage_check``) so unverified mounts are not read.
+    """
+    from . import manifest as manifest_mod
+    now = now or _utcnow()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    stamp = now.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+    inv_dir = paths.state / "inventory"
+    progress = _read_json(inv_dir / "progress.json")
+    inventory = _read_json(inv_dir / "inventory.json")
+    hashed = _hashed_sha1s(inventory) if inventory is not None else None
+    complete = isinstance(progress, dict) and (progress.get("complete") is True
+                                               or progress.get("status") == "complete")
+
+    manifests, errors = manifest_mod.load_dir(paths.manifests)
+    library = paths.state / "library"
+    games: dict[str, dict] = {}
+    for m in sorted(manifests, key=lambda m: m.id):
+        wanted = [h for r in m.roms for h in r.sha1]
+        if hashed is not None and any(h in hashed for h in wanted):
+            rom = "matched"
+        elif hashed is not None and complete:
+            rom = "missing"
+        else:
+            rom = "unknown"
+        recipe = (paths.manifests.parent / "recipes" / f"{m.id}.nix").is_file()
+        candidate, verified = _candidate_checks(paths, m.id) if workspace_ok else (None, None)
+        version, bad_pointer = _published(library, m.id)
+        reached = {"manifest": True, "recipe": recipe, "rom": rom == "matched",
+                   "built": candidate is True, "verified": verified is True,
+                   "playable": version is not None}
+        stage = [s for s in STAGES if reached[s]][-1]
+        first = m.roms[0]
+        if bad_pointer:
+            blocker = "published pointer unreadable"
+        elif not recipe:
+            blocker = "no recipe yet"
+        elif rom == "missing":
+            blocker = f"needs {first.name} ({first.region}, sha1 {first.sha1[0]})"
+        elif rom == "unknown":
+            blocker = "rom status unknown (no usable inventory)"
+        elif version is not None:
+            blocker = None
+        elif candidate is not True:
+            blocker = "not built yet" if candidate is False else "candidate status unreadable"
+        elif verified is not True:
+            blocker = "not independently verified" if verified is False else "candidate evidence unreadable"
+        else:
+            blocker = "awaiting owner acceptance"
+        games[m.id] = {"name": m.name, "platform": m.platform,
+                       "route": getattr(m, "route", "source"), "recipe": recipe, "rom": rom,
+                       "candidate": candidate, "verified": verified, "published": version,
+                       "saves": _save_count(paths.state, m.id), "stage": stage, "blocker": blocker}
+
+    workspace = None
+    if workspace_ok:
+        try:
+            usage = shutil.disk_usage(paths.workspace)
+            workspace = {"total_bytes": usage.total, "used_bytes": usage.used}
+        except OSError:
+            pass
+    try:
+        ids = sorted(p.name for p in library.iterdir() if p.is_dir())
+    except OSError:
+        ids = []
+    in_library = sorted(i for i in ids if (games[i]["published"] if i in games
+                                           else _published(library, i)[0]))
+    return {"schema": 1, "generated_at": stamp, "inventory": progress if isinstance(progress, dict) else None,
+            "games": games, "workspace": workspace, "library": in_library,
+            "manifest_errors": errors}
+
+
+def write_production_status(paths: Paths, text: str) -> Path:
+    """Atomically write state/production/status.json (temp file, then replace)."""
+    directory = paths.state / "production"
+    directory.mkdir(exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".status-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, 0o644)               # readable by the Observatory's user
+        target = directory / "status.json"
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return target
+
+
 def _play_env() -> dict[str, str]:
     return {k: os.environ[k] for k in PLAY_ENV if k in os.environ}
+
+
+_ROM_DIR = re.compile(r"hamcomp-rom-(.+)-(\d+)")
+
+
+def _pid_running(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _remove_stale_rom_dirs(base: Path) -> None:
+    """Delete hamcomp-rom-GAME-PID directories whose pid is no longer running."""
+    try:
+        entries = list(base.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        found = _ROM_DIR.fullmatch(entry.name)
+        if (not found or entry.is_symlink() or not entry.is_dir()
+                or _pid_running(int(found.group(2)))):
+            continue
+        shutil.rmtree(entry, ignore_errors=True)
+
+
+def _rom_sources(checked: Paths, manifest) -> list[Path]:
+    index = romscan.sha1_index(romscan.load_inventory(
+        checked.state / "inventory" / "inventory.json"))
+    sources: list[Path] = []
+    for requirement in manifest.roms:
+        for sha1 in requirement.sha1:
+            sources.extend(checked.roms / rel for rel in index.get(sha1, []))
+    return sources
+
+
+def _run_child(argv, env, cwd) -> int:
+    """Run the game as a child, forwarding SIGINT/SIGTERM; return its exit status."""
+    state = {"child": None, "pending": []}
+
+    def forward(signum, _frame):
+        child = state["child"]
+        if child is None:
+            state["pending"].append(signum)
+        elif child.poll() is None:
+            child.send_signal(signum)
+
+    previous = {s: signal.signal(s, forward) for s in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        child = subprocess.Popen(list(argv), env=env, cwd=cwd)
+        state["child"] = child
+        for signum in state["pending"]:
+            child.send_signal(signum)
+        while True:
+            try:
+                return child.wait()
+            except KeyboardInterrupt:     # handler already forwarded it
+                continue
+    finally:
+        for s, handler in previous.items():
+            signal.signal(s, handler)
+
+
+def _play_manifest(paths: Paths, game: str, spec, manifest, *, dry_run: bool):
+    """Copy the ROM in, run the game as a child, remove the copy however it ends."""
+    base = Path(os.environ.get("XDG_RUNTIME_DIR") or paths.workspace)
+    rom_dir = base / f"hamcomp-rom-{game}-{os.getpid()}"
+    if not dry_run:
+        _remove_stale_rom_dirs(base)
+    made = False
+    try:
+        with checked_state(paths, roms=True) as checked:
+            library = checked.state / "library"
+            saves_root = (NAS_STATE if paths.production else paths.state) / "saves"
+            (checked.state / "saves" / game).mkdir(parents=True, exist_ok=True)
+            try:
+                resolved = launch.resolve(library, saves_root, game, paths.manifests,
+                                          rom_dir=rom_dir)
+                tree = launch.stage_for_run(library / game / "versions" / resolved.version,
+                                            paths.workspace / "runcache" / game)
+                argv, env, cwd = launch.build_command(
+                    spec, tree, saves_root / game, launch.data_dir_for(saves_root, game), rom_dir)
+            except launch.LaunchError as exc:
+                raise GameError(str(exc)) from exc
+            first = manifest.roms[0]
+            sources = _rom_sources(checked, manifest)
+            if not sources:
+                raise GameError(f"needs {first.name} ({first.region}, sha1 {first.sha1[0]}); "
+                                "no matching file in the ROM archive. Nothing was downloaded.")
+            print(f"{game} {resolved.version[:12]} (published)\nsaves: {saves_root / game}",
+                  file=sys.stderr)
+            if dry_run:
+                print(" ".join(argv), file=sys.stderr)
+                return argv
+            sha1s = [h for r in manifest.roms for h in r.sha1]
+            if rom_dir.exists() or rom_dir.is_symlink():   # our own pid: a leftover, not a live run
+                shutil.rmtree(rom_dir, ignore_errors=True)
+            base.mkdir(parents=True, exist_ok=True)
+            rom_dir.mkdir(mode=0o700)
+            made = True
+            os.chmod(rom_dir, 0o700)
+            for source in sources:
+                try:
+                    inputs.provision_rom(source, sha1s, rom_dir, spec.rom_target)
+                    break
+                except inputs.InputError:
+                    continue
+            else:
+                raise GameError(f"needs {first.name} ({first.region}, sha1 {first.sha1[0]}); "
+                                "no archive file verified. Nothing was downloaded.")
+        return _run_child(argv, {**_play_env(), **env}, cwd)
+    finally:
+        if made:
+            shutil.rmtree(rom_dir, ignore_errors=True)
 
 
 def play(paths: Paths, game: str, *, dry_run: bool = False):
     """Verify, then replace this process with the game. Saves live on the NAS."""
     entry = launch.ENTRYPOINTS.get(game)
     if entry is None:
-        raise GameError("unknown game")
+        try:
+            manifest = launch.manifest_for(game, paths.manifests)
+            spec = launch.spec_for(game, paths.manifests)
+        except launch.LaunchError as exc:
+            raise GameError(str(exc)) from exc
+        if spec is None or manifest is None or spec.rom_target is None:
+            if spec is None:
+                raise GameError("unknown game")
+            raise GameError("manifest game has no rom_target; nothing to supply at runtime")
+        return _play_manifest(paths, game, spec, manifest, dry_run=dry_run)
     with checked_state(paths) as checked:       # NAS identity is verified before use
         library = checked.state / "library"
         saves_root = NAS_STATE / "saves"
@@ -192,7 +688,12 @@ def play(paths: Paths, game: str, *, dry_run: bool = False):
 
 
 def accept(paths: Paths, game: str, *, approver: str) -> dict:
-    stage = latest_candidate(paths, game)
+    manifest = None if game in launch.ENTRYPOINTS else manifest_game(paths, game)
+    if manifest is not None and not manifest.entrypoint:
+        raise GameError("manifest has no [runtime] entrypoint")
+    if manifest is None and game not in launch.ENTRYPOINTS:
+        raise GameError("unknown game")
+    stage =latest_candidate(paths, game)
     if stage is None:
         raise GameError("nothing staged to accept")
     digest = stage.name
@@ -227,15 +728,20 @@ def accept(paths: Paths, game: str, *, approver: str) -> dict:
         version = verifier.publish_attested(library, game, stage / "tree", record, final,
                                             policy=policy, key=key)
         saves_before = sorted(p.name for p in saves.iterdir())
-        resolved = launch.resolve(library, checked.state / "saves", game)
+        resolved = launch.resolve(library, checked.state / "saves", game,
+                                  paths.manifests if manifest is not None else None)
     with checked_state(paths) as checked:
         run_tree = launch.stage_for_run(checked.state / "library" / game / "versions" / version,
                                         paths.workspace / "runcache" / game)
-    exe = run_tree / launch.ENTRYPOINTS[game]
-    usage = subprocess.run([str(exe), "--help"], capture_output=True, timeout=30,
-                           env={"PATH": os.environ.get("PATH", "")})
-    direct_exec = usage.returncode in (0, 1) and (b"sm64" in usage.stdout.lower()
-                                                  or b"usage" in usage.stdout.lower() + usage.stderr.lower())
+    if manifest is not None:
+        exe = run_tree / manifest.entrypoint
+        direct_exec = exe.is_file() and os.access(exe, os.X_OK)    # no --help probe off sm64ex
+    else:
+        exe = run_tree / launch.ENTRYPOINTS[game]
+        usage = subprocess.run([str(exe), "--help"], capture_output=True, timeout=30,
+                               env={"PATH": os.environ.get("PATH", "")})
+        direct_exec = usage.returncode in (0, 1) and (b"sm64" in usage.stdout.lower()
+                                                      or b"usage" in usage.stdout.lower() + usage.stderr.lower())
     shutil.rmtree(stage, ignore_errors=True)    # the verified copy is now authoritative on the NAS
     for leftover in paths.workspace.glob("*-*"):
         if leftover.is_dir() and leftover.name.split("-")[0] in ("build", "verify") and leftover.name != "candidates":

@@ -127,7 +127,56 @@ def _shelf_card(item, lane):
             "limitations": limitations}
     if lane == "deferred":
         card["until"] = _clean(item.get("until"))
+    if lane == "done":
+        merged = item.get("merged")
+        card["merged"] = merged if isinstance(merged, bool) else None
+        card["at"] = _epoch(item.get("at") if item.get("at") is not None
+                            else item.get("decided_at"))
     return card
+
+
+def _epoch(value):
+    """The value if it is a finite int/float epoch (not a bool), else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if value != value or value in (float("inf"), float("-inf")):
+        return None
+    return value
+
+
+def group_collection(collection_cards):
+    """Group collection cards by Ham: [{'ham', 'cards'}]; newest group first; never raises."""
+    try:
+        if not isinstance(collection_cards, (list, tuple)):
+            return []
+        groups = {}
+        for card in collection_cards:
+            if not isinstance(card, dict):
+                continue
+            ham = card.get("ham")
+            ham = ham.strip() if isinstance(ham, str) else ""
+            groups.setdefault(ham or "Unknown", []).append(card)
+
+        def when(card):
+            return _epoch(card.get("at"))
+
+        def card_key(card):
+            t = when(card)
+            return (t is None, -(t or 0), str(card.get("id", "")))
+
+        out = []
+        for ham, members in groups.items():
+            members.sort(key=card_key)
+            out.append({"ham": ham, "cards": members})
+
+        def group_key(group):
+            times = [t for t in (when(c) for c in group["cards"]) if t is not None]
+            return (not times, -max(times) if times else 0, group["ham"])
+
+        out.sort(key=group_key)
+        return out
+    except Exception:
+        return []
 
 
 def _shelf(lanes, lane, keep=None):
@@ -283,6 +332,62 @@ def select(card_ids, current, key, page=5):
     elif key == "pageup":
         i -= page
     return ids[max(0, min(last, i))]
+
+
+def queue(ticked_ids, arrival_cards):
+    """Ticked ids present in owner-lane arrival cards, in shelf (card) order. Pure; builds no argv."""
+    try:
+        ticked = set(_ids(ticked_ids))
+        if not ticked or not isinstance(arrival_cards, (list, tuple)):
+            return []
+        out = []
+        for c in arrival_cards:
+            if not isinstance(c, dict):
+                continue
+            cid = c.get("id")
+            if (isinstance(cid, str) and cid in ticked and cid not in out
+                    and c.get("lane") in OWNER_LANES):
+                out.append(cid)
+        return out
+    except Exception:
+        return []
+
+
+def next_in_queue(queue_ids, done_ids, current):
+    """First not-done id after current, else first not-done before it, else None."""
+    try:
+        q = _ids(queue_ids)
+        done = set(_ids(done_ids))
+        todo = [i for i in q if i not in done]
+        if not todo:
+            return None
+        if isinstance(current, str) and current in q:
+            p = q.index(current)
+            for cid in q[p + 1:]:
+                if cid not in done:
+                    return cid
+            for cid in q[:p]:
+                if cid not in done:
+                    return cid
+            return None
+        return todo[0]
+    except Exception:
+        return None
+
+
+def advance(queue_ids, done_ids, current, outcome):
+    """Step the queue. Only 'recorded'/'deferred' complete current; anything else retries it."""
+    try:
+        done = _ids(done_ids)
+        if outcome in ("recorded", "deferred") and isinstance(current, str):
+            if current not in done:
+                done.append(current)
+            return {"next": next_in_queue(queue_ids, done, current), "done": done}
+        if isinstance(current, str) and current in _ids(queue_ids) and current not in done:
+            return {"next": current, "done": done}
+        return {"next": next_in_queue(queue_ids, done, current), "done": done}
+    except Exception:
+        return {"next": None, "done": []}
 
 
 def reselect(old_ids, new_ids, current):

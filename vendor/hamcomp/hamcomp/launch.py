@@ -8,8 +8,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+import re
+import tomllib
 from pathlib import Path
 
+from .manifest import ManifestError, parse as parse_manifest
 from .evidence import EvidenceError, tree_digest
 from .publish import GAME, PublishError, read_pointer, version_digest, version_modes
 
@@ -28,8 +31,88 @@ class Launch:
     version: str
 
 
-def resolve(library: Path, saves: Path, game: str) -> Launch:
-    if not GAME.fullmatch(game) or game not in ENTRYPOINTS:
+@dataclass(frozen=True)
+class RuntimeSpec:
+    entrypoint: str
+    args: tuple[str, ...]
+    env: tuple[tuple[str, str], ...]
+    rom_target: str | None
+
+
+def manifest_for(game: str, manifests_dir: Path | None):
+    """The parsed manifest for a game, or None when there is none."""
+    if manifests_dir is None or not GAME.fullmatch(game):
+        return None
+    path = Path(manifests_dir) / f"{game}.toml"
+    if not path.is_file():
+        return None
+    try:
+        manifest = parse_manifest(tomllib.loads(path.read_text()), path.name)
+    except (ManifestError, tomllib.TOMLDecodeError, OSError, UnicodeDecodeError) as exc:
+        raise LaunchError(f"manifest unusable: {exc}") from exc
+    if manifest.id != game:
+        raise LaunchError("manifest id does not match game")
+    return manifest
+
+
+def spec_for(game: str, manifests_dir: Path | None) -> RuntimeSpec | None:
+    """The manifest-declared runtime for a game, or None when it has no [runtime]."""
+    manifest = manifest_for(game, manifests_dir)
+    if manifest is None:
+        return None
+    if manifest.entrypoint is None:
+        return None
+    return RuntimeSpec(manifest.entrypoint, manifest.run_args, manifest.run_env,
+                       manifest.rom_target)
+
+
+def _fill(text: str, values: dict[str, str]) -> str:
+    # Single pass: substituted paths are never re-scanned for placeholders.
+    return re.sub(r"\{(saves|data|tree|rom|romdir)\}", lambda m: values[m.group(1)], text)
+
+
+def data_dir_for(saves: Path, game: str) -> Path:
+    """The per-game data directory beside the saves root (created only if the root exists)."""
+    data_root = saves.parent / "data"
+    data_dir = data_root / game
+    if data_root.is_symlink():
+        raise LaunchError("data directory is a symlink; refusing")
+    if data_root.is_dir():
+        data_dir.mkdir(exist_ok=True)
+    return data_dir
+
+
+def build_command(spec: RuntimeSpec, tree: Path, save_dir: Path, data_dir: Path,
+                  rom_dir: Path | None = None) -> tuple[tuple[str, ...], dict[str, str], Path]:
+    """argv, env and cwd for a manifest runtime run from ``tree``; shared by resolve and play.
+
+    With rom_target, {rom} is rom_dir/rom_target and {romdir} is rom_dir. A
+    rom_target without rom_dir is a LaunchError when the spec uses {rom} or
+    {romdir} (so pure resolution of a spec that never mentions them still works).
+    """
+    values = {"saves": str(save_dir.absolute()), "data": str(data_dir.absolute()),
+              "tree": str(tree.absolute())}
+    if spec.rom_target is not None:
+        if rom_dir is None:
+            used = " ".join((*spec.args, *(v for _, v in spec.env)))
+            if re.search(r"\{(rom|romdir)\}", used):
+                raise LaunchError("rom_target is set but no rom_dir was supplied")
+        else:
+            values["rom"] = str((rom_dir / spec.rom_target).absolute())
+            values["romdir"] = str(rom_dir.absolute())
+    env = {"HOME": values["saves"], "XDG_DATA_HOME": values["saves"]}
+    env.update({k: _fill(v, values) for k, v in spec.env})
+    exe = tree / spec.entrypoint
+    argv = (str(exe.absolute()), *(_fill(a, values) for a in spec.args))
+    return argv, env, tree.absolute()
+
+
+def resolve(library: Path, saves: Path, game: str,
+            manifests_dir: Path | None = None, rom_dir: Path | None = None) -> Launch:
+    if not GAME.fullmatch(game):
+        raise LaunchError("unknown game")
+    spec = spec_for(game, manifests_dir)
+    if spec is None and game not in ENTRYPOINTS:
         raise LaunchError("unknown game")
     try:
         pointer = read_pointer(library / game)
@@ -44,7 +127,7 @@ def resolve(library: Path, saves: Path, game: str) -> Launch:
             raise LaunchError("installed version failed digest verification")
     except (EvidenceError, OSError) as exc:
         raise LaunchError(f"installed version unreadable: {exc}") from exc
-    exe = tree / ENTRYPOINTS[game]
+    exe = tree / (spec.entrypoint if spec else ENTRYPOINTS[game])
     if not exe.is_file():
         raise LaunchError("entrypoint missing")
     # Executability is not required here: the NAS cannot carry the bit. Running
@@ -53,6 +136,10 @@ def resolve(library: Path, saves: Path, game: str) -> Launch:
     if saves.is_symlink() or not saves.is_dir():
         raise LaunchError("saves directory unavailable; refusing to create or fall back")
     save_dir.mkdir(exist_ok=True)
+    if spec is not None:
+        data_dir = data_dir_for(saves, game)
+        argv, env, cwd = build_command(spec, tree, save_dir, data_dir, rom_dir)
+        return Launch(argv=argv, env=env, cwd=cwd, version=pointer["version"])
     return Launch(argv=(str(exe), "--savepath", str(save_dir)),
                   env={"HOME": str(save_dir), "XDG_DATA_HOME": str(save_dir)},
                   cwd=tree, version=pointer["version"])

@@ -13,10 +13,11 @@ from . import theme, views
 from .. import ceremony, decide
 from .decision import DecisionDialog, has_pending
 from .detail import DetailCanvas
+from .summary import Summary
 
 REFRESH_MS = 60_000
 SAFE_URL = "https://github.com/tristanmcmahon/"
-PAGES = ("arrivals", "detail", "collection", "state")
+PAGES = ("arrivals", "detail", "collection", "state", "summary")
 
 
 class _Signals(QObject):
@@ -43,12 +44,13 @@ def settings():
 class Window(QMainWindow):
     def __init__(self, reader=None, feed_reader=None, clock=time.time, prefs=None, dialog=DecisionDialog):
         super().__init__()
-        self.reader = reader or source.read
+        self.reader = reader or source.Reader(clock=clock)
         self.feed_reader = feed_reader or (lambda: source.read_feed(self.prefs.value("observatory/feed") or os.environ.get("HAMBAY_LIVE_FEED")))
         self.clock, self.dialog_cls = clock, dialog
         self.prefs = prefs if prefs is not None else settings()
         self.snapshot, self.good, self.cat = None, None, None
-        self.selected, self.page, self.busy, self.reading = None, "arrivals", False, False
+        self.selected, self.page, self.busy, self.reading = None, "summary", False, False
+        self.origin = "arrivals"
         self.zoom = float(self.prefs.value("view/zoom", 1.0))
         self.grouping = self.prefs.value("collection/grouping", "ham")
         self.scale = 1.0
@@ -76,9 +78,11 @@ class Window(QMainWindow):
         v.addWidget(self.mast)
         self.nav = QWidget()
         n = QHBoxLayout(self.nav)
+        self.tab_summary = QPushButton("Summary")
+        self.tab_summary.clicked.connect(lambda: self.show_page("summary"))
         self.tab_arrivals = QPushButton("New arrivals")
         self.tab_collection = QPushButton("My collection")
-        for i, b in enumerate((self.tab_arrivals, self.tab_collection)):
+        for i, b in enumerate((self.tab_summary, self.tab_arrivals, self.tab_collection)):
             b.setProperty("role", "tab")
             b.setCheckable(True)
             b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
@@ -121,7 +125,7 @@ class Window(QMainWindow):
         b = QHBoxLayout(self.bar)
         self.back = QPushButton("Back")
         self.back.setProperty("role", "quiet")
-        self.back.clicked.connect(lambda: self.show_page("arrivals"))
+        self.back.clicked.connect(self.go_back)
         self.open_change = QPushButton("Open the change")
         self.open_change.setProperty("role", "quiet")
         self.open_change.clicked.connect(self.open_selected)
@@ -160,7 +164,11 @@ class Window(QMainWindow):
         # state
         self.state_plate = views.StatePlate()
         self.stack.addWidget(self.state_plate)
+        self.summary = Summary()
+        self.summary.inspect.connect(self.inspect_summary)
+        self.stack.addWidget(self.summary)
         self.setCentralWidget(root)
+        self.show_page("summary")
 
     def _keys(self):
         def key(seq, fn):
@@ -176,8 +184,9 @@ class Window(QMainWindow):
         key("K", lambda: self.scroll(-1))
         key("Return", self.enter)
         key("Enter", self.enter)
-        key("Escape", lambda: self.show_page("arrivals"))
-        key("Backspace", lambda: self.show_page("arrivals"))
+        key("Escape", self.go_back)
+        key("Backspace", self.go_back)
+        key("0", lambda: self.show_page("summary"))
         key("A", lambda: self.decide("accept"))
         key("R", lambda: self.decide("return"))
         key("D", lambda: self.decide("defer"))
@@ -251,14 +260,16 @@ class Window(QMainWindow):
         cat = self.cat or {"state": "unavailable"}
         n = len(self.arrivals())
         self.tab_arrivals.setText("New arrivals  %d" % n if cat["state"] in ("ready", "empty") else "New arrivals  ?")
-        rows = cat.get("collection") or []
-        self.tab_collection.setText("My collection  %d" % len(rows) if cat["state"] in ("ready", "empty") else "My collection  ?")
+        rows, direct = cat.get("collection") or [], cat.get("direct") or []
+        count = "%d" % len(rows) + ("  +  %d direct" % len(direct) if direct else "")
+        self.tab_collection.setText("My collection  %s" % count if cat["state"] in ("ready", "empty") else "My collection  ?")
         ids = [c_["id"] for c_ in self.arrivals()]
+        self.summary.populate(self.arrivals(), self.scale)
         old = [w.card["id"] for w in self.shelf.cards]
         was = self.selected
         self.selected = model.reselect(old, ids, self.selected or self.prefs.value("view/selected"))
         if self.page == "detail" and was is not None and self.selected != was:
-            self.page = "arrivals"      # the item being read is gone: never swap another item in under the owner's Accept button
+            self.page = self.origin      # the item being read is gone: never swap another item in under the owner's Accept button
         cards = []
         for card in self.arrivals():
             w = views.ArrivalCard(card)
@@ -286,17 +297,29 @@ class Window(QMainWindow):
             self.record_button.setVisible(has_pending(card))
 
     # ------------------------------------------------------------------------------------------- pages
+    def inspect_summary(self, cid):
+        if self.page == "summary" and not self.busy and any(c["id"] == cid for c in self.arrivals()):
+            self.select(cid)
+            self.show_page("detail")
+
+    def go_back(self):
+        self.show_page(self.origin if self.page == "detail" else "summary")
+
     def show_page(self, page):
+        if page == "detail" and self.page in ("arrivals", "summary"):
+            self.origin = self.page
         state = (self.cat or {}).get("state", "unavailable")
         if self.cat is None:
             state = "loading"
-        self.page = page if page in ("arrivals", "detail", "collection") else "arrivals"
+        self.page = page if page in ("summary", "arrivals", "detail", "collection") else "arrivals"
         if self.page == "detail" and self.current() is None:
             self.page = "arrivals"
-        self.prefs.setValue("view/page", "collection" if self.page == "collection" else "arrivals")
+        self.tab_summary.setChecked(self.page == "summary")
         self.tab_arrivals.setChecked(self.page in ("arrivals", "detail"))
         self.tab_collection.setChecked(self.page == "collection")
-        if self.page == "collection" and state in ("ready", "empty"):
+        if self.page == "summary" and state == "ready":
+            self.stack.setCurrentWidget(self.summary)
+        elif self.page == "collection" and state in ("ready", "empty"):
             self.stack.setCurrentIndex(2)
         elif state in ("ready", "empty") and self.page == "detail":
             self.stack.setCurrentIndex(1)
@@ -336,12 +359,19 @@ class Window(QMainWindow):
                 w.setFocus()
 
     def scroll(self, direction):
-        area = {"detail": self.detail_scroll, "collection": self.collection_scroll}.get(self.page)
+        area = {"summary": self.summary.area, "detail": self.detail_scroll, "collection": self.collection_scroll}.get(self.page)
         if area is not None:
             bar = area.verticalScrollBar()
             bar.setValue(bar.value() + direction * int(80 * self.scale))
 
     def enter(self):
+        if self.page == "summary":
+            button = self.focusWidget()
+            if isinstance(button, QPushButton):
+                button.click()
+            else:
+                self.summary.review_next()
+            return
         if self.page == "arrivals" and self.current() is not None and not self.busy:
             self.show_page("detail")
 
@@ -409,6 +439,7 @@ class Window(QMainWindow):
             return
         self.scale = scale
         self.setStyleSheet(theme.qss(scale))
+        self.summary.rescale(scale)
         for w in (self.mast, self.stage, self.detail, self.collection, self.state_plate, *self.shelf.cards):
             w.set_scale(scale)
         self.shelf.set_cards(self.shelf.cards, scale)

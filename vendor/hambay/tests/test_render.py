@@ -31,7 +31,7 @@ class Render(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def make(self, snap, size=(1600, 900)):
+    def make(self, snap, size=(1600, 900), page="arrivals"):
         prefs = QSettings(str(Path(self.tmp.name) / ("p%d.ini" % id(snap))), QSettings.Format.IniFormat)
         w = self.window.Window(reader=lambda: snap, feed_reader=lambda: self.source.read_feed(str(FIX / "observatory-live-sample.json")),
                                prefs=prefs, clock=lambda: EXPORT["observed_at"] + 60)
@@ -39,11 +39,69 @@ class Render(unittest.TestCase):
         w.resize(*size)
         w.show()
         w.apply(snap)
+        if page:
+            w.show_page(page)
         self.app.processEvents()
         return w
 
     def ok(self):
         return self.source.Snapshot("ok", export=copy.deepcopy(EXPORT), read_at=EXPORT["observed_at"])
+
+    def test_summary_shortlist(self):
+        w = self.make(self.ok(), page=None)
+        self.assertIs(w.stack.currentWidget(), w.summary)
+        s = w.summary
+        self.assertFalse(s.review.isEnabled())
+        s.all.click()
+        self.assertEqual(len(s.checked()), 7)
+        s.all.click()
+        keys = list(s.rows)
+        s.rows[keys[2]][0].click()
+        w.apply(self.ok())
+        self.assertEqual(s.checked(), [keys[2]])
+        s.review.click()
+        self.assertEqual(w.page, "detail")
+        self.assertEqual(w.selected, keys[2][0])
+        w.go_back()
+        self.assertEqual(w.page, "summary")
+        s.rows[keys[3]][0].click()
+        s.review.click()
+        self.assertEqual(w.selected, keys[3][0])
+        w.go_back()
+        s.rows[keys[3]][0].click()
+        cards = copy.deepcopy(w.arrivals())
+        cards[2]["identity"]["head"] = "a" * 40
+        s.populate(cards, w.scale)
+        self.assertEqual(s.checked(), [])
+        w.close()
+
+    def test_celebrate_only_recorded_adoption(self):
+        from hambay.app.adoption import Adoption, intensity
+        w = self.make(self.ok())
+        card = copy.deepcopy(w.current())
+        self.assertEqual(intensity(card), 3)
+        card["qualification"]["review"]["findings"] = 1
+        self.assertEqual(intensity(card), 2)
+        card["qualification"]["review"] = None
+        self.assertEqual(intensity(card), 1)
+        for choice, outcome, pending, expected in (
+                ("accept", "record_failed", None, False), ("return", "done", None, False),
+                ("defer", "done", None, False), ("accept", "done", "reject", False),
+                ("accept", "done", None, True)):
+            d = self.decision.DecisionDialog(w.current(), choice, w, now=EXPORT["observed_at"])
+            d.show()
+            if pending:
+                d.waiting_found = {"data": {"decision": pending}}
+            d.result = {"result": outcome, "lane": "done"}
+            d.on_done(0)
+            self.assertEqual(bool(d.findChildren(Adoption)), expected)
+            if expected:
+                self.assertFalse(d.grab().isNull())
+                d.celebration.duration = 0
+                d.celebration.advance()
+                self.assertFalse(d.celebration.timer.isActive())
+            d.close()
+        w.close()
 
     def test_arrivals_render_at_three_sizes(self):
         for size in ((900, 600), (1920, 1080), (3840, 2160)):
@@ -142,6 +200,26 @@ class Render(unittest.TestCase):
         self.assertEqual(w.stack.currentIndex(), 0)
         self.assertEqual(w.mast.status[0][0], "warn")
         w.close()
+
+    def test_collection_from_the_hamlife_feed_shows_in_use_and_labelled_direct_merges(self):
+        from tests.test_feed_collection import feed
+        from hambay.app import views
+        doc = feed()
+        for size in ((900, 600), (1920, 1080), (3840, 2160)):
+            w = self.make(self.source.Snapshot("ok", export=copy.deepcopy(doc), read_at=EXPORT["observed_at"]), size)
+            w.show_page("collection")
+            self.app.processEvents()
+            self.assertFalse(w.collection.grab().isNull())
+            rows = views.collection_rows(w.cat)
+            self.assertIn("register:xe-hambay-pr15", [r["id"] for r in rows])
+            direct = next(r for r in rows if r["id"] == "register:xe-hambay-pr15")
+            self.assertEqual(views.ACCEPT_WORD[direct["accepted"]][1], "Direct (owner-merged) · not a signed acceptance")
+            self.assertEqual(views.in_use_word(direct), ("good", "In use"))
+            tunes = next(r for r in rows if r["id"].endswith("hamtunes-3-248"))
+            self.assertEqual(views.in_use_word(tunes)[0], "warn")
+            self.assertTrue(any(row["id"] == "register:xe-hambay-pr15" for _, row in w.collection.rows_at))
+            self.assertEqual(w.tab_collection.text(), "My collection  %d  +  2 direct" % len(w.cat["collection"]))
+            w.close()
 
     def test_empty_state(self):
         doc = copy.deepcopy(EXPORT)

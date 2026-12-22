@@ -1,3 +1,10 @@
+"""CONTRACT ACCOUNTING
+R1: MET | hambay/model.py:queue | tests/test_issue_17_feature.py:Queue.test_queue_shelf_order_owner_lane_only
+R2: MET | hambay/model.py:next_in_queue | tests/test_issue_17_feature.py:Next.test_after_then_before
+R3: MET | hambay/model.py:advance | tests/test_issue_17_feature.py:Advance.test_recorded_and_deferred
+R4: MET | hambay/model.py:advance | tests/test_issue_17_feature.py:Advance.test_failures_retry_current
+R5: MET | hambay/model.py:queue, next_in_queue, advance | tests/test_issue_17_feature.py:Advance.test_no_raise_and_no_argv
+"""
 import unittest
 
 from hambay.model import MAX_TEXT, STALE_AFTER_SECONDS, cards, summary

@@ -60,6 +60,22 @@ def cmd_status(paths: Paths, _args) -> int:
     return 1 if errors else 0
 
 
+def cmd_inventory(paths: Paths, args) -> int:
+    if not paths.roms.is_dir():
+        print(f"error: ROM directory {paths.roms} is unavailable; nothing changed", file=sys.stderr)
+        return 2
+    progress = romscan.inventory(paths.roms, paths.state, paths.hash_cache,
+                                 max(0.0, args.budget_seconds),
+                                 logical_root=ROM_MOUNT if paths.production else None)
+    if args.json:
+        print(json.dumps(progress, indent=1, sort_keys=True))
+    else:
+        state = "complete" if progress["complete"] else f"deferred ({progress['deferred']})"
+        print(f"inventory {state}: {progress['hashed']} hashed, {progress['unsupported']} "
+              f"unsupported, {progress['skipped']} skipped, {progress['unreadable']} unreadable")
+    return 0
+
+
 def cmd_candidates(paths: Paths, args) -> int:
     queue = paths.candidates
     if args.action == "add":
@@ -130,6 +146,9 @@ def cmd_build(paths: Paths, args) -> int:
 
 def cmd_game(paths: Paths, args) -> int:
     from . import game
+    if not game.known_game(paths, args.game):
+        print("error: unknown game", file=sys.stderr)
+        return 1
     try:
         if args.command == "install":
             import json
@@ -247,15 +266,46 @@ def cmd_progress(paths: Paths, args) -> int:
     return 0
 
 
+def cmd_production(paths: Paths, args) -> int:
+    """Per-title production snapshot; writes only state/production/status.json with --write."""
+    from . import game
+    with checked_state(paths) as checked:        # same NAS identity checks as the other state commands
+        workspace_ok = True
+        if paths.production:
+            try:
+                storage_check(paths)
+            except (StorageError, OSError):
+                workspace_ok = False             # workspace facts become null, never guessed
+        snapshot = game.production_snapshot(checked, workspace_ok=workspace_ok)
+        text = json.dumps(snapshot, sort_keys=True, indent=1) + "\n"
+        if args.write:
+            game.write_production_status(checked, text)
+    if args.json:
+        sys.stdout.write(text)
+    elif args.write:
+        print("wrote production/status.json")
+    else:
+        for gid, g in snapshot["games"].items():
+            print(f"{gid:24} {g['stage']:9} {g['blocker'] or ''}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hamcomp", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     progress = sub.add_parser("progress", help="read-only discovered-to-playable funnel counts")
     progress.add_argument("--json", action="store_true", help="print one JSON object")
+    production = sub.add_parser("production", help="per-title production status snapshot")
+    production.add_argument("--json", action="store_true", help="print the snapshot as JSON")
+    production.add_argument("--write", action="store_true",
+                            help="atomically write state/production/status.json (the only write)")
     sub.add_parser("discover", help="show configured paths")
     sub.add_parser("check", help="validate manifests")
     sub.add_parser("storage-check", help="inspect storage identities and headroom without writes")
     sub.add_parser("status", help="match manifests against the ROM archive")
+    inv = sub.add_parser("inventory", help="resumable, time-budgeted inventory of the ROM archive")
+    inv.add_argument("--budget-seconds", type=float, default=600)
+    inv.add_argument("--json", action="store_true", help="print progress.json")
     cand = sub.add_parser("candidates", help="manage the discovery queue")
     cand.add_argument("action", choices=["list", "add", "approve", "reject"])
     cand.add_argument("repo", nargs="?")
@@ -273,7 +323,7 @@ def build_parser() -> argparse.ArgumentParser:
                             ("play", "launch the installed game (saves on the NAS)"),
                             ("accept", "after you have played: attest and publish to the NAS library")):
         sp = sub.add_parser(name, help=help_text)
-        sp.add_argument("game", choices=["sm64ex"])
+        sp.add_argument("game", help="sm64ex, or an id with manifests/ID.toml and recipes/ID.nix")
         if name == "install":
             sp.add_argument("--rom", type=Path, help="override the ROM found in the archive")
         if name == "play":
@@ -304,9 +354,9 @@ def main(argv: list[str] | None = None, paths: Paths | None = None) -> int:
                    "candidates": cmd_candidates, "crawl": cmd_crawl,
                    "storage-check": cmd_storage_check, "build": cmd_build,
                    "install": cmd_game, "play": cmd_game, "accept": cmd_game,
-                   "progress": cmd_progress}[args.command]
-        if args.command in {"status", "candidates", "crawl"}:
-            with checked_state(paths, roms=args.command == "status") as checked:
+                   "progress": cmd_progress, "production": cmd_production, "inventory": cmd_inventory}[args.command]
+        if args.command in {"status", "candidates", "crawl", "inventory"}:
+            with checked_state(paths, roms=args.command in {"status", "inventory"}) as checked:
                 return handler(checked, args)
         return handler(paths, args)
     except (candidates.CandidateError, StorageError, OSError) as exc:

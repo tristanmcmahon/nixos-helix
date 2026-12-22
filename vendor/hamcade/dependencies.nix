@@ -20,6 +20,7 @@ in
   retroarch = pkgs.retroarch-bare;
   shaders = pkgs.libretro-shaders-slang;
   controllers = pkgs.retroarch-joypad-autoconfig;
+  bubblewrap = pkgs.bubblewrap;
   sevenzip = pkgs.p7zip;
   chdtools = pkgs.mame.tools;
   theme = pkgs.appimageTools.extractType2 {

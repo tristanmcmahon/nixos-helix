@@ -24,6 +24,20 @@ SM64EX = Recipe(
 )
 
 
+def route_of(manifest) -> str:
+    """The manifest-declared recipe route: "source" (default) or "nix"."""
+    return manifest.route
+
+
+def nix_recipe_digest(recipe_file, attr: str, entrypoint: str) -> str:
+    """The identity policy approves for a Nix recipe: route, attr, entrypoint, file bytes."""
+    import hashlib
+    from pathlib import Path
+    from .evidence import digest_record
+    return digest_record({"route": "nix", "attr": attr, "entrypoint": entrypoint,
+                          "recipe_sha256": hashlib.sha256(Path(recipe_file).read_bytes()).hexdigest()})
+
+
 def recipe_digest(recipe: Recipe) -> str:
     """The identity policy approves: argv, outputs, ROM name and pinned source."""
     from .evidence import digest_record

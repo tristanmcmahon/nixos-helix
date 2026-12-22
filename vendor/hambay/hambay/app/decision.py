@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QButtonGroup, QDateTimeEdit, QDialog, QHBoxLayout
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import ceremony, decide, model
+from .adoption import Adoption
 from .theme import INK, TONE, Type
 
 STEPS = (("check", "Check it is unchanged and still yours to decide"), ("prepare", "hamLife writes the exact decision"),
@@ -361,6 +362,8 @@ class DecisionDialog(QDialog):
             for k, _ in STEPS:
                 self.mark(k, "done")
         decision = (self.req or {}).get("decision") or {"accept": "accept", "return": "reject", "defer": "defer"}[self.choice]
+        if getattr(self, "waiting_found", None):
+            decision = self.waiting_found["data"]["decision"]
         nxt = decide.next_step(self.card, decision, code_word)
         self.out_head.setText(head)
         self.out_head.setStyleSheet("color: %s;" % TONE[tone])
@@ -381,6 +384,8 @@ class DecisionDialog(QDialog):
         self.launcher = None if code_word in ("record_failed", "pending_record") else self.launcher
         self.done_button.setFocus()
         self.settled.emit(str(code_word))
+        if code_word == "done" and decision == "accept":
+            self.celebration = Adoption(self, self.card)
 
     # -- page 3: outcome ------------------------------------------------------------------------------
     def _outcome(self):

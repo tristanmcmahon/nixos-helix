@@ -47,6 +47,10 @@ class Paths:
         return self.state / "rom-hashes.json"
 
     @property
+    def inventory_dir(self) -> Path:
+        return self.state / "inventory"
+
+    @property
     def candidates(self) -> Path:
         return self.state / "candidates.json"
 

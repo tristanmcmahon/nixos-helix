@@ -3,7 +3,7 @@
 Native Helix/Qt product showroom and commissioning station (charter: hamLife #249). The Observatory is the command bridge; hamBay is where the owner tries what the
 machines made, then accepts, returns or defers it. The existing hamLife owner inbox is the single source of truth; a UI click is never a signed decision.
 
-Open hamBay, see what the factory made and why you would want it, inspect it, then accept it, return it for work with a note, or defer it to a date. See what happened, and close the app.
+Open hamBay on Summary, tick arrivals to shortlist them for review, see what the factory made and why you would want it, inspect it, then accept it, return it for work with a note, or defer it to a date. See what happened, and close the app.
 
 ![New arrivals](docs/screens/01-arrivals-1080p.png)
 
@@ -15,10 +15,10 @@ Open hamBay, see what the factory made and why you would want it, inspect it, th
 The flake installs `hambay` (the window), `hambay-decide` (the ceremony helper), `share/applications/hambay.desktop` and the scalable icon.
 hamBay reads the inbox from the hamLife pilot checkout at `~/Projects/hamlife-pilot`. That path is fixed on purpose: the checkout's code runs during reads and decisions. To cross-check against
 the Observatory, point `HAMBAY_LIVE_FEED` (or the `observatory/feed` preference) at its `live.json`. Preferences such as the window, zoom,
-page and grouping are non-sensitive and live in `~/.config/hamLife/hamBay.conf`.
+grouping and last selected item are non-sensitive and live in `~/.config/hamLife/hamBay.conf`.
 
 Keys: arrows or h/l browse; Enter inspect; Esc back; A accept, R return for work, D defer; O open the reviewed change; I exact identity;
-1 New arrivals, 2 My collection; G group the collection by Ham or by time; F5 refresh; Ctrl +/-/0 zoom.
+0 Summary, 1 New arrivals, 2 My collection; G group the collection by Ham or by time; F5 refresh; Ctrl +/-/0 zoom.
 
 ## What it shows, and where each fact comes from
 
@@ -44,3 +44,11 @@ No isolated preview is qualified yet, so none is offered. The detail view says s
 - `hambay/app/`: the window, with vector art drawn in code. `design/`: the three composition studies and the screenshot driver.
 
 Tests: `python3 -m unittest discover -s tests -t .` (the Qt render tests skip without PySide6; the nix build runs all of them offscreen).
+
+## Summary and adoption
+
+Summary opens on every launch. Review selected cycles through checked items. Use Back or Esc from detail to return to the list.
+The shortlist lives only in the window and drops changed revisions on refresh. Ticking a box never signs or records anything.
+
+A recorded acceptance launches a short, click-through burst with the Ham’s emblem. A FIT review adds a second wave.
+Passing CI and zero findings alongside FIT add the third. This affects the artwork only. A recorded acceptance does not establish merge or installation.

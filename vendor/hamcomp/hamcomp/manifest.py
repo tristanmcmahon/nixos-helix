@@ -41,6 +41,85 @@ class Manifest:
     roms: tuple[RomRequirement, ...]
     asset_pattern: str | None = None
     launch: tuple[str, ...] = field(default_factory=tuple)
+    route: str = "source"
+    attr: str = "package"
+    entrypoint: str | None = None
+    run_args: tuple[str, ...] = ()
+    run_env: tuple[tuple[str, str], ...] = ()
+    rom_target: str | None = None
+
+
+ROUTES = {"source", "nix"}
+ATTR = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+ENV_KEY = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+ENV_FORBIDDEN = {"PATH", "LD_PRELOAD", "LD_LIBRARY_PATH"}
+ROM_TARGET = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+PLACEHOLDERS = {"saves", "data", "tree", "rom", "romdir"}
+ROM_PLACEHOLDERS = {"rom", "romdir"}   # only valid when [runtime].rom_target is set
+_BRACED = re.compile(r"\{([^{}]*)\}")
+
+
+def _check_placeholders(value: str, where: str, has_rom: bool = True) -> None:
+    for name in _BRACED.findall(value):
+        if name not in PLACEHOLDERS:
+            raise ManifestError(f"{where}: unknown placeholder '{{{name}}}'")
+        if name in ROM_PLACEHOLDERS and not has_rom:
+            raise ManifestError(f"{where}: placeholder '{{{name}}}' needs runtime.rom_target")
+
+
+def _table(data: dict, key: str, allowed: set[str], source: str) -> dict | None:
+    if key not in data:
+        return None
+    table = data[key]
+    if not isinstance(table, dict):
+        raise ManifestError(f"{source}: [{key}] must be a table")
+    extra = sorted(set(table) - allowed)
+    if extra:
+        raise ManifestError(f"{source}: [{key}] unknown keys {extra}")
+    return table
+
+
+def _parse_recipe(data: dict, source: str) -> tuple[str, str]:
+    table = _table(data, "recipe", {"route", "attr"}, source) or {}
+    route = table.get("route", "source")
+    if not isinstance(route, str) or route not in ROUTES:
+        raise ManifestError(f"{source}: recipe.route must be one of {sorted(ROUTES)}")
+    attr = table.get("attr", "package")
+    if not isinstance(attr, str) or not ATTR.match(attr):
+        raise ManifestError(f"{source}: recipe.attr is not a valid attribute name")
+    return route, attr
+
+
+def _parse_runtime(data: dict, source: str):
+    table = _table(data, "runtime", {"entrypoint", "args", "env", "rom_target"}, source)
+    if table is None:
+        return None, (), (), None
+    where = f"{source}.runtime"
+    entry = _require(table, "entrypoint", str, where)
+    parts = entry.split("/")
+    if (not entry or entry.startswith("/") or "\\" in entry or "\0" in entry
+            or any(p in ("", ".", "..") for p in parts)):
+        raise ManifestError(f"{where}: entrypoint must be a relative POSIX path without '..'")
+    args = table.get("args", [])
+    if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+        raise ManifestError(f"{where}: args must be a list of strings")
+    rom_target = table.get("rom_target")
+    if rom_target is not None and (
+            not isinstance(rom_target, str) or not ROM_TARGET.match(rom_target)
+            or rom_target in (".", "..")):
+        raise ManifestError(f"{where}: rom_target must be one safe path component")
+    has_rom = rom_target is not None
+    for a in args:
+        _check_placeholders(a, f"{where}.args", has_rom)
+    env = table.get("env", {})
+    if not isinstance(env, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
+        raise ManifestError(f"{where}: env must be a table of strings")
+    for k, v in env.items():
+        if not ENV_KEY.match(k) or k in ENV_FORBIDDEN:
+            raise ManifestError(f"{where}: env key '{k}' is not allowed")
+        _check_placeholders(v, f"{where}.env.{k}", has_rom)
+    return entry, tuple(args), tuple(env.items()), rom_target
 
 
 def _require(data: dict, key: str, kind: type, where: str):
@@ -69,8 +148,13 @@ def parse(data: dict, source: str = "manifest") -> Manifest:
     roms = []
     for i, entry in enumerate(_require(data, "rom", list, source)):
         where = f"{source}.rom[{i}]"
-        hashes = tuple(h.lower() for h in _require(entry, "sha1", list, where))
-        if not hashes or not all(isinstance(h, str) and SHA1.match(h) for h in hashes):
+        if not isinstance(entry, dict):
+            raise ManifestError(f"{where}: must be a table")
+        raw_hashes = _require(entry, "sha1", list, where)
+        if not all(isinstance(h, str) for h in raw_hashes):
+            raise ManifestError(f"{where}: sha1 must be a non-empty list of 40-hex digests")
+        hashes = tuple(h.lower() for h in raw_hashes)
+        if not hashes or not all(SHA1.match(h) for h in hashes):
             raise ManifestError(f"{where}: sha1 must be a non-empty list of 40-hex digests")
         roms.append(
             RomRequirement(
@@ -82,10 +166,20 @@ def parse(data: dict, source: str = "manifest") -> Manifest:
     if not roms:
         raise ManifestError(f"{source}: at least one [[rom]] is required")
 
-    launch = data.get("launch", {}).get("command", [])
+    launch_table = data.get("launch", {})
+    if not isinstance(launch_table, dict):
+        raise ManifestError(f"{source}: [launch] must be a table")
+    launch = launch_table.get("command", [])
     if not isinstance(launch, list) or not all(isinstance(a, str) for a in launch):
         raise ManifestError(f"{source}: launch.command must be a list of strings")
     release = data.get("release", {})
+    if not isinstance(release, dict):
+        raise ManifestError(f"{source}: [release] must be a table")
+    tags = data.get("tags", [])
+    if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+        raise ManifestError(f"{source}: tags must be a list of strings")
+    route, attr = _parse_recipe(data, source)
+    entrypoint, run_args, run_env, rom_target = _parse_runtime(data, source)
     return Manifest(
         id=pid,
         name=_require(data, "name", str, source),
@@ -93,10 +187,16 @@ def parse(data: dict, source: str = "manifest") -> Manifest:
         kind=kind,
         repo=repo,
         stability=stability,
-        tags=tuple(data.get("tags", [])),
+        tags=tuple(tags),
         roms=tuple(roms),
         asset_pattern=release.get("asset_pattern"),
         launch=tuple(launch),
+        route=route,
+        attr=attr,
+        entrypoint=entrypoint,
+        run_args=run_args,
+        run_env=run_env,
+        rom_target=rom_target,
     )
 
 
@@ -107,7 +207,7 @@ def load_dir(directory: Path) -> tuple[list[Manifest], list[str]]:
     for path in sorted(directory.glob("*.toml")):
         try:
             manifest = parse(tomllib.loads(path.read_text()), path.name)
-        except (ManifestError, tomllib.TOMLDecodeError) as exc:
+        except (ManifestError, tomllib.TOMLDecodeError, OSError, UnicodeDecodeError) as exc:
             errors.append(str(exc) if isinstance(exc, ManifestError) else f"{path.name}: {exc}")
             continue
         if manifest.id in manifests:
