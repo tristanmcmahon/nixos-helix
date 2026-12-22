@@ -8,6 +8,14 @@ system_closure=$(nix-build --no-out-link '<nixpkgs/nixos>' -A system \
   -I "nixos-config=$repo_root/tests/build-configuration.nix")
 helix_timing "subphase=system-closure seconds=$((SECONDS - closure_started))"
 
+# Build only: the Helix CI guest image is never booted here. Its closure audit
+# (ci/audit.py) is a dependency, so a failing audit fails this build.
+printf 'Building the Helix CI guest image...\n'
+ci_image_started=$SECONDS
+ci_image=$(nix-build --no-out-link ci/image.nix)
+grep -qF 'helix-ci image audit passed' "$ci_image/audit.txt"
+helix_timing "subphase=helix-ci-image seconds=$((SECONDS - ci_image_started))"
+
 # One evaluation of the canonical configuration supplies every other artifact.
 printf 'Building inspected artifacts from the canonical configuration...\n'
 artifacts_started=$SECONDS
