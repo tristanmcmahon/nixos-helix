@@ -11,8 +11,11 @@ health authority.
 
 Four aggregate pips:
 
-- **ARR** — Sonarr, Radarr, Whisparr, Prowlarr
-- **MEDIA** — Plex, Seerr, Mylar, LazyLibrarian
+- **ARR** — Sonarr, Radarr, Prowlarr
+- **MEDIA** — Plex, Seerr, Mylar
+
+Whisparr and LazyLibrarian (books) were retired by owner direction on 2026-12-22;
+hamFence no longer reports them, so they have no rows here.
 - **GET** — SABnzbd, Deluge
 - **SYS** — Netdata, Pi-hole, DSM
 

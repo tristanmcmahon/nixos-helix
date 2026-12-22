@@ -52,8 +52,10 @@ for (const fx of @FIXTURES@) {
 console.log(JSON.stringify(out));
 """
 
-ALL_UP = {s: True for s in ["sonarr", "radarr", "whisparr", "prowlarr", "plex", "seerr",
-                            "mylar", "books", "sab", "deluge", "netdata", "pihole", "dsm"]}
+ALL_UP = {s: True for s in ["sonarr", "radarr", "prowlarr", "plex", "seerr",
+                            "mylar", "sab", "deluge", "netdata", "pihole", "dsm"]}
+# Retired by owner direction 2026-12-22 (hamFence no longer reports them): a row for either would hold its group at unknown/degraded.
+RETIRED = {"whisparr": "xxx.home.alienrobot.org", "books": "books.home.alienrobot.org"}
 
 
 def evaluate(fixtures):
@@ -78,6 +80,12 @@ class TextTests(unittest.TestCase):
         compact = block(QML, "compactRepresentation: Component")
         tip = re.search(r"QQC2\.ToolTip\.text:(.*?)\n\s*\}", compact, re.S).group(1)
         self.assertIn("root.groupDetail(", tip)
+
+    def test_retired_services_have_no_rows(self):
+        groups = groups_literal()
+        for key, host in RETIRED.items():
+            self.assertNotIn('key: "%s"' % key, groups)
+            self.assertNotIn(host, QML)
 
     def test_no_new_imports(self):
         self.assertEqual(len(re.findall(r"^import ", QML, re.M)), 6)
