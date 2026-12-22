@@ -43,6 +43,7 @@ assert builtins.isString config.system.build.toplevel.drvPath;
 assert absent "bottom" && absent "ripgrep" && absent "spotify";
 # development
 assert absent "claude-code" && absent "codex" && absent "vscode" && absent "gcc-wrapper";
+assert absent "claude" && !(config.systemd.user.slices ? claude);
 # gaming
 assert !config.programs.steam.enable && !config.hardware.graphics.enable32Bit;
 assert !(config.systemd.services ? helix-doom-storage) && absent "gzdoom";
