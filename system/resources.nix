@@ -72,7 +72,9 @@ in
             "ollama.service"
           ];
           serviceConfig = {
-            ExecStart = "${arbiter}/bin/helix-resources daemon --owner ${helix.user}${lib.optionalString config.helix.hamcomp.discovery.enable " --worker"}";
+            ExecStart = "${arbiter}/bin/helix-resources daemon --owner ${helix.user}${lib.optionalString config.helix.hamcomp.discovery.enable " --worker"}${
+              lib.optionalString (config.helix.hamcomp.compile.enable or false) " --compile"
+            }";
             Restart = "always";
             RestartSec = 1;
           };

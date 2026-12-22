@@ -57,6 +57,7 @@ in
     ./services/openclaw.nix
     ./services/hamcomp-discovery.nix
     ./services/hamcomp-workspace.nix
+    ./services/hamcomp-compile.nix
     ./services/openssh.nix
 
     # Feature profiles. Each declares a helix.<feature>.enable option; the

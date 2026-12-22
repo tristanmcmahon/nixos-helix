@@ -13,6 +13,10 @@ import time
 ROOT = Path("/run/helix-resources")
 OLLAMA = "ollama.service"
 WORKER = "hamcomp-discovery.service"
+# hamComp's unattended compile (helix.hamcomp.compile). Stopped, without
+# waiting, the moment gaming is detected; its processes (including the headless
+# smoke of a game it built) are never mistaken for the owner's game.
+COMPILE = "hamcomp-compile.service"
 BUSY = {"gamescope", "retroarch", "pcsx2-qt", "rpcs3", "shadps4",
         "dolphin-emu", "gzdoom", "uzdoom", "ppsspp", "PPSSPPSDL"}
 
@@ -59,6 +63,25 @@ def active(unit: str) -> str:
     return systemctl("show", "--property=ActiveState", "--value", unit)
 
 
+COMPILE_CGROUP = "/system.slice/" + COMPILE
+
+
+def in_compile_unit(entry: Path) -> bool:
+    """Whether the process is in the system hamcomp-compile.service's cgroup (or below it).
+
+    An exact path match: a user-manager unit, or anything else, with the same
+    name is still checked for games.
+    """
+    try:
+        for line in (entry / "cgroup").read_text().splitlines():
+            path = line.split(":", 2)[-1].rstrip()
+            if path == COMPILE_CGROUP or path.startswith(COMPILE_CGROUP + "/"):
+                return True
+    except OSError:
+        pass
+    return False
+
+
 def detected_game(uid: int, proc: Path = Path("/proc")) -> bool:
     """Best-effort fallback; explicit leases provide pre-launch protection."""
     for entry in proc.iterdir():
@@ -66,6 +89,10 @@ def detected_game(uid: int, proc: Path = Path("/proc")) -> bool:
             continue
         try:
             if entry.stat().st_uid != uid:
+                continue
+            if in_compile_unit(entry):
+                # The compile unit's own headless smoke runs a game binary as the
+                # owner; it must not pre-empt the compile that started it.
                 continue
             if (entry / "comm").read_text().strip() in BUSY:
                 return True
@@ -79,9 +106,10 @@ def detected_game(uid: int, proc: Path = Path("/proc")) -> bool:
 
 
 class Controller:
-    def __init__(self, root: Path, worker: bool, ctl=systemctl, state=active):
+    def __init__(self, root: Path, worker: bool, ctl=systemctl, state=active, compile_unit: bool = False):
         self.root = root
         self.worker = worker
+        self.compile_unit = compile_unit
         self.ctl = ctl
         self.state = state
         self.hold = root / "gaming"
@@ -94,6 +122,11 @@ class Controller:
                 self.resume.touch()
             publish(self.root, "draining")
             self.hold.touch()
+        # The compile only uses idle CPU, so the GPU handoff does not wait for it:
+        # the stop is queued (its SIGTERM is immediate) and the unit cleans up its
+        # half-built stage within its own stop timeout.
+        if self.compile_unit and self.state(COMPILE) in {"active", "activating", "reloading"}:
+            self.ctl("stop", "--no-block", COMPILE)
         units = [unit for unit in ([WORKER] if self.worker else []) + [OLLAMA]
                  if self.state(unit) != "inactive"]
         if units:
@@ -116,9 +149,9 @@ class Controller:
         publish(self.root, "idle")
 
 
-def daemon(root: Path, owner: str, worker: bool) -> None:
+def daemon(root: Path, owner: str, worker: bool, compile_unit: bool = False) -> None:
     uid = pwd.getpwnam(owner).pw_uid
-    controller = Controller(root, worker)
+    controller = Controller(root, worker, compile_unit=compile_unit)
     with (root / "lease").open("rb") as lock:
         while True:
             exclusive = False
@@ -179,13 +212,14 @@ def main() -> int:
     serve = sub.add_parser("daemon")
     serve.add_argument("--owner", required=True)
     serve.add_argument("--worker", action="store_true")
+    serve.add_argument("--compile", action="store_true", help="stop hamcomp-compile.service when gaming")
     sub.add_parser("status")
     sub.add_parser("admit")
     game = sub.add_parser("game")
     game.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if args.mode == "daemon":
-        daemon(ROOT, args.owner, args.worker)
+        daemon(ROOT, args.owner, args.worker, args.compile)
     elif args.mode == "status":
         print(status(ROOT))
     elif args.mode == "admit":
