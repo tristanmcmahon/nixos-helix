@@ -183,6 +183,8 @@ fixture_started=$SECONDS
 python3 tests/test-benchmark-profile.py
 python3 tests/test-game-benchmarks.py
 python3 tests/test-resource-arbitration.py
+# Helix CI guest supervisor and trusted runner (ci/): offline, no VM, no root.
+python3 tests/test-helix-ci-supervisor.py
 helix_timing "subphase=fixture-benchmark-profile seconds=$((SECONDS - fixture_started))"
 
 fixture_started=$SECONDS

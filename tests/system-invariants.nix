@@ -106,4 +106,8 @@ import ./lib/named-checks.nix [
     name = "hamcomp-compile";
     value = import ./invariants/hamcomp-compile.nix context;
   }
+  {
+    name = "helix-ci-image";
+    value = import ./invariants/helix-ci-image.nix context;
+  }
 ]
