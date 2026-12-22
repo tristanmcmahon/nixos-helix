@@ -52,6 +52,7 @@
     "paths": [
       "README.md",
       "desktop",
+      "docs/desktop-feasibility.md",
       "scripts/native-host.py",
       "tests"
     ]

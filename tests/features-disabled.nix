@@ -54,7 +54,8 @@ assert !config.services.ollama.enable && !(config.systemd.services ? helix-ollam
 assert !(config.systemd.services ? helix-emulation-storage);
 # benchmark
 assert absent "helix-benchmark";
-# hamComp worker and workspace
+# hamComp worker, workspace and compile unit
+assert !(config.systemd.services ? hamcomp-compile);
 assert
   !(config.systemd.services ? hamcomp-discovery) && !(config.systemd.timers ? hamcomp-discovery);
 assert
