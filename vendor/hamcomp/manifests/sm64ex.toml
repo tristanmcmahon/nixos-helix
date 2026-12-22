@@ -9,7 +9,24 @@ tags = ["mario", "platformer"]
 repo = "sm64pc/sm64ex"
 
 # Built from source against your own ROM; no prebuilt release asset is assumed.
+# size and archive locate the ROM for the source-route build (hamcomp install).
 [[rom]]
 name = "Super Mario 64"
 region = "US"
 sha1 = ["9bef1128717f958171a4afac3ed78ee2bb4e86ce"]
+size = 8388608
+archive = ["N64/Super_Mario_64_(U)*", "N64/Super Mario 64 (U)*"]
+
+# The ROM is baked into the build, so play supplies none at runtime.
+[runtime]
+entrypoint = "sm64.us.f3dex2e"
+args = ["--savepath", "{saves}"]
+
+# Headless smoke (smoke.py): the binary alone, 20 s under Xvfb, and it must
+# write one of its save files. accept probes --help for the direct-exec check.
+[smoke]
+seconds = 20
+stage = "executable"
+saves_any = ["sm64config.txt", "sm64_save_file.bin"]
+exec_probe = ["--help"]
+exec_probe_marks = ["sm64"]

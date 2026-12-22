@@ -14,7 +14,8 @@ import re
 import shutil
 import tempfile
 
-from .evidence import EvidenceError, SHA256, digest_record, evaluate, tree_digest, tree_modes
+from .evidence import (EVIDENCE_SCHEMA, EvidenceError, SHA256, digest_record, evaluate, tree_digest,
+                       tree_modes)
 
 GAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
@@ -70,13 +71,33 @@ def read_pointer(game_dir: Path) -> dict | None:
     return data
 
 
-def publish(library: Path, game: str, staged: Path, record: dict, approved_sha256: str) -> str:
-    """Publish ``staged`` as an immutable version; return its digest."""
+def publish(library: Path, game: str, staged: Path, record: dict, approved_sha256: str, *,
+            key: bytes | None = None, now=None) -> str:
+    """Publish ``staged`` as an immutable version; return its digest.
+
+    Only evidence schema 2 is publishable, and its owner-flow controller
+    evidence is re-verified here with the verifier ``key`` (without it nothing
+    is published). Older schemas stay readable (evidence.read_evidence) but
+    can never be published again.
+    """
     if not GAME.fullmatch(game):
         raise PublishError("invalid game id")
+    if not isinstance(record, dict) or record.get("evidence_schema") != EVIDENCE_SCHEMA:
+        raise PublishError(f"only evidence schema {EVIDENCE_SCHEMA} (with the owner's controller "
+                           "evidence) can be published")
     reasons = evaluate(record)
     if reasons:
         raise PublishError("evidence does not qualify: " + "; ".join(reasons))
+    if not key:
+        raise PublishError("publication needs the verifier key to check the controller evidence")
+    from datetime import datetime, timezone
+    from . import verifier                      # imported here: verifier imports this module
+    try:
+        verifier.check_controller_evidence(
+            record["controller"], key=key, game=game, artifact_sha256=record["artifact_sha256"],
+            approver=record.get("approver"), now=now or datetime.now(timezone.utc))
+    except verifier.VerifierError as exc:
+        raise PublishError(f"controller evidence refused: {exc}") from exc
     # Revalidate everything immediately before the transaction.
     try:
         actual = tree_digest(staged)

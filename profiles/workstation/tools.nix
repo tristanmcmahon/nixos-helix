@@ -9,6 +9,9 @@ lib.mkIf config.helix.workstation.enable {
   environment.systemPackages = with pkgs; [
     ghostty
     openclaw
+    # The Signal and Google Chat messaging workspace (owner decision 7 of
+    # 2026-12-22). Its state stays in the owner's home; this only installs it.
+    (callPackage ../../packages/hamyak.nix { })
 
     unzip
     zip

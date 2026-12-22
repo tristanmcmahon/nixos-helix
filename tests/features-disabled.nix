@@ -24,6 +24,7 @@ let
             # inference tier depends on the local LLM profile above.
             hamcomp = {
               workspace.enable = lib.mkForce false;
+              compile.enable = lib.mkForce false;
               discovery = {
                 enable = lib.mkForce false;
                 inference.enable = lib.mkForce false;
@@ -40,7 +41,7 @@ in
 # The system still evaluates completely, including its assertions.
 assert builtins.isString config.system.build.toplevel.drvPath;
 # workstation
-assert absent "bottom" && absent "ripgrep" && absent "spotify";
+assert absent "bottom" && absent "ripgrep" && absent "spotify" && absent "hamYak-desktop";
 # development
 assert absent "claude-code" && absent "codex" && absent "vscode" && absent "gcc-wrapper";
 # gaming

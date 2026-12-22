@@ -118,16 +118,28 @@ def provision_rom(source: Path, sha1s, directory: Path, name: str) -> Path:
     return target
 
 
-def prepare_sm64_us(source: Path, workspace: Path) -> str:
-    """Write only to an existing isolated workspace, never overwrite a file.
+def prepare_rom(source: Path, workspace: Path, *, name: str, sha1s, size: int) -> str:
+    """Stage the verified ROM a source-route recipe builds against, as ``workspace/name``.
 
+    Write only to an existing isolated workspace, never overwrite a file. The
+    name, SHA-1s and size come from the game definition and its recipe.
     Caller owns sandbox/mount and workspace admission. Return SHA-256 of the
     exact bytes staged; no ROM material belongs in Git or remote inference.
     """
     if workspace.is_symlink() or not workspace.is_dir():
         raise InputError("workspace must be a real, existing directory")
-    target = workspace / "baserom.us.z64"
-    data = normalized_rom(source, expected_sha1=SM64_US_SHA1, size=SM64_US_SIZE)
+    if not name or name in (".", "..") or "/" in name or "\\" in name or "\0" in name:
+        raise InputError("ROM name must be one path component")
+    target = workspace / name
+    data, last = None, InputError("no ROM hash to check against")
+    for sha1 in sha1s:
+        try:
+            data = normalized_rom(source, expected_sha1=str(sha1).lower(), size=size)
+            break
+        except InputError as exc:
+            last = exc
+    if data is None:
+        raise last
     fd, tmp_name = tempfile.mkstemp(prefix=".rom-", dir=workspace)
     tmp = Path(tmp_name)
     try:
@@ -140,3 +152,9 @@ def prepare_sm64_us(source: Path, workspace: Path) -> str:
     finally:
         tmp.unlink(missing_ok=True)
     return hashlib.sha256(data).hexdigest()
+
+
+def prepare_sm64_us(source: Path, workspace: Path) -> str:
+    """The sm64ex recipe's ROM (the pipeline's historical default stage_rom)."""
+    return prepare_rom(source, workspace, name="baserom.us.z64", sha1s=(SM64_US_SHA1,),
+                       size=SM64_US_SIZE)
