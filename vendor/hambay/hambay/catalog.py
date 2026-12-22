@@ -3,8 +3,12 @@
 Pure: no I/O, no clock (``now`` is an argument), never raises on malformed input. Lane membership comes
 only from hamLife (via ``model.shelves``, which reuses the inbox lanes as they are); this module only
 adds the display facts hamLife already recorded. Anything not recorded is ``None`` and is shown as
-unknown, never guessed. In particular hamLife does not observe installation or deployment, so
-``installed`` is always ``None``.
+unknown, never guessed.
+
+From ``hamlife inbox --json`` (schema ``hamlife-inbox/1``) each collection row also carries hamLife's MERGE record
+(including capabilities without the merge-on-accept marker) and its IN-USE record ("in use", "merged, not yet in
+use: <how>" or "unknown"), and the collection gains owner-merged DIRECT engineering, labelled "direct
+(owner-merged)" and never counted as an acceptance (charter X2). With the legacy export those fields stay unknown.
 """
 from __future__ import annotations
 
@@ -20,6 +24,8 @@ REVIEW_REF = re.compile(r"review:([0-9]{1,9}):([0-9a-f]{8,64})")
 SLOT_ID = re.compile(r"hamLife#([0-9]{1,9})")
 GITHUB = "https://github.com/"
 OWNER = "tristanmcmahon"
+DIRECT_LABEL = "direct (owner-merged)"
+IN_USE_STATES = ("in_use", "merged_not_in_use", "unknown")
 
 
 def _epoch(stamp):
@@ -146,7 +152,26 @@ def product(item, export):
             "preview": None}
 
 
-def _collection_row(item, export):
+def in_use(record):
+    """hamLife's in-use record, cleaned: {'state', 'label', 'how', 'reason'}; anything malformed is unknown."""
+    r = record if isinstance(record, dict) else {}
+    state = r.get("state") if r.get("state") in IN_USE_STATES else "unknown"
+    how = _text(r.get("how"), 200) if state == "merged_not_in_use" else None
+    reason = _text(r.get("reason"), 200) if state == "unknown" else None
+    label = {"in_use": "In use", "merged_not_in_use": "Merged, not yet in use" + (": " + how if how else ""),
+             "unknown": "In use · unknown" + (": " + reason if reason else "")}[state]
+    local = state == "in_use" and r.get("local_changes") is True
+    if local:
+        label = "In use · running with local changes"
+    return {"state": state, "label": label, "how": how, "reason": reason, "local_changes": local}
+
+
+def _feed_rows(export):
+    rows = export.get("collection")
+    return {r["id"]: r for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str)} if isinstance(rows, list) else {}
+
+
+def _collection_row(item, export, feed=None):
     node = (export.get("nodes") or {}).get(item.get("id")) or {}
     mk = marker(node)
     n = _member_number(item, node, mk)
@@ -171,13 +196,43 @@ def _collection_row(item, export):
         merged = False
     else:
         merged = None
+    # hamLife's merge record (D5) covers capabilities without the marker too; it is the authority when present
+    fr = (feed or {}).get(item.get("id")) or {}
+    rec = fr.get("merge") if isinstance(fr.get("merge"), dict) else None
+    if rec is not None:
+        if rec.get("state") == "retired":
+            raise _Retired()
+        merged = {"merged": True, "pending": False}.get(rec.get("state"), merged if rec.get("state") != "not_recorded" else None)
+    repo, pr = (mk[1], mk[2]) if mk else ((rec or {}).get("repo"), (rec or {}).get("pr"))
+    use = in_use(fr.get("in_use")) if fr else in_use(None)
     brief = item.get("brief") if isinstance(item.get("brief"), dict) else {}
     title = _text((com or {}).get("title"), 160) or _text(brief.get("receives"), 160) or humanise(item.get("id"))
     at = _epoch(times.get("accepted") or times.get("integrated") or times.get("last"))
-    return {"id": item.get("id"), "ham": _ham_of(item, mk, com) or "hamLife", "title": title,
-            "accepted": accepted, "merged": merged, "installed": None, "at": at,
-            "pr_url": _url(mk[1], "pull", mk[2]) if mk else None, "head": mk[3] if mk else None,
+    return {"id": item.get("id"), "kind": "capability", "ham": _ham_of(item, mk, com) or "hamLife", "title": title,
+            "accepted": accepted, "merged": merged, "in_use": use,
+            "installed": {"in_use": True, "merged_not_in_use": False}.get(use["state"]), "at": at,
+            "pr_url": _url(repo, "pull", pr) if repo and type(pr) is int else None, "head": mk[3] if mk else None,
+            "commit": (rec or {}).get("commit") if isinstance((rec or {}).get("commit"), str) else None,
             "reason": _text(reason, 200)}
+
+
+class _Retired(Exception):
+    """A capability retired without adoption: hamLife lists it in the done lane, but it is not part of the collection."""
+
+
+def _direct_row(r):
+    """One owner-merged direct change. It is never an acceptance: ``accepted`` is ``"direct"``, shown with its own label."""
+    repo, pr = r.get("repo"), r.get("pr")
+    if not (isinstance(repo, str) and type(pr) is int and r.get("label") == DIRECT_LABEL):
+        raise ValueError("not a direct row")
+    at = r.get("merged_at")
+    return {"id": _text(r.get("id"), model.MAX_ID), "kind": "direct", "ham": model._ham(repo) or "hamLife",  # noqa: SLF001
+            "title": _text(r.get("title"), 160) or "%s pull request #%d" % (repo.split("/")[-1], pr), "why": _text(r.get("why"), 200),
+            "label": DIRECT_LABEL,
+            "accepted": "direct", "merged": True, "in_use": in_use(r.get("in_use")),
+            "installed": None, "at": _epoch(at) if isinstance(at, str) else None, "pr_url": _url(repo, "pull", pr), "head": None,
+            "commit": r.get("commit") if isinstance(r.get("commit"), str) else None,
+            "sources": [s for s in (r.get("sources") or ()) if s in ("register", "github")], "reason": None}
 
 
 def _returned(item, export):
@@ -191,7 +246,7 @@ def catalogue(export, age, now=None):
 
     ``state`` follows ``model.shelves``: 'unavailable' (no readable inbox), 'stale', 'empty' or 'ready'.
     """
-    out = {"state": "unavailable", "arrivals": [], "deferred": [], "returned": [], "collection": [],
+    out = {"state": "unavailable", "arrivals": [], "deferred": [], "returned": [], "collection": [], "direct": [],
            "counts": None, "skipped": 0}
     if not isinstance(export, dict):
         return out
@@ -214,6 +269,8 @@ def catalogue(export, age, now=None):
         for c in cards:
             try:
                 rows.append(fn(by_id[c["id"]], export))
+            except _Retired:
+                pass
             except Exception:  # a malformed item is counted, never raised and never routed elsewhere
                 out["skipped"] += 1
         return rows
@@ -227,7 +284,15 @@ def catalogue(export, age, now=None):
     out["returned"] = build(returned, _returned)
     done = [{"id": i["id"]} for i in lanes.get("done") or ()
             if isinstance(i, dict) and isinstance(i.get("id"), str) and i.get("kind") == "capability"]
-    out["collection"] = sorted(build(done, _collection_row), key=lambda r: (-(r["at"] or 0), r["id"]))
+    feed = _feed_rows(export)
+    out["collection"] = sorted(build(done, lambda it, ex: _collection_row(it, ex, feed)), key=lambda r: (-(r["at"] or 0), r["id"]))
+    direct = []
+    for r in export.get("direct") if isinstance(export.get("direct"), list) else ():
+        try:
+            direct.append(_direct_row(r))
+        except Exception:  # noqa: BLE001 - counted, never raised
+            out["skipped"] += 1
+    out["direct"] = sorted(direct, key=lambda r: (-(r["at"] or 0), r["id"]))
     out["arrivals"].sort(key=lambda c: (-(c["presented_at"] or 0), c["id"]))
     if out["state"] == "empty" and out["arrivals"]:
         out["state"] = "ready"

@@ -341,15 +341,31 @@ class StatePlate(Canvas):
 
 # ----------------------------------------------------------------------------------------- collection
 ACCEPT_WORD = {"signed": ("good", "Accepted · your signature"), "delegated": ("info", "Accepted · delegated routine policy"),
-               "claimed": ("warn", "Accepted · claimed, signature not verified"), None: ("info", "Integrated by hamLife")}
+               "claimed": ("warn", "Accepted · claimed, signature not verified"), None: ("info", "Integrated by hamLife"),
+               # owner-merged direct engineering: shown in the collection, never as an acceptance (charter X2)
+               "direct": ("info", "Direct (owner-merged) · not a signed acceptance")}
+IN_USE_TONE = {"in_use": "good", "merged_not_in_use": "warn", "unknown": "info"}
 
 
 def merge_word(row):
+    if row.get("kind") == "direct":
+        return "good", "Merged by you"
     if row["merged"] is True:
-        return "good", "Merged · reviewed head"
+        return "good", "Merged" + (" · reviewed head" if row.get("head") else "")
     if row["merged"] is False:
         return "warn", "Merge pending · hamLife merges at its next tick"
     return "info", "Merge · not recorded"
+
+
+def in_use_word(row):
+    use = row.get("in_use") or {"state": "unknown", "label": "In use · unknown"}
+    return IN_USE_TONE.get(use.get("state"), "info"), use.get("label") or "In use · unknown"
+
+
+def collection_rows(cat):
+    """Signed (and delegated) capabilities and owner-merged direct changes, newest first. Direct rows keep their own label."""
+    cat = cat or {}
+    return sorted(list(cat.get("collection") or []) + list(cat.get("direct") or []), key=lambda r: (-(r["at"] or 0), str(r["id"])))
 
 
 class CollectionCanvas(Canvas):
@@ -368,7 +384,7 @@ class CollectionCanvas(Canvas):
         self.update()
 
     def groups(self):
-        rows = (self.cat or {}).get("collection") or []
+        rows = collection_rows(self.cat)
         if self.grouping == "time":
             months = {}
             for r in rows:
@@ -398,15 +414,21 @@ class CollectionCanvas(Canvas):
         w = min(r.width() - pad * 2, self.u(1500))
         x = (r.width() - w) / 2
         y = self.u(44)
-        rows = (self.cat or {}).get("collection") or []
+        cat = self.cat or {}
+        caps, direct = cat.get("collection") or [], cat.get("direct") or []
         paint.line(p, x, y, "My collection", self.f("kicker"), c("amber"))
         y += self.u(30)
-        signed = sum(1 for r_ in rows if r_["accepted"] == "signed")
-        merged = sum(1 for r_ in rows if r_["merged"] is True)
-        paint.line(p, x, y, "%d capabilities accepted, %d merged from their reviewed heads" % (signed, merged), self.f("title"), c("ivory"), w)
+        signed = sum(1 for r_ in caps if r_["accepted"] == "signed")
+        merged = sum(1 for r_ in caps if r_["merged"] is True)
+        head = "%d capabilities accepted, %d merged" % (signed, merged)
+        if direct:
+            head += " · %d direct changes you merged" % len(direct)
+        paint.line(p, x, y, head, self.f("title"), c("ivory"), w)
         y += self.u(46)
-        paint.text(p, x, y, w, "Installed · unknown for every item: hamLife records acceptance and merge but does not observe deployment, "
-                   "so hamBay never claims a capability is installed or in use.", self.f("small"), c("dim"), leading=1.3)
+        states = [(r_.get("in_use") or {}).get("state") for r_ in caps + direct]
+        paint.text(p, x, y, w, "In use on Helix: %d · merged, not yet in use: %d · unknown: %d. hamLife judges this from the Helix revision's "
+                   "vendored pins and the dev checkouts; direct changes are labelled and are never signed acceptances."
+                   % (states.count("in_use"), states.count("merged_not_in_use"), states.count("unknown")), self.f("small"), c("dim"), leading=1.3)
         y = self.u(150)
         self.rows_at = []
         waiting = self.waiting()
@@ -446,6 +468,11 @@ class CollectionCanvas(Canvas):
         tx = x + date_w
         title = row["title"] if not show_ham else "%s  ·  %s" % (row["ham"], row["title"])
         paint.line(p, tx, y + self.u(2), title, self.f("card"), c("ivory"), w * 0.62 - date_w - self.u(24))
+        tone, label = in_use_word(row)       # the in-use line sits under the title: it carries the owner's next step when there is one
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(TONE[tone]))
+        p.drawEllipse(QPointF(tx + self.u(3), y + self.u(35)), self.u(3), self.u(3))
+        paint.line(p, tx + self.u(13), y + self.u(27), label, self.f("small"), c("ivory2"), w * 0.62 - date_w - self.u(37))
         sx = x + w * 0.62
         for tone, label in (ACCEPT_WORD.get(row["accepted"], ACCEPT_WORD[None]), merge_word(row)):
             p.setPen(Qt.PenStyle.NoPen)

@@ -24,8 +24,6 @@ def main(argv=None):
         app.setWindowIcon(QIcon(str(ICON)))
     app.setStyleSheet(theme.qss(1.0))
     win = Window()
-    page = win.prefs.value("view/page", "arrivals")
-    win.page = page if page in ("arrivals", "collection") else "arrivals"
     win.show()
     win.refresh()
     return app.exec()

@@ -38,7 +38,7 @@
   },
   "hambay": {
     "repository": "tristanmcmahon/hamBay",
-    "commit": "7eb01f3fba2dc581ec1dee929ad3bdbf56495c68",
+    "commit": "2f2de5d93b0d1178d42b0e889b47f441644c6444",
     "paths": [
       "pyproject.toml",
       "README.md",
