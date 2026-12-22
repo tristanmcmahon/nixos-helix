@@ -122,8 +122,11 @@ that patches them after import.
 - **M-A (markers).** `HELIX-CI-BOOT`, `HELIX-CI-INPUT` and
   `HELIX-CI-SECOND-BOOT` go only to the serial port `ttyS0`, which the
   kernel console does not use and `ci` cannot open; step output goes to the
-  virtio console. The host must read markers from the serial port only and
-  key on the first `HELIX-CI-INPUT` line (more than one is `neutral`).
+  virtio console. Marker rule (as in `ci/result-format.md`): the host reads
+  markers from the serial port only, accepts `\n` and `\r\n` line endings,
+  keys on the first occurrence of each marker, and gives `neutral` for more
+  than one `HELIX-CI-INPUT` line or one that does not match its own N, S and
+  T.
 - **B3.** Pinned runner files, runners executed from pinned blobs or from the
   image, a counting channel the candidate does not author by default, the
   collected-count match, and the restatement above.
@@ -144,7 +147,14 @@ that patches them after import.
   namespaces only for a literal `true`). Whether the values took effect in a
   booted guest is an increment 2 activation-checklist item: read
   `/proc/sys/kernel/modules_disabled`, `io_uring_disabled` and
-  `user/max_user_namespaces` from a probe step.
+  `user/max_user_namespaces` from a probe step. `main()`'s ordering
+  (claim the result disk, boot marker, clone, verify, input marker, runner
+  pins, stdlib shadows, lock-down, steps) and the stop-on-refusal path are
+  tested offline with the system calls stubbed; the real mounts, cgroup and
+  sysctl writes are exercised first by the increment 2 activation probe.
+- **Symlinks.** A symlink at any component of a pinned, must-be-absent or
+  stdlib-shadow-free path refuses the job (`tests -> lib` would otherwise
+  hide `lib/json.py` from the tree listing while Python follows it).
 
 ## Not verified yet
 

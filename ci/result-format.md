@@ -24,7 +24,13 @@ writes `HELIX-CI-BOOT <N>` to the marker port as soon as it has parsed them.
 - `ttyS0` (serial): only the supervisor's markers, one per line:
   `HELIX-CI-BOOT <N>`, `HELIX-CI-INPUT <N> <S> <T>`, `HELIX-CI-SECOND-BOOT`.
   The kernel console does not use it, no getty runs on it and `ci` cannot
-  open it. The host keys on the first occurrence of each marker.
+  open it.
+
+**Marker rule** (the same in docs/helix-ci.md): the host reads markers from
+the serial port only, strips a trailing `\r` before parsing (it must accept
+`\n` and `\r\n`), and keys on the first occurrence of each marker. More
+than one `HELIX-CI-INPUT` line gives `neutral`, as does an `INPUT` line
+whose N, S or T differs from the host's.
 
 ## Input disk (`vdb`, read-only)
 

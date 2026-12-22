@@ -324,6 +324,84 @@ def newc(members):
     return out
 
 
+class MainWiring(unittest.TestCase):
+    """main() runs every pre-execution check, in order, before lock-down and steps."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        base = Path(self.temp.name)
+        self.cmdline = base / "cmdline"
+        self.cmdline.write_text(f"quiet helix_ci.recipe=r helix_ci.nonce={'c' * 32} helix_ci.sha={'a' * 40} helix_ci.tree={'b' * 40}\n")
+        self.recipes = base / "recipes.json"
+        self.recipes.write_text(json.dumps({"r": {
+            "reviewedRunnerBlobs": {}, "mustBeAbsent": [], "stdlibShadowFree": ["."], "userNamespaces": False,
+            "path": "/nonexistent", "timeoutSec": 10, "steps": [{"name": "unittest", "argv": ["true"], "timeoutSec": 5}],
+        }}))  # fmt: skip
+        self.vdc = base / "vdc"
+        self.vdc.write_bytes(b"\0" * 65536)
+        self.port = base / "ttyS0"
+        self.port.write_text("")
+        self.calls = []
+
+    def run_main(self, refuse_at=None):
+        def record(name):
+            def call(*args, **kwargs):
+                self.calls.append(name)
+                if name == refuse_at:
+                    raise s.Refused("fixture")
+                if name == "run_recipe":
+                    steps = args[0]["steps"]
+                    return record_dict([step["name"] for step in steps])
+                if name == "step_cgroup":
+                    return None
+            return call
+
+        patches = [mock.patch.object(s, "CMDLINE", str(self.cmdline)),
+                   mock.patch.object(sys, "argv", ["supervisor", str(self.recipes), "/dev/null", str(self.vdc), str(self.port)]),
+                   mock.patch("pwd.getpwnam", return_value=mock.Mock(pw_uid=1000, pw_gid=1000)),
+                   mock.patch.object(s, "_which", return_value="/bin/setpriv")]  # fmt: skip
+        for name in ("prepare_work", "step_cgroup", "extract_bundle", "run_recipe", "verify_input",
+                     "check_runner_files", "check_stdlib_shadows", "lock_down"):  # fmt: skip
+            patches.append(mock.patch.object(s, name, record(name)))
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        return s.main()
+
+    def test_order(self):
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(self.calls, ["prepare_work", "step_cgroup", "extract_bundle", "run_recipe", "verify_input",
+                                      "check_runner_files", "check_stdlib_shadows", "lock_down", "run_recipe"])  # fmt: skip
+        markers = self.port.read_text().splitlines()
+        self.assertEqual([line.split()[0] for line in markers], ["HELIX-CI-BOOT", "HELIX-CI-INPUT"])
+        self.assertEqual(s.decode_result(self.vdc.read_bytes()[:4096])["steps"][0]["name"], "unittest")
+
+    def test_each_refusal_stops_before_lock_down_and_steps(self):
+        for check in ("check_runner_files", "check_stdlib_shadows"):
+            with self.subTest(check=check):
+                self.calls = []
+                self.vdc.write_bytes(b"\0" * 65536)
+                self.run_main(refuse_at=check)
+                self.assertEqual(self.calls[-1], check)
+                self.assertNotIn("lock_down", self.calls)
+                result = s.decode_result(self.vdc.read_bytes()[:4096])
+                self.assertEqual((result["refusal"], result["steps"]), ("fixture", []))
+
+    def test_second_boot_runs_nothing(self):
+        self.vdc.write_bytes(s.RUN_MAGIC + b"\0" * 65528)
+        self.assertEqual(self.run_main(), 1)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.port.read_text(), "HELIX-CI-SECOND-BOOT\n")
+
+
+def record_dict(names):
+    return {
+        "fault": None, "log_tail": "", "refusal": None, "tests_collected": None, "tests_ran": None, "tests_skipped": None,
+        "steps": [{"exit": 0, "ms": 1, "name": name, "timed_out": False} for name in names],
+    }  # fmt: skip
+
+
 class InitrdAudit(unittest.TestCase):
     def findings(self, data):
         with tempfile.NamedTemporaryFile() as handle:
@@ -348,8 +426,27 @@ class InitrdAudit(unittest.TestCase):
         self.assertEqual(self.findings(newc([("lib/modules/erofs.ko.xz", 0o100644, b"\0")]))[1], [])
 
     def test_garbage_is_not_silently_accepted(self):
-        with self.assertRaises(ValueError):
-            self.findings(b"not a cpio archive")
+        good = newc([("etc/fstab", 0o100644, b"0123456789")])
+        bad = [
+            b"not a cpio archive",
+            good[:60],  # truncated header
+            good[: len(good) - 130],  # truncated member content
+            good.replace(b"070701", b"070701 0000000", 1)[: len(good)],  # non-hex field
+            good[:6] + b"-0000001" + good[14:],  # a signed field int() would accept
+        ]
+        for data in bad:
+            with self.subTest(data=data[:20]), self.assertRaises(ValueError):
+                self.findings(data)
+
+    def test_name_overrun_is_refused(self):
+        data = bytearray(newc([("a", 0o100644, b"")]))
+        data[6 + 8 * 11 : 6 + 8 * 12] = b"%08X" % 4096
+        with self.assertRaisesRegex(ValueError, "name overruns"):
+            list(audit.cpio_members(bytes(data)))
+
+    def test_truncated_header_is_named(self):
+        with self.assertRaisesRegex(ValueError, "truncated cpio header"):
+            list(audit.cpio_members(newc([("a", 0o100644, b"")])[:60]))
 
 
 class Input(unittest.TestCase):
@@ -490,6 +587,25 @@ class Input(unittest.TestCase):
         sha = self.git("rev-parse", "HEAD")
         src = self.materialise(sha)
         s.check_stdlib_shadows(str(src), sha, [".", "tests"], self.env_path)
+
+    def test_symlinked_directories_are_refused(self):
+        # tests -> lib, with lib/json.py and lib/__init__.py: git ls-tree on
+        # tests/ sees nothing, but Python would follow the link.
+        (self.origin / "lib").mkdir()
+        (self.origin / "lib/json.py").write_text("x = 1\n")
+        (self.origin / "lib/__init__.py").write_text("")
+        os.symlink("lib", self.origin / "tests")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "symlinked tests")
+        sha = self.git("rev-parse", "HEAD")
+        src = self.materialise(sha)
+        with self.assertRaises(s.Refused):
+            s.check_stdlib_shadows(str(src), sha, ["tests"], self.env_path)
+        with self.assertRaises(s.Refused):
+            s.check_runner_files(str(src), sha, {}, ["tests/__init__.py"], self.env_path, str(self.base / "r"))
+        with self.assertRaises(s.Refused):
+            s.check_runner_files(str(src), sha, {"tests/__init__.py": "0" * 40}, [], self.env_path, str(self.base / "r"))
+        s.check_stdlib_shadows(str(src), sha, ["lib/missing"], self.env_path)  # a real directory is fine
 
     def test_wrong_sha_is_refused(self):
         src = self.materialise(self.sha)

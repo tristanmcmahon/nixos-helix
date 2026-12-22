@@ -62,6 +62,7 @@ WORK = "/work"
 SRC = WORK + "/src"
 BUNDLE = WORK + "/input.bundle"
 RUNNER = "/run/helix-ci/runner"
+CMDLINE = "/proc/cmdline"
 RECORD_KEYS = {"fault", "log_tail", "refusal", "steps", "tests_collected", "tests_ran", "tests_skipped"}
 STEP_KEYS = {"exit", "ms", "name", "timed_out"}
 HARDENED_GIT_ENV = {
@@ -486,8 +487,26 @@ def _tree_entries(src, sha, path, env_path):
     return [entry for entry in listing.split(b"\x00") if entry]
 
 
+def refuse_symlinked_components(src, sha, path, env_path):
+    """Refuse when any component of path is a symlink in commit S.
+
+    `git ls-tree S -- tests/__init__.py` sees nothing when `tests` is a
+    symlink, so without this a symlinked directory would slip past the
+    absence, pin and shadow checks while Python follows it (re-review).
+    """
+    parts = [part for part in path.split("/") if part not in ("", ".")]
+    for depth in range(1, len(parts) + 1):
+        prefix = "/".join(parts[:depth])
+        for entry in _tree_entries(src, sha, prefix, env_path):
+            meta, _, name = entry.partition(b"\t")
+            if name.decode("utf-8", "replace") == prefix and meta.split()[0] == b"120000":
+                raise Refused(f"symlink in a checked path: {prefix}")
+
+
 def check_runner_files(src, sha, blobs, absent, env_path, runner_dir):
     """Refuse unless every pin matches; write pinned runners from their blobs."""
+    for path in sorted(set(absent) | set(blobs)):
+        refuse_symlinked_components(src, sha, path, env_path)
     for path in sorted(absent):
         if _tree_entries(src, sha, path, env_path):
             raise Refused(f"file must be absent: {path}")
@@ -522,6 +541,7 @@ def check_stdlib_shadows(src, sha, directories, env_path):
     the trusted runner's own process (review H-B).
     """
     for directory in directories:
+        refuse_symlinked_components(src, sha, directory, env_path)
         listing = git(
             ["ls-tree", "-z", "--name-only", sha, *([] if directory == "." else ["--", directory + "/"])],
             src,
@@ -534,6 +554,14 @@ def check_stdlib_shadows(src, sha, directories, env_path):
             if name.startswith("__init__.") and name != "__init__.py":
                 # __init__.pyc or an extension module would be imported instead of the pinned source.
                 raise Refused(f"package initialiser that is not source: {entry.decode('utf-8', 'replace')}")
+
+
+def admit(src, nonce, sha, tree, recipe, env_path, runner_dir, marker):
+    """Every pre-execution check, in order; raises before any candidate code runs."""
+    verify_input(src, sha, tree, env_path)
+    marker(f"HELIX-CI-INPUT {nonce} {sha} {tree}")
+    check_runner_files(src, sha, recipe["reviewedRunnerBlobs"], recipe["mustBeAbsent"], env_path, runner_dir)
+    check_stdlib_shadows(src, sha, recipe["stdlibShadowFree"], env_path)
 
 
 # --- guest preparation and the main flow -------------------------------------
@@ -650,7 +678,7 @@ def main():
     }
     out = sys.stdout.buffer
     try:
-        with open("/proc/cmdline") as handle:
+        with open(CMDLINE) as handle:
             name, nonce, sha, tree = parse_cmdline(handle.read())
         marker(f"HELIX-CI-BOOT {nonce}")
         with open(recipes_file) as handle:
@@ -691,12 +719,7 @@ def main():
         cloned = run_recipe(clone, wrap, clone_env, SRC, RUNNER, cgroup, echo)
         if any(step["exit"] != 0 or step["timed_out"] for step in cloned["steps"]):
             raise RuntimeError("the input bundle could not be cloned and checked out")
-        verify_input(SRC, sha, tree, supervisor_path)
-        marker(f"HELIX-CI-INPUT {nonce} {sha} {tree}")
-        check_runner_files(
-            SRC, sha, recipe["reviewedRunnerBlobs"], recipe["mustBeAbsent"], supervisor_path, RUNNER
-        )
-        check_stdlib_shadows(SRC, sha, recipe["stdlibShadowFree"], supervisor_path)
+        admit(SRC, nonce, sha, tree, recipe, supervisor_path, RUNNER, marker)
         lock_down(recipe)
         record = run_recipe(recipe, wrap, dict(base_env, PATH=recipe["path"]), SRC, RUNNER, cgroup, echo)
     except Refused as refusal:

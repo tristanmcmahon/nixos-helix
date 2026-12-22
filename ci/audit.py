@@ -134,23 +134,42 @@ def audit_path(root, findings):
             check_entry(os.path.join(directory, name), findings)
 
 
+HEX8 = re.compile(rb"[0-9A-Fa-f]{8}")
+
+
 def cpio_members(data):
-    """Yield (name, mode, content) for every member of concatenated newc archives."""
+    """Yield (name, mode, content) for every member of concatenated newc archives.
+
+    Strict: every header field is 8 hex digits, every member lies wholly
+    inside the data, and the offset strictly increases; anything else raises.
+    """
     offset = 0
     while offset < len(data):
         if data[offset : offset + 1] == b"\x00":
             offset += 1  # padding between concatenated archives
             continue
+        if offset + 110 > len(data):
+            raise ValueError(f"truncated cpio header at offset {offset}")
         magic = data[offset : offset + 6]
         if magic not in (b"070701", b"070702"):
             raise ValueError(f"not a newc cpio member at offset {offset}")
-        fields = [int(data[offset + 6 + 8 * i : offset + 14 + 8 * i], 16) for i in range(13)]
+        raw = [data[offset + 6 + 8 * i : offset + 14 + 8 * i] for i in range(13)]
+        if not all(HEX8.fullmatch(field) for field in raw):
+            raise ValueError(f"malformed cpio header field at offset {offset}")
+        fields = [int(field, 16) for field in raw]
         mode, size, name_size = fields[1], fields[6], fields[11]
         name_start = offset + 110
+        if name_size < 1 or name_start + name_size > len(data):
+            raise ValueError(f"cpio name overruns the data at offset {offset}")
         name = data[name_start : name_start + name_size - 1].decode("utf-8", "replace")
         content_start = (name_start + name_size + 3) & ~3
+        if content_start + size > len(data):
+            raise ValueError(f"truncated cpio member {name!r} at offset {offset}")
         content = data[content_start : content_start + size]
-        offset = (content_start + size + 3) & ~3
+        next_offset = (content_start + size + 3) & ~3
+        if next_offset <= offset:
+            raise ValueError(f"cpio offset did not advance at {offset}")
+        offset = next_offset
         if name != "TRAILER!!!":
             yield name, mode, content
 
