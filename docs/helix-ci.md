@@ -3,17 +3,53 @@
 Helix CI is planned to run routine CI for hamLife and hamLights in disposable
 Cloud Hypervisor microVMs on Helix, side by side with hosted Actions. Every
 VM has no network device, a read-only Nix-built root and a RAM-backed work
-area. This page covers **increment 1** only: the guest image and the recipe
-registry. They are **build only**. Nothing is imported by `configuration.nix`,
-no unit is installed, no VM is booted, and nothing talks to GitHub.
+area. This page covers **increment 0**, host hardening, which is part of the
+system configuration, and **increment 1**, the guest image and the recipe
+registry, which are **build only**: the image is not imported by
+`configuration.nix`, no unit is installed, no VM is booted, and nothing talks
+to GitHub.
 
 The design and the independent security review are kept outside this
 repository. Increment 1 folds in the review findings listed below.
+
+## Host hardening (increment 0)
+
+`system/virtualisation.nix` narrows the host's virtualisation surface before
+any CI guest exists (owner decision D2; review findings B1 and M2):
+
+- **`kvm_amd nested=0`.** With nested SVM on, a guest that reaches its own
+  ring 0 can set `EFER.SVME` and run `VMRUN`, which the host kernel then
+  emulates; that code has had guest-to-host escapes. Nothing on Helix uses
+  nested virtualisation. The option is read when `kvm_amd` loads, so it takes
+  effect after a reboot.
+- **`/dev/kvm`, `/dev/vhost-net` and `/dev/vhost-vsock` are 0660 `root:kvm`.**
+  The NixOS systemd build makes them 0666, so every local uid could create VMs
+  and vhost workers. A `99-local.rules` rule overrides the mode.
+- **Ordinary virtualisation is kept through the `kvm` group.** An audit before
+  the change found no process, unit, package or project using the devices.
+  The owner and the Nix build users (the daemon's `kvm` system feature, which
+  nixos-test builds use; Nix sets a build user's supplementary groups) are
+  the group's members. Helix CI job units get it through
+  `SupplementaryGroups=kvm`. Every other uid loses access. The owner's
+  sessions keep it, so this does not restrict code running as the owner.
+- `tests/invariants/virtualisation.nix` pins the module option, the three rules,
+  that `kvm_amd` is not loaded from the initrd (where the option would not
+  apply) and the exact group membership.
+
+After activation and a reboot, check:
+
+```bash
+cat /sys/module/kvm_amd/parameters/nested            # 0
+stat -c '%a %U:%G %n' /dev/kvm /dev/vhost-net /dev/vhost-vsock   # 660 root:kvm
+id -nG                                               # includes kvm (after a fresh login)
+```
 
 ## Files
 
 | File | Purpose |
 |---|---|
+| `system/virtualisation.nix` | Host hardening: no nested SVM, KVM and vhost devices 0660 `root:kvm` (increment 0). |
+| `tests/invariants/virtualisation.nix` | Host hardening invariants. |
 | `ci/guest.nix` | NixOS guest module: no networking, no logins, no setuid wrappers, user `ci`, the supervisor unit. |
 | `ci/image.nix` | Builds the guest. `nix-build ci/image.nix` gives `vmlinux`, `initrd`, `root.erofs`, `cmdline`, `recipes.json`, `ci-uid` and `audit.txt`. |
 | `ci/recipes.nix` | The recipe registry: `hamlife-suite` and `hamlights-unit`. |
