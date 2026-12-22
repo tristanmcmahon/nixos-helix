@@ -122,7 +122,7 @@ class AdmissionTest(unittest.TestCase):
             self.refused("not recovered")
 
     def test_one_worker(self):
-        self.host.jobs = ["helix-ci-job@a.service", "helix-ci-job-hamlife-suite@b.service"]
+        self.host.jobs = ["helix-ci-job@a.service", "helix-ci-job-example-recipe@b.service"]
         self.refused("worker limit 1")
         # The unit being admitted never counts against itself.
         self.host.jobs = ["helix-ci-job@a.service"]
@@ -211,7 +211,7 @@ class SystemctlParsingTest(unittest.TestCase):
                            "helix-ci-job@a.service loaded activating start-pre job a\n"),
             "list-jobs": ("12 helix-ci-job@b.service start waiting\n"
                           "13 helix-ci-broker.service start waiting\n"
-                          "14 helix-ci-job-hamlife-suite@c.service start waiting\n"
+                          "14 helix-ci-job-example-recipe@c.service start waiting\n"
                           "15 sleep.target start waiting\n"),
         }
         calls = []
@@ -223,7 +223,7 @@ class SystemctlParsingTest(unittest.TestCase):
         self.assertEqual(calls[-1][-1], "helix-ci-*.service")
         # A service waiting behind recovery (the broker at boot) is not busy;
         # a queued job instance is (its launcher prepared its scratch).
-        self.assertEqual(p.queued_jobs(), ["helix-ci-job@b.service", "helix-ci-job-hamlife-suite@c.service"])
+        self.assertEqual(p.queued_jobs(), ["helix-ci-job@b.service", "helix-ci-job-example-recipe@c.service"])
 
 
 class CompileGateAndStartTest(unittest.TestCase):
@@ -240,9 +240,9 @@ class CompileGateAndStartTest(unittest.TestCase):
         args = argparse.Namespace(instance="0f3c-job.1", template="helix-ci-job@")
         self.assertEqual(p.start(args, ctl=lambda *a: calls.append(a)), 0)
         self.assertEqual(calls, [("start", "--job-mode=fail", "--no-block", "helix-ci-job@0f3c-job.1.service")])
-        args.template = "helix-ci-job-hamlife-suite@"
+        args.template = "helix-ci-job-example-recipe@"
         p.start(args, ctl=lambda *a: calls.append(a))
-        self.assertEqual(calls[-1][-1], "helix-ci-job-hamlife-suite@0f3c-job.1.service")
+        self.assertEqual(calls[-1][-1], "helix-ci-job-example-recipe@0f3c-job.1.service")
 
     def test_start_rejects_odd_names(self):
         for instance in ("", "-x", "../x", "a/b", "a b", "x" * 200):
@@ -319,7 +319,7 @@ class RecoveryTest(unittest.TestCase):
 
     def test_results_rotate_by_age_then_size(self):
         self.recover()
-        results = self.mount / "results" / "hamlife" / "abc"
+        results = self.mount / "results" / "repo" / "abc"
         results.mkdir(parents=True)
         now = time.time()
         for index, age_days in enumerate((40, 20, 10, 1)):
@@ -441,7 +441,7 @@ class DropInTest(unittest.TestCase):
             self.assertNotIn("@", text.replace("helix-ci-job@", "").replace("%n", ""))
             (self.units / target).mkdir(exist_ok=True)
             (self.units / target / file).write_text(text)
-        for unit in ("helix-ci-job@.service", "helix-ci-job-hamlife-suite@.service",
+        for unit in ("helix-ci-job@.service", "helix-ci-job-example-recipe@.service",
                      "helix-ci-fetch.service", "helix-cistore-recover.service"):
             (self.units / unit).write_text(f"[Service]\nType=oneshot\nExecStart={self.true}\n")
         for unit in ("helix-ci.slice", "helix-resource-arbiter.service", "helix-cistore-resume.service"):
@@ -455,7 +455,7 @@ class DropInTest(unittest.TestCase):
         return result.stdout + result.stderr
 
     def test_no_directive_is_ignored(self):
-        for unit in ("helix-ci-job@x.service", "helix-ci-job-hamlife-suite@x.service", "helix-ci-fetch.service"):
+        for unit in ("helix-ci-job@x.service", "helix-ci-job-example-recipe@x.service", "helix-ci-fetch.service"):
             with self.subTest(unit):
                 output = self.verify(unit)
                 self.assertNotRegex(output, r"5[01]-helix-ci-[a-z]+\.conf:\d+:", output)
@@ -473,7 +473,7 @@ class DropInTest(unittest.TestCase):
             return {key for key in probes.values() if f"'{key}'" in output}
 
         self.assertEqual(keys("helix-ci-job@x.service"), {"ProbeAll", "ProbeJob"})
-        self.assertEqual(keys("helix-ci-job-hamlife-suite@x.service"), {"ProbeAll", "ProbeRecipe"})
+        self.assertEqual(keys("helix-ci-job-example-recipe@x.service"), {"ProbeAll", "ProbeRecipe"})
         self.assertEqual(keys("helix-ci-fetch.service"), {"ProbeAll"})
         # Recovery is deliberately outside the prefix: it must run when CI cannot.
         self.assertEqual(keys("helix-cistore-recover.service"), set())

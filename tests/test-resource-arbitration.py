@@ -205,15 +205,15 @@ class ResourceTest(unittest.TestCase):
         import sys
         argv = sys.argv
         self.addCleanup(setattr, sys, "argv", argv)
-        sys.argv = ["helix-resources", "daemon", "--owner", "tristan", "--worker", "--compile"]
+        sys.argv = ["helix-resources", "daemon", "--owner", "owner", "--worker", "--compile"]
         r.main()
-        sys.argv = ["helix-resources", "daemon", "--owner", "tristan", "--worker", "--compile",
+        sys.argv = ["helix-resources", "daemon", "--owner", "owner", "--worker", "--compile",
                     "--preempt-slice", "helix-ci.slice", "--preempt-slice", "other.slice"]
         r.main()
-        self.assertEqual(parser_calls, [(r.ROOT, "tristan", True, True, ()),
-                                        (r.ROOT, "tristan", True, True, ("helix-ci.slice", "other.slice"))])
+        self.assertEqual(parser_calls, [(r.ROOT, "owner", True, True, ()),
+                                        (r.ROOT, "owner", True, True, ("helix-ci.slice", "other.slice"))])
         for bad in ("helix-ci.service", "-x.slice", "../a.slice", "a b.slice", ".slice"):
-            sys.argv = ["helix-resources", "daemon", "--owner", "tristan", "--preempt-slice", bad]
+            sys.argv = ["helix-resources", "daemon", "--owner", "owner", "--preempt-slice", bad]
             with self.assertRaises(SystemExit):
                 r.main()
 

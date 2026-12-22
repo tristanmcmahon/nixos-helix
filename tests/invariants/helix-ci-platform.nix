@@ -31,6 +31,7 @@ let
     );
   names = needle: messages: builtins.any (lib.hasInfix needle) messages;
 
+  owner = (import ../../config/helix.nix).user;
   mountPoint = "/var/lib/helix-ci";
   image = "/mnt/helix_ssd_a/.helix-ci-scratch.img";
   arbiterStart = cfg: cfg.systemd.services.helix-resource-arbiter.serviceConfig.ExecStart;
@@ -69,7 +70,7 @@ assert !(config.systemd.slices ? helix-ci);
 assert ciServices config == { };
 assert ciMounts config == [ ];
 # Byte-compatible: the shipped arbiter command line is exactly what it was.
-assert lib.hasSuffix "/bin/helix-resources daemon --owner tristan --worker --compile" (
+assert lib.hasSuffix "/bin/helix-resources daemon --owner ${owner} --worker --compile" (
   arbiterStart config
 );
 assert !(lib.hasInfix "--preempt-slice" (arbiterStart config));
