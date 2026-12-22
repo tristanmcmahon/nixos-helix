@@ -14,12 +14,16 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("supervisor", ROOT / "ci/supervisor.py")
 s = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(s)
 RUNNER = str(ROOT / "ci/test-runner.py")
+audit_spec = importlib.util.spec_from_file_location("audit", ROOT / "ci/audit.py")
+audit = importlib.util.module_from_spec(audit_spec)
+audit_spec.loader.exec_module(audit)
 GIT_ENV = {
     "GIT_CONFIG_NOSYSTEM": "1",
     "GIT_CONFIG_GLOBAL": "/dev/null",
@@ -252,6 +256,102 @@ class Steps(unittest.TestCase):
         self.assertIn("/run/pinned/x", out["log_tail"])
 
 
+class GuestHelpers(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+
+    def test_shadow_names(self):
+        for name in ("json.py", "json", "tempfile.pyc", "unittest", "site.py", "ssl.cpython-312-x86_64-linux-gnu.so"):
+            self.assertTrue(s.shadows_stdlib(name), name)
+        for name in ("hamlife", "tests", "server.py", "README.md", "test_json.py", "jsonx.py"):
+            self.assertFalse(s.shadows_stdlib(name), name)
+
+    def test_result_device_claim_refuses_a_second_boot(self):
+        device = self.base / "vdc"
+        device.write_bytes(b"\0" * 65536)
+        self.assertTrue(s.claim_result_device(str(device)))
+        self.assertEqual(device.read_bytes()[:8], s.RUN_MAGIC)
+        self.assertEqual(len(device.read_bytes()), 65536)
+        self.assertFalse(s.claim_result_device(str(device)))
+        device.write_bytes(s.encode_result(record()) + b"\0" * 4096)
+        self.assertFalse(s.claim_result_device(str(device)))
+        with self.assertRaises(ValueError):
+            s.decode_result(s.RUN_MAGIC + b"\0" * 4088)
+
+    def test_markers_go_only_to_the_marker_port(self):
+        port = self.base / "ttyS0"
+        port.write_text("")
+        marker = s.marker_writer(str(port))
+        marker("HELIX-CI-BOOT " + "c" * 32)
+        marker("HELIX-CI-INPUT x y z")
+        self.assertEqual(port.read_text().splitlines(), ["HELIX-CI-BOOT " + "c" * 32, "HELIX-CI-INPUT x y z"])
+
+    def test_lock_down_order_and_user_namespaces(self):
+        for userns, expected in ((False, 0), (True, None)):
+            calls = []
+            s.lock_down({"userNamespaces": userns}, sysctl=lambda name, value: calls.append((name, value)))
+            self.assertEqual(calls[-1], ("kernel.modules_disabled", 1))
+            self.assertIn(("kernel.io_uring_disabled", 2), calls)
+            self.assertIn(("kernel.unprivileged_bpf_disabled", 1), calls)
+            self.assertEqual(dict(calls).get("user.max_user_namespaces"), expected)
+        calls = []
+        s.lock_down({"userNamespaces": 1}, sysctl=lambda name, value: calls.append((name, value)))
+        self.assertIn(("user.max_user_namespaces", 0), calls)  # only the boolean true enables them
+
+    def test_step_cgroup_is_bounded(self):
+        own = self.base / "cg"
+        own.mkdir()
+        meminfo = self.base / "meminfo"
+        meminfo.write_text("MemTotal:        4028572 kB\nMemFree: 1 kB\n")
+        step = Path(s.step_cgroup(str(own), str(meminfo)))
+        self.assertEqual((own / "supervisor/cgroup.procs").read_text(), "0")
+        self.assertEqual((own / "cgroup.subtree_control").read_text(), "+memory +pids")
+        self.assertEqual(int((step / "memory.max").read_text()), 4028572 * 1024 - s.RESERVE_BYTES)
+        self.assertEqual((step / "memory.swap.max").read_text(), "0")
+        self.assertEqual((step / "pids.max").read_text(), str(s.STEP_PIDS))
+
+
+def newc(members):
+    out = b""
+    for name, mode, data in members + [("TRAILER!!!", 0, b"")]:
+        encoded = name.encode() + b"\0"
+        header = b"070701" + b"".join(b"%08X" % value for value in (0, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(encoded), 0))
+        out += header + encoded
+        out += b"\0" * (-len(out) % 4) + data
+        out += b"\0" * (-len(out) % 4)
+    return out
+
+
+class InitrdAudit(unittest.TestCase):
+    def findings(self, data):
+        with tempfile.NamedTemporaryFile() as handle:
+            handle.write(data)
+            handle.flush()
+            found = []
+            count = audit.audit_initrd(handle.name, found)
+        return count, found
+
+    def test_concatenated_archives_are_all_read(self):
+        first = newc([("etc/fstab", 0o100644, b"ok")])
+        second = newc([("lib/modules/kvm.ko.xz", 0o100644, b"\0"), ("bin/su", 0o104755, b"x")])
+        count, found = self.findings(first + b"\0" * 512 + second)
+        self.assertEqual(count, 3)
+        self.assertTrue(any("kernel module" in f for f in found))
+        self.assertTrue(any("setuid/setgid" in f for f in found))
+
+    def test_secret_content_and_clean_archive(self):
+        key = b"-----BEGIN OPENSSH " + b"PRIVATE KEY-----\n" + b"A" * 70  # split: the tracked-secret check
+        self.assertTrue(any("secret-shaped content" in f for f in self.findings(newc([("etc/k", 0o100600, key)]))[1]))
+        self.assertTrue(any("owner path" in f for f in self.findings(newc([("etc/x", 0o100644, b"/home/tristan/x")]))[1]))
+        self.assertEqual(self.findings(newc([("lib/modules/erofs.ko.xz", 0o100644, b"\0")]))[1], [])
+
+    def test_garbage_is_not_silently_accepted(self):
+        with self.assertRaises(ValueError):
+            self.findings(b"not a cpio archive")
+
+
 class Input(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -334,6 +434,62 @@ class Input(unittest.TestCase):
         self.assertEqual(
             (src / "scripts/run-suite.sh").read_text(), "echo 'Ran 2400 tests in 1.0s OK'\n"
         )
+
+    def test_bundled_replace_refs_are_not_imported(self):
+        self.git("replace", self.sha, self.reviewed)
+        src = self.materialise(self.sha)
+        refs = subprocess.run(["git", "for-each-ref", "refs/replace"], cwd=src, capture_output=True, text=True,
+                              env=dict(os.environ, **GIT_ENV), check=True).stdout  # fmt: skip
+        self.assertEqual(refs, "")
+
+    def test_each_replace_defence_alone_is_enough_and_both_matter(self):
+        # A replace ref inside the clone itself (as a git exploit might leave).
+        src = self.materialise(self.sha)
+        subprocess.run(["git", "replace", self.sha, self.reviewed], cwd=src, env=dict(os.environ, **GIT_ENV), check=True)
+        s.verify_input(str(src), self.sha, self.tree, self.env_path)
+        without_config = [a for i, a in enumerate(s.HARDENED_GIT)
+                          if a != "core.useReplaceRefs=false" and not (a == "-c" and s.HARDENED_GIT[i + 1] == "core.useReplaceRefs=false")]  # fmt: skip
+        no_env = {k: v for k, v in s.HARDENED_GIT_ENV.items() if k != "GIT_NO_REPLACE_OBJECTS"}
+        # Either defence alone keeps S's real tree, so removing either one from
+        # the module makes the other branch here fail ...
+        with mock.patch.object(s, "HARDENED_GIT", without_config):
+            s.verify_input(str(src), self.sha, self.tree, self.env_path)
+        with mock.patch.object(s, "HARDENED_GIT_ENV", no_env):
+            s.verify_input(str(src), self.sha, self.tree, self.env_path)
+        # ... and with neither, git follows the replacement and verification refuses.
+        with mock.patch.object(s, "HARDENED_GIT", without_config), mock.patch.object(s, "HARDENED_GIT_ENV", no_env):
+            with self.assertRaises(RuntimeError):
+                s.verify_input(str(src), self.sha, self.tree, self.env_path)
+
+    def test_shallow_and_grafted_inputs_are_refused(self):
+        for marker in (".git/shallow", ".git/info/grafts"):
+            src = self.materialise(self.sha)
+            path = src / marker
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(self.sha + "\n")
+            with self.assertRaises(RuntimeError):
+                s.verify_input(str(src), self.sha, self.tree, self.env_path)
+            subprocess.run(["rm", "-rf", str(src), str(self.base / "input.bundle"), str(self.base / "bundle")], check=True)
+
+    def test_stdlib_shadows_are_refused(self):
+        for path in ("json.py", "tempfile.pyc", "unittest/__init__.py", "subprocess.cpython-312-x86_64-linux-gnu.so",
+                     "tests/__init__.pyc", "tests/__init__.abi3.so", "tests/site.py"):  # fmt: skip
+            with self.subTest(path=path):
+                target = self.origin / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("x = 1\n")
+                self.git("add", "-A")
+                self.git("commit", "-q", "-m", path)
+                sha = self.git("rev-parse", "HEAD")
+                src = self.materialise(sha)
+                with self.assertRaises(s.Refused):
+                    s.check_stdlib_shadows(str(src), sha, [".", "tests"], self.env_path)
+                self.git("rm", "-q", "-r", path.split("/")[0] if path.startswith("unittest") else path)
+                self.git("commit", "-q", "-m", "undo")
+                subprocess.run(["rm", "-rf", str(src), str(self.base / "input.bundle"), str(self.base / "bundle")], check=True)
+        sha = self.git("rev-parse", "HEAD")
+        src = self.materialise(sha)
+        s.check_stdlib_shadows(str(src), sha, [".", "tests"], self.env_path)
 
     def test_wrong_sha_is_refused(self):
         src = self.materialise(self.sha)

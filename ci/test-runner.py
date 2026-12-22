@@ -47,8 +47,10 @@ def main(argv):
         return 2
     mode, start = argv[1], argv[2]
     top = argv[3] if len(argv) == 4 else None
-    # Stdlib is imported above; the repository goes last on the path so that
-    # its modules are importable but cannot shadow the runner's own imports.
+    # The runner's own stdlib imports are done above. The checkout is appended
+    # so its modules are importable; discovery then puts the top-level
+    # directory first, which is why the supervisor refuses stdlib-shadowing
+    # names there (stdlibShadowFree) before this process starts.
     sys.path.append(os.getcwd())
     suite = unittest.defaultTestLoader.discover(start, top_level_dir=top)
     if mode == "collect":

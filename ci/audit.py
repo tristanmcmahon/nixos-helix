@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Audit the Helix CI guest closure before it may become an image.
 
-Usage: audit.py STORE_PATHS_FILE TOPLEVEL
+Usage: audit.py STORE_PATHS_FILE TOPLEVEL [INITRD_CPIO]
+
+INITRD_CPIO is the decompressed initrd: every member of every concatenated
+newc archive is checked as if it were a closure file (review M-D).
 
 Fails (exit 1, one line per finding on stderr) when the closure contains:
   - a setuid or setgid file;
@@ -15,6 +18,11 @@ Fails (exit 1, one line per finding on stderr) when the closure contains:
     or network driver can ever be loaded; review M3 and B1).
 Generic NixOS text such as the "/etc/nixos/configuration.nix" hint in fstab
 is not an owner path and is not matched. Prints a summary on success.
+
+This is a shape detector: it finds known secret shapes, named owner paths,
+setuid bits, network configuration and unexpected kernel modules. It cannot
+prove the absence of a secret in an arbitrary encoding; the guarantee that
+no credential is in the image comes from nothing configuring one.
 Python stdlib only; it reads and never writes.
 """
 
@@ -88,7 +96,10 @@ def scan_file(path, findings):
     # Whole-file reads keep a PEM block from being split across chunks; the
     # largest file in the guest closure is a few tens of MiB.
     with open(path, "rb") as handle:
-        data = handle.read()
+        scan_bytes(path, handle.read(), findings)
+
+
+def scan_bytes(path, data, findings):
     for match in SECRET_CONTENT.finditer(data):
         if match.group(0).startswith(b"-----BEGIN") and _published_test_key(data, match.start()):
             continue
@@ -123,6 +134,49 @@ def audit_path(root, findings):
             check_entry(os.path.join(directory, name), findings)
 
 
+def cpio_members(data):
+    """Yield (name, mode, content) for every member of concatenated newc archives."""
+    offset = 0
+    while offset < len(data):
+        if data[offset : offset + 1] == b"\x00":
+            offset += 1  # padding between concatenated archives
+            continue
+        magic = data[offset : offset + 6]
+        if magic not in (b"070701", b"070702"):
+            raise ValueError(f"not a newc cpio member at offset {offset}")
+        fields = [int(data[offset + 6 + 8 * i : offset + 14 + 8 * i], 16) for i in range(13)]
+        mode, size, name_size = fields[1], fields[6], fields[11]
+        name_start = offset + 110
+        name = data[name_start : name_start + name_size - 1].decode("utf-8", "replace")
+        content_start = (name_start + name_size + 3) & ~3
+        content = data[content_start : content_start + size]
+        offset = (content_start + size + 3) & ~3
+        if name != "TRAILER!!!":
+            yield name, mode, content
+
+
+def audit_initrd(cpio_path, findings):
+    with open(cpio_path, "rb") as handle:
+        data = handle.read()
+    count = 0
+    for name, mode, content in cpio_members(data):
+        count += 1
+        label = f"initrd:{name}"
+        base = os.path.basename(name)
+        if mode & (stat.S_ISUID | stat.S_ISGID) and not stat.S_ISDIR(mode):
+            findings.append(f"setuid/setgid file: {label}")
+        if SECRET_NAMES.match(base):
+            findings.append(f"secret-shaped name: {label}")
+        module = MODULE.match(base)
+        if module and module.group(1) not in ALLOWED_MODULES:
+            findings.append(f"kernel module outside the allow-list: {label}")
+        if stat.S_ISREG(mode):
+            scan_bytes(label, content, findings)
+    if count == 0:
+        findings.append("initrd: no members found")
+    return count
+
+
 def audit_network(toplevel, findings):
     etc = os.path.join(toplevel, "etc")
     for directory, dirnames, filenames in os.walk(etc, followlinks=True):
@@ -142,17 +196,19 @@ def audit_network(toplevel, findings):
 
 def main(argv):
     store_paths_file, toplevel = argv[1:3]
+    initrd = argv[3] if len(argv) > 3 else None
     with open(store_paths_file) as handle:
         paths = [line.strip() for line in handle if line.strip()]
     findings = []
     for path in paths:
         audit_path(path, findings)
     audit_network(toplevel, findings)
+    members = audit_initrd(initrd, findings) if initrd else 0
     if findings:
         for finding in sorted(set(findings)):
             print(f"helix-ci image audit: {finding}", file=sys.stderr)
         return 1
-    print(f"helix-ci image audit passed: {len(paths)} store paths; no setuid/setgid file,")
+    print(f"helix-ci image audit passed: {len(paths)} store paths, {members} initrd members; no setuid/setgid file,")
     print("secret-shaped name or content, owner path, host configuration or network configuration.")
     return 0
 

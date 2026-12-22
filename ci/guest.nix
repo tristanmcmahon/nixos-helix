@@ -6,7 +6,9 @@
 #   vda  this image's Nix store (erofs, read-only)       -> /nix/store
 #   vdb  the framed git bundle of the commit (raw, ro)   -> cloned and verified
 #   vdc  the fixed-size result device (raw)              <- result record
-# plus a virtio console. There is no network device, configuration or daemon.
+# plus a virtio console (hvc0: boot and step output) and a serial port
+# (ttyS0: trusted markers only, written by the supervisor and never echoed to
+# by steps). There is no network device, configuration or daemon.
 # The supervisor contract is in ci/supervisor.py and docs/helix-ci.md.
 #
 # The guest is evaluated on its own by ci/image.nix; it is not imported by
@@ -27,6 +29,8 @@ let
     "virtio_blk"
     "virtio_console"
     "erofs"
+    # Needed by the perlless /etc (system.etc.overlay mounts an erofs /etc
+    # metadata image with overlayfs); the supervisor itself does not use it.
     "overlay"
   ];
   fullModules = lib.getOutput "modules" config.boot.kernelPackages.kernel;
@@ -111,6 +115,9 @@ in
       kernelParams = [
         "console=hvc0"
         "quiet"
+        # A panic reboots at once rather than hanging until the host timeout
+        # (which would be charged as timed_out); the reboot then finds the
+        # in-progress marker on vdc and refuses to run again (review H-C).
         "panic=-1"
         "systemd.getty_auto=0"
         "systemd.show_status=error"
@@ -211,6 +218,8 @@ in
             Type = "oneshot";
             User = "root";
             Delegate = true;
+            # The supervisor must survive to write the result.
+            OOMScoreAdjust = -1000;
             StandardOutput = "journal+console";
             StandardError = "journal+console";
             ExecStart = lib.escapeShellArgs [
@@ -221,6 +230,7 @@ in
               "/etc/helix-ci/recipes.json"
               "/dev/vdb"
               "/dev/vdc"
+              "/dev/ttyS0"
             ];
           };
         };

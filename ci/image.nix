@@ -10,7 +10,9 @@
 # Disk contract for the launcher (increment 2): vda = root.erofs, vdb = the
 # framed input bundle, vdc = the result device, each passed to Cloud
 # Hypervisor with an explicit raw image type; the kernel command line is
-# `cmdline` plus helix_ci.recipe=, helix_ci.sha= and helix_ci.tree=.
+# `cmdline` plus helix_ci.recipe=, helix_ci.nonce=, helix_ci.sha= and
+# helix_ci.tree=. The console (hvc0) carries boot and step output; the serial
+# port (ttyS0) carries only the supervisor's HELIX-CI-* markers.
 let
   nixpkgsPath = import ../nixpkgs.nix;
   guest = import (nixpkgsPath + "/nixos/lib/eval-config.nix") {
@@ -47,12 +49,16 @@ let
   audit =
     pkgs.runCommand "helix-ci-image-audit"
       {
-        nativeBuildInputs = [ pkgs.python3 ];
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.zstd
+        ];
         # The audit reads the guest closure; it must not become part of it.
         allowSubstitutes = false;
       }
       ''
-        python3 -I ${./audit.py} ${closure}/store-paths ${toplevel} > "$out"
+        zstd -dc < ${toplevel}/initrd > initrd.cpio
+        python3 -I ${./audit.py} ${closure}/store-paths ${toplevel} initrd.cpio > "$out"
       '';
   image = pkgs.runCommand "helix-ci-image" { } ''
     mkdir -p "$out"

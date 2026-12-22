@@ -28,6 +28,7 @@ let
     && builtins.all builtins.isString recipe.mustBeAbsent
     && builtins.elem "conftest.py" recipe.mustBeAbsent
     && builtins.elem "sitecustomize.py" recipe.mustBeAbsent
+    && recipe.stdlibShadowFree != [ ]
     && recipe.steps != [ ]
     && lib.unique names == names
     && builtins.all (
@@ -55,15 +56,20 @@ assert recipes.hamlife-suite.repoId == 1495388375;
 assert recipes.hamlights-unit.repo == "tristanmcmahon/hamLights";
 assert recipes.hamlights-unit.repoId == 1495421279;
 assert builtins.all recipeIsComplete (builtins.attrValues recipes);
-# B3: the candidate's runner is pinned, and executed from its pinned blob.
-assert isOid recipes.hamlife-suite.reviewedRunnerBlobs."scripts/run-suite.sh";
+# B3: the runner is the image's own; what it imports from the checkout at
+# start-up is pinned, absent or refused when it shadows the stdlib (H-B).
 assert isOid recipes.hamlife-suite.reviewedRunnerBlobs."tests/__init__.py";
 assert builtins.elem "tests/__init__.py" recipes.hamlights-unit.mustBeAbsent;
-assert builtins.any (
-  step: builtins.elem "{runner}/scripts/run-suite.sh" step.argv
-) recipes.hamlife-suite.steps;
-assert
-  !(builtins.any (step: builtins.elem "scripts/run-suite.sh" step.argv) recipes.hamlife-suite.steps);
+assert builtins.elem "." recipes.hamlife-suite.stdlibShadowFree;
+assert builtins.elem "tests" recipes.hamlights-unit.stdlibShadowFree;
+assert builtins.all (
+  recipe:
+  builtins.all (
+    step:
+    step.count == null
+    || (step.count == "channel" && builtins.elem "${../../ci/test-runner.py}" step.argv)
+  ) recipe.steps
+) (builtins.attrValues recipes);
 # M3: user namespaces only where a recipe's own tests need them.
 assert !recipes.hamlights-unit.userNamespaces;
 # No networking: no interfaces, DHCP, wireless, network daemons or remote login.
@@ -118,6 +124,9 @@ assert
 # The supervisor: guest root, a delegated cgroup, and power-off either way.
 assert supervisor.serviceConfig.User == "root";
 assert supervisor.serviceConfig.Delegate;
+assert supervisor.serviceConfig.OOMScoreAdjust == -1000;
+assert lib.hasInfix "/dev/ttyS0" supervisor.serviceConfig.ExecStart;
+assert !(builtins.any (lib.hasPrefix "console=ttyS0") guest.boot.kernelParams);
 assert supervisor.unitConfig.SuccessAction == "poweroff-force";
 assert supervisor.unitConfig.FailureAction == "poweroff-force";
 assert lib.hasInfix "/dev/vdb" supervisor.serviceConfig.ExecStart;

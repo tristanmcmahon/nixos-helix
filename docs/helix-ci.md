@@ -31,12 +31,12 @@ also builds the image, and with it the closure audit.
 
 | Property | Mechanism | Checked by |
 |---|---|---|
-| No secrets | No credential is configured; the closure has no secret-shaped file name, private-key block (except 12 published gnutls self-test keys, pinned by hash) or GitHub-token-shaped value. | `ci/audit.py` (build) |
+| No secrets | No credential is configured. The audit is a shape detector over every closure file and every initrd member: no secret-shaped file name, private-key block (except 12 published gnutls self-test keys, pinned by hash) or GitHub-token-shaped value. It cannot prove absence in an arbitrary encoding; the guarantee is that nothing configures a credential. | `ci/audit.py` (build) |
 | No owner paths | Nothing references the owner's home, the NAS or game mounts, Helix CI host state or the host configuration. | `ci/audit.py` (build), invariant (no host filesystems) |
 | No networking | No interfaces, DHCP, wireless, networkd, NetworkManager, resolver or ssh daemon; no `ip=` parameter; dhcpcd, NetworkManager and sudo are forbidden closure dependencies. | invariant (eval), `system.forbiddenDependenciesRegexes` (build), `ci/audit.py` (build) |
 | No setuid or setgid binaries | `security.enableWrappers = false`, `security.wrappers = {}`, no sudo or polkit; no file in the closure has a setuid or setgid bit. | invariant (eval), `ci/audit.py` (build) |
-| An unprivileged test user | `ci` has uid and gid 1000, no groups, a locked password and no login. Steps run through `setpriv --no-new-privs` with an empty capability bounding set, in a cgroup that is killed after every step. Only guest root can open the result disk. | invariant (eval), fixtures |
-| A small kernel surface | The stock pinned kernel (never compiled here; KVM and netfilter are modules in it, not built in). The guest carries only 12 modules (virtio, erofs, overlay, autofs4, loop, efivarfs); the supervisor disables module loading and io_uring before any step, and turns user namespaces off unless the recipe needs them. Unprivileged BPF, perf and ptrace are restricted. | `ci/audit.py` module allow-list (build), invariant (eval) |
+| An unprivileged test user | `ci` has uid and gid 1000, no groups, a locked password and no login. Steps run through `setpriv --no-new-privs` with an empty capability bounding set, in a cgroup with `memory.max` (guest RAM minus 384 MiB), no swap and `pids.max` 4096 that is killed after every step; the supervisor has `OOMScoreAdjust=-1000`. Only guest root can open the result disk and the marker port. | invariant (eval), fixtures |
+| A small kernel surface | The stock pinned kernel (never compiled here; KVM and netfilter are modules in it, not built in). The guest carries only 12 modules (virtio, erofs, autofs4, loop, efivarfs, and overlay, which the erofs-backed `/etc` of the perlless profile mounts with; the supervisor does not use it); the supervisor disables module loading and io_uring before any step, and turns user namespaces off unless the recipe needs them. Unprivileged BPF, perf and ptrace are restricted. | `ci/audit.py` module allow-list (build), invariant (eval) |
 
 ## Recipes and the test-count floor
 
@@ -44,16 +44,25 @@ Each recipe pins its repository by name and numeric id, the `.github/workflows`
 trees whose hosted CI it reproduces, `reviewedRunnerBlobs` (git blob ids for
 the files that decide how tests are found, run or counted) and `mustBeAbsent`
 (`conftest.py`, `setup.cfg`, `sitecustomize.py` and `usercustomize.py`, at
-the root and under `tests/`). A mismatch refuses the job before any
-candidate code runs, and the result is `action_required`. `timeoutSec`
-bounds the whole recipe; `cpuFloorUsec` lets the host tell starvation from a
-real timeout (M8; initial values, calibrated in Phase 5). A pinned runner is executed from its pinned blob, written
-into a root-owned directory, not from the checkout.
+the root and under `tests/`; the two `customize` files are only read from
+site directories, so they are listed for completeness, not as a demonstrated
+vector), and `stdlibShadowFree`: directories that discovery puts first on
+`sys.path` in the trusted runner, where no entry may shadow a module in
+`sys.stdlib_module_names` (`json.py`, `tempfile.pyc`, `unittest/`, an
+extension module) and no `__init__` may be anything but source (review
+H-B). Any mismatch refuses the job before candidate code runs, and the
+result is `action_required`. `timeoutSec` bounds the whole recipe;
+`cpuFloorUsec` lets the host tell starvation from a real timeout (M8;
+initial values, calibrated in Phase 5). A step can also execute a pinned
+file through `{runner}`, which is written from its pinned blob into a
+root-owned directory, never from the checkout; no recipe needs that now.
 
-- `hamlife-suite` runs a collection-only count with the image's trusted
-  runner, then the pinned `scripts/run-suite.sh` (`CI=1`, 4 workers). Its
-  count is the runner's own last stdout line and must equal the collected
-  count. It needs user namespaces for its bubblewrap tests.
+- `hamlife-suite` runs the image's trusted runner: a collection-only count,
+  then a serial run with `CI=1` that reports runs and skips on its pipe. It
+  does not run the repository's parallel `scripts/run-suite.sh`, which
+  hosted CI uses, so skips are counted and no repository script is the
+  runner (review M-B). Phase 5 compares the two. It needs user namespaces
+  for its bubblewrap tests.
 - `hamlights-unit` runs the image's trusted runner (collect, then run) and
   `compileall`, matching its hosted workflow. No user namespaces.
 
@@ -95,17 +104,26 @@ The design's restatement, verbatim:
 
 In this increment, the collected-count match, the skip rule and the trusted
 runner's report pipe catch accidents and naive fixtures. They do not stop a
-deliberate liar: the pipe is inherited by the test process, and a pinned
-suite runner's summary line can be overwritten by test code running as the
-same uid.
+deliberate liar: the pipe is inherited by the test process, and test code
+runs inside the runner's process. Refusing stdlib-shadowing names stops a
+checkout from replacing the runner's own modules by name, but not a test
+that patches them after import.
 
 ## Review findings this increment addresses
 
 - **B2 and H1 (supervisor side).** The input is a git bundle on a raw disk.
   The host never checks out a candidate tree. The guest clones the bundle as
   `ci` with hardened git, then guest root verifies S and T from the raw
-  commit object, with replace objects off, and prints them on the console
-  before any candidate code runs. The host side is increments 2 and 4.
+  commit object, with replace objects off (`GIT_NO_REPLACE_OBJECTS=1` and
+  `core.useReplaceRefs=false`, each sufficient alone and each tested; bundled
+  `refs/replace/*` are not imported) and shallow or grafted input refused, then writes them to the
+  marker port before any candidate code runs. The host side is increments 2
+  and 4.
+- **M-A (markers).** `HELIX-CI-BOOT`, `HELIX-CI-INPUT` and
+  `HELIX-CI-SECOND-BOOT` go only to the serial port `ttyS0`, which the
+  kernel console does not use and `ci` cannot open; step output goes to the
+  virtio console. The host must read markers from the serial port only and
+  key on the first `HELIX-CI-INPUT` line (more than one is `neutral`).
 - **B3.** Pinned runner files, runners executed from pinned blobs or from the
   image, a counting channel the candidate does not author by default, the
   collected-count match, and the restatement above.
@@ -115,9 +133,18 @@ same uid.
 - **M4 (format).** Strict typing, no floats, no duplicate keys, exact key
   sets, and an empty step list never passes. The host parser itself is
   increment 2.
-- **H7 (guest side).** Raw-only disk formats, framed input, and a
-  second-boot refusal. Explicit `image_type=raw` and ending the job on reset
-  belong to the launcher (increment 2).
+- **H7 and H-C (guest side).** Raw-only disk formats and framed input. The
+  supervisor writes an in-progress header (`HELIXRUN`) to the result disk
+  before anything else, and refuses to run on any boot that finds it or a
+  final record, so a reset or panic (`panic=-1` reboots at once instead of
+  hanging until a charged timeout) never re-runs the job. Explicit
+  `image_type=raw` and ending the job on reset belong to the launcher
+  (increment 2).
+- **M-C.** `lock_down` is tested offline (order, values, and user
+  namespaces only for a literal `true`). Whether the values took effect in a
+  booted guest is an increment 2 activation-checklist item: read
+  `/proc/sys/kernel/modules_disabled`, `io_uring_disabled` and
+  `user/max_user_namespaces` from a probe step.
 
 ## Not verified yet
 
@@ -134,8 +161,6 @@ first exercised in increment 2.
   the remaining built-in surface (for example unprivileged user namespaces
   for `hamlife-suite`). It costs a kernel compile and should be booted, so it
   belongs with the increment 2 launcher.
-- **hamLife's interpreter flags.** The pinned `run-suite.sh` starts `python3`
-  from the image's PATH, but without `-I`: its workers need the checkout on
-  `sys.path`, and the script cannot be changed here.
-- **Skips under run-suite.** The suite runner's summary line has no skip
-  count, so `tests_skipped` is null for `hamlife-suite`.
+- **Parity with hosted hamLife CI.** Hosted CI runs the parallel
+  `scripts/run-suite.sh`; Helix runs the same discovery serially under the
+  image's runner. Phase 5 Q1 must show they agree.

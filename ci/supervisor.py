@@ -10,10 +10,12 @@ Contract (ci/result-format.md, docs/helix-ci.md):
   2. Before any candidate code runs, uid `ci` clones the bundle with a
      hardened git (no system or global config, no replace objects, fsck on),
      then guest root verifies HEAD == S and the raw commit object's tree == T,
-     ignoring replace refs (H1), and prints "HELIX-CI-INPUT N S T" on the
-     console ("HELIX-CI-BOOT N" comes first).
-  3. Runner files are checked against the recipe's pinned blob ids and its
-     must-be-absent list; a mismatch refuses the job. Pinned runners are written from their blobs into a
+     ignoring replace refs (H1), and writes "HELIX-CI-INPUT N S T" to the
+     marker port ("HELIX-CI-BOOT N" comes first). The marker port is a
+     separate serial line that step output is never echoed to.
+  3. Runner files are checked against the recipe's pinned blob ids, its
+     must-be-absent list and its stdlib-shadow-free directories; a mismatch
+     refuses the job. Pinned runners are written from their blobs into a
      root-owned directory and executed from there (B3).
   4. The kernel is locked down (module loading off, io_uring off, user
      namespaces off unless the recipe needs them; M3), then each step runs as
@@ -21,8 +23,10 @@ Contract (ci/result-format.md, docs/helix-ci.md):
      afterwards. Test counts come from the trusted runner's report pipe or a
      pinned runner's last stdout line; neither is proof against dishonest
      in-process test code.
-  5. A strictly typed, length-prefixed record goes to the raw result disk
-     (M4, H7) and the unit powers the guest off.
+  5. An in-progress marker is on the result disk from the start, so a reset
+     that re-runs the boot finds it and refuses (H7). A strictly typed,
+     length-prefixed record replaces it at the end (M4) and the unit powers
+     the guest off.
 """
 
 from __future__ import annotations
@@ -38,6 +42,7 @@ import sys
 import time
 
 MAGIC = b"HELIXCI\x00"
+RUN_MAGIC = b"HELIXRUN"
 VERSION = 1
 MAX_PAYLOAD = 64 * 1024
 BLOCK = 4096
@@ -49,6 +54,9 @@ MAX_COUNT = 10**7
 OID = re.compile(r"[0-9a-f]{40}")
 RECIPE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 NONCE = re.compile(r"[0-9a-f]{32}")
+PY_FILE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\.[A-Za-z0-9_-]+)*\.(py|pyc|pyw|pyi|so|pyd)$")
+RESERVE_BYTES = 384 * 1024 * 1024
+STEP_PIDS = 4096
 SUITE_LINE = re.compile(rb"Ran (\d+) tests? in [0-9]+\.[0-9]+s OK")
 WORK = "/work"
 SRC = WORK + "/src"
@@ -498,6 +506,36 @@ def check_runner_files(src, sha, blobs, absent, env_path, runner_dir):
         os.chmod(target, 0o755 if mode == "100755" else 0o644)
 
 
+def shadows_stdlib(name, stdlib=sys.stdlib_module_names):
+    """True when an entry of that name would be imported instead of a stdlib module."""
+    if name in stdlib:  # a package directory, or a symlink or file of that name
+        return True
+    match = PY_FILE.match(name)
+    return bool(match and match.group(1) in stdlib)
+
+
+def check_stdlib_shadows(src, sha, directories, env_path):
+    """Refuse a module or package that shadows the stdlib where tests import from.
+
+    Discovery puts the top-level directory first on sys.path, so a json.py,
+    tempfile.pyc or unittest/ there would replace the stdlib module inside
+    the trusted runner's own process (review H-B).
+    """
+    for directory in directories:
+        listing = git(
+            ["ls-tree", "-z", "--name-only", sha, *([] if directory == "." else ["--", directory + "/"])],
+            src,
+            env_path,
+        )
+        for entry in filter(None, listing.split(b"\x00")):
+            name = os.path.basename(entry.decode("utf-8", "replace"))
+            if shadows_stdlib(name):
+                raise Refused(f"shadows a standard-library module: {entry.decode('utf-8', 'replace')}")
+            if name.startswith("__init__.") and name != "__init__.py":
+                # __init__.pyc or an extension module would be imported instead of the pinned source.
+                raise Refused(f"package initialiser that is not source: {entry.decode('utf-8', 'replace')}")
+
+
 # --- guest preparation and the main flow -------------------------------------
 
 
@@ -520,25 +558,67 @@ def prepare_work(entry, tmpfs_size):
     os.makedirs(RUNNER, mode=0o755, exist_ok=True)
 
 
-def lock_down(recipe):
+def lock_down(recipe, sysctl=_sysctl):
     """Kernel surface for uid `ci` (review M3): set once, before any step."""
-    _sysctl("kernel.io_uring_disabled", 2)
-    _sysctl("kernel.unprivileged_bpf_disabled", 1)
+    sysctl("kernel.io_uring_disabled", 2)
+    sysctl("kernel.unprivileged_bpf_disabled", 1)
+    sysctl("kernel.kptr_restrict", 2)
+    sysctl("kernel.dmesg_restrict", 1)
     if recipe["userNamespaces"] is not True:
-        _sysctl("user.max_user_namespaces", 0)
-    _sysctl("kernel.modules_disabled", 1)  # last: irreversible until reboot
+        sysctl("user.max_user_namespaces", 0)
+    sysctl("kernel.modules_disabled", 1)  # last: irreversible until reboot
 
 
-def step_cgroup():
-    """Move this process into a leaf of the delegated cgroup; return a step leaf."""
-    with open("/proc/self/cgroup") as handle:
-        relative = handle.read().strip().split("::", 1)[1]
-    own = "/sys/fs/cgroup" + relative
+def _write(path, value):
+    with open(path, "w") as handle:
+        handle.write(value)
+
+
+def step_cgroup(own=None, meminfo="/proc/meminfo"):
+    """Move this process into a leaf of its delegated cgroup; return a bounded step leaf.
+
+    The step leaf gets memory.max (guest RAM minus a reserve for the
+    supervisor and kernel), no swap and pids.max, so a step cannot starve the
+    supervisor of the memory it needs to write the result.
+    """
+    if own is None:
+        with open("/proc/self/cgroup") as handle:
+            own = "/sys/fs/cgroup" + handle.read().strip().split("::", 1)[1]
     for leaf in ("supervisor", "step"):
         os.makedirs(os.path.join(own, leaf), exist_ok=True)
-    with open(os.path.join(own, "supervisor", "cgroup.procs"), "w") as handle:
-        handle.write("0")
-    return os.path.join(own, "step")
+    _write(os.path.join(own, "supervisor", "cgroup.procs"), "0")
+    _write(os.path.join(own, "cgroup.subtree_control"), "+memory +pids")
+    with open(meminfo) as handle:
+        total_kib = int(re.search(r"^MemTotal:\s+(\d+) kB", handle.read(), re.M).group(1))
+    step = os.path.join(own, "step")
+    _write(os.path.join(step, "memory.max"), str(max(256 << 20, total_kib * 1024 - RESERVE_BYTES)))
+    _write(os.path.join(step, "memory.swap.max"), "0")
+    _write(os.path.join(step, "pids.max"), str(STEP_PIDS))
+    return step
+
+
+def claim_result_device(path):
+    """Refuse a second boot; otherwise mark the job as in progress (review H-C)."""
+    with open(path, "rb") as handle:
+        if handle.read(8) in (MAGIC, RUN_MAGIC):
+            return False
+    descriptor = os.open(path, os.O_WRONLY)
+    try:
+        os.write(descriptor, RUN_MAGIC + b"\x00" * (BLOCK - len(RUN_MAGIC)))
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    return True
+
+
+def marker_writer(path):
+    """Trusted markers go only to the marker port, never mixed with step output."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_NOCTTY | os.O_APPEND)
+
+    def write(line):
+        os.write(descriptor, (line + "\n").encode("ascii"))
+
+    return write
 
 
 def _which(command):
@@ -552,13 +632,13 @@ def _which(command):
 def main():
     import pwd
 
-    recipes_file, input_device, result_device = sys.argv[1:4]
+    recipes_file, input_device, result_device, marker_port = sys.argv[1:5]
     user, tmpfs_size = "ci", os.environ.get("HELIX_CI_WORK_SIZE", "1536m")
-    with open(result_device, "rb") as handle:
-        if handle.read(8) == MAGIC:
-            # A reset re-ran the boot (review H7): never run or write twice.
-            print("HELIX-CI-SECOND-BOOT", flush=True)
-            return 1
+    marker = marker_writer(marker_port)
+    if not claim_result_device(result_device):
+        # A reset re-ran the boot (review H7, H-C): never run or write twice.
+        marker("HELIX-CI-SECOND-BOOT")
+        return 1
     record = {
         "fault": None,
         "log_tail": "",
@@ -572,7 +652,7 @@ def main():
     try:
         with open("/proc/cmdline") as handle:
             name, nonce, sha, tree = parse_cmdline(handle.read())
-        print(f"HELIX-CI-BOOT {nonce}", flush=True)
+        marker(f"HELIX-CI-BOOT {nonce}")
         with open(recipes_file) as handle:
             recipe = json.load(handle)[name]
         entry = pwd.getpwnam(user)
@@ -612,10 +692,11 @@ def main():
         if any(step["exit"] != 0 or step["timed_out"] for step in cloned["steps"]):
             raise RuntimeError("the input bundle could not be cloned and checked out")
         verify_input(SRC, sha, tree, supervisor_path)
-        print(f"HELIX-CI-INPUT {nonce} {sha} {tree}", flush=True)
+        marker(f"HELIX-CI-INPUT {nonce} {sha} {tree}")
         check_runner_files(
             SRC, sha, recipe["reviewedRunnerBlobs"], recipe["mustBeAbsent"], supervisor_path, RUNNER
         )
+        check_stdlib_shadows(SRC, sha, recipe["stdlibShadowFree"], supervisor_path)
         lock_down(recipe)
         record = run_recipe(recipe, wrap, dict(base_env, PATH=recipe["path"]), SRC, RUNNER, cgroup, echo)
     except Refused as refusal:

@@ -6,8 +6,13 @@
 #   reviewedRunnerBlobs     path -> git blob id for every candidate file that
 #                           decides how tests are found, run or counted
 #   mustBeAbsent            paths that would change discovery or interpreter
-#                           start-up; either kind of mismatch refuses the job
-#                           before any candidate code runs (action_required, B3)
+#                           start-up
+#   stdlibShadowFree        directories that end up first on sys.path in the
+#                           trusted runner: no entry there may shadow a
+#                           standard-library module (json.py, tempfile.pyc,
+#                           unittest/ ...) and no __init__ may be anything but
+#                           source. Any mismatch refuses the job before
+#                           candidate code runs (action_required; B3, H-B)
 #   toolchain               packages baked into the image; the guest fetches nothing
 #   userNamespaces          whether steps may create user namespaces (M3)
 #   minTests                the declared test-count floor
@@ -18,13 +23,12 @@
 #   steps                   argv lists run as uid `ci` in the verified checkout
 #
 # argv placeholders the supervisor substitutes: {runner} is a root-owned
-# directory holding the pinned runner files, written from their pinned blobs,
-# so a step executes the reviewed bytes even if the checkout differs or a test
-# rewrites them mid-run.
+# directory holding the pinned blobs, so a step that executes a pinned file
+# runs the reviewed bytes even if a test rewrites the checkout mid-run.
 #
 # A step's `count` says where its test count comes from: "channel" (the
-# trusted image runner's report on fd 3) or "stdout" (the last stdout line of
-# a pinned runner). The floor and the counts are accident detectors, not a
+# trusted image runner's report pipe, which includes skips) or "stdout" (the
+# last stdout line of a pinned runner, which does not). The floor and the counts are accident detectors, not a
 # security control: in-process test code can still lie (docs/helix-ci.md).
 { pkgs }:
 let
@@ -55,8 +59,10 @@ let
     pkgs.procps
     pkgs.util-linux
   ];
-  # Files that change test discovery or interpreter start-up for every test
-  # process, at the root and under tests/.
+  # Files that change test discovery for every test process, at the root and
+  # under tests/. (sitecustomize and usercustomize are only read from the
+  # site directories, not the checkout; they are listed because it costs
+  # nothing. The real start-up vector is stdlib shadowing: stdlibShadowFree.)
   absentDiscoveryFiles =
     lib.concatMap
       (name: [
@@ -73,14 +79,20 @@ let
     hamlife-suite = {
       repo = "tristanmcmahon/hamLife";
       repoId = 1495388375;
-      # hamLife origin/main 6622bf67: `.github/workflows` runs scripts/run-suite.sh.
       reviewedWorkflowsTrees = [ "40ec534f29e2a3e6a88d7b8774806e14595b154f" ];
+      # The suite runs under the image's runner, not the repository's own
+      # parallel script, so skips are counted and nothing in scripts/ executes
+      # as the runner. tests/__init__.py runs in the runner's process, so it
+      # is pinned.
       reviewedRunnerBlobs = {
-        "scripts/run-suite.sh" = "c08e3f1d93246c6dfffca1bfb8b68351ce0d9f07";
         "tests/__init__.py" = "0e84b34545aa63b44eddc3b910bd766d77e82f48";
         "pyproject.toml" = "b20e2ad72b2133cd0ef8a544ab280c2bb57ab2e8";
       };
       mustBeAbsent = absentDiscoveryFiles;
+      stdlibShadowFree = [
+        "."
+        "tests"
+      ];
       toolchain = base ++ [
         python
         pkgs.gitMinimal
@@ -129,20 +141,15 @@ let
           count = "channel";
         }
         {
-          # The pinned blob of scripts/run-suite.sh, not the checkout's copy.
+          # Serial, like hosted CI before the parallel runner; reports skips.
           name = "suite";
-          argv = [
-            "${pkgs.bashNonInteractive}/bin/bash"
-            "{runner}/scripts/run-suite.sh"
+          argv = runTrusted "run" [
+            "tests"
             "."
           ];
-          env = {
-            CI = "1";
-            HAM_SUITE_JOBS = "4";
-            HAM_SUITE_PROGRESS = "0";
-          };
+          env.CI = "1";
           timeoutSec = 1080;
-          count = "stdout";
+          count = "channel";
         }
       ];
     };
@@ -155,6 +162,9 @@ let
       # one appearing would run code in every test process: it must stay absent.
       reviewedRunnerBlobs = { };
       mustBeAbsent = absentDiscoveryFiles ++ [ "tests/__init__.py" ];
+      # Discovery runs with tests/ as the top level, so tests/ is first on
+      # sys.path (this also refuses tests/__init__.pyc and friends).
+      stdlibShadowFree = [ "tests" ];
       toolchain = base ++ [ python ];
       userNamespaces = false;
       # Hosted main ran 61 tests on 2026-12-21.
@@ -203,6 +213,7 @@ let
           reviewedWorkflowsTrees
           reviewedRunnerBlobs
           mustBeAbsent
+          stdlibShadowFree
           userNamespaces
           minTests
           timeoutSec

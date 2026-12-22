@@ -16,7 +16,15 @@ helix_ci.tree=<T>        40 lowercase hex: S's tree, from the raw commit object 
 ```
 
 A missing, repeated or malformed value is a supervisor fault. The supervisor
-prints `HELIX-CI-BOOT <N>` on the console as soon as it has parsed them.
+writes `HELIX-CI-BOOT <N>` to the marker port as soon as it has parsed them.
+
+## Ports
+
+- `hvc0` (virtio console): kernel, boot and step output. Untrusted text.
+- `ttyS0` (serial): only the supervisor's markers, one per line:
+  `HELIX-CI-BOOT <N>`, `HELIX-CI-INPUT <N> <S> <T>`, `HELIX-CI-SECOND-BOOT`.
+  The kernel console does not use it, no getty runs on it and `ci` cannot
+  open it. The host keys on the first occurrence of each marker.
 
 ## Input disk (`vdb`, read-only)
 
@@ -42,11 +50,11 @@ Guest root then checks, before any candidate code runs:
 - `S^{commit}` and `HEAD` both resolve to S;
 - the first line of the raw commit object S is `tree T`.
 
-On success it prints `HELIX-CI-INPUT <N> <S> <T>` on the console. The verdict
+On success it writes `HELIX-CI-INPUT <N> <S> <T>` to the marker port. The verdict
 requires exactly one such line, matching the host's N, S and T (review H1).
 Any failure is a `fault`. The recipe's pinned runner blobs and must-be-absent
-paths are then checked from the verified commit object (`git ls-tree`); a
-mismatch is a `refusal`.
+paths, and the stdlib-shadow-free directories, are then checked from the
+verified commit object (`git ls-tree`); a mismatch is a `refusal`.
 
 ## Result disk (`vdc`, read-write, all zeros at launch)
 
@@ -58,9 +66,14 @@ offset 16  N bytes   ASCII JSON (non-ASCII escaped), sorted keys, no spaces
 then       zeros up to the next 4096-byte boundary
 ```
 
-If the disk already starts with the magic at boot, a reset re-ran the guest:
-the supervisor prints `HELIX-CI-SECOND-BOOT` and powers off without running
-or writing anything. The host should also end the job on any reset (H7).
+Before doing anything else, the supervisor writes an in-progress block: the
+8 bytes `HELIXRUN` followed by zeros to 4096 bytes. The final record
+replaces it. If the disk starts with `HELIXRUN` or the record magic at boot,
+a reset or panic re-ran the guest: the supervisor writes
+`HELIX-CI-SECOND-BOOT` to the marker port and powers off without running or
+writing anything (H7, H-C). A disk still holding `HELIXRUN` when the VM
+exits means the job never finished: `neutral`. The host should also end the
+job on any reset.
 
 ### Payload
 
