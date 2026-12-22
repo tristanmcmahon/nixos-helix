@@ -76,6 +76,8 @@ assert builtins.elem "helix-git-credential-repair" packageNames;
 assert builtins.elem "gh" packageNames;
 assert !(builtins.elem "zen-browser" packageNames);
 assert builtins.elem "claude-code" packageNames;
+# hamYak is declared from the reviewed vendored snapshot (owner decision 7).
+assert builtins.elem "hamYak-desktop" packageNames;
 assert builtins.elem "claude-agent-acp" packageNames;
 assert builtins.elem "helix-zed-agent-setup" packageNames;
 # `zed` must open the editor, not another package's `zed` CLI.

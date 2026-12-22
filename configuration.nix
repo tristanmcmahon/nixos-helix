@@ -103,6 +103,14 @@ in
         timer.enable = true;
         bloodborne.enable = true;
       };
+      # The unattended compile service (services/hamcomp-compile.nix; owner
+      # decision 4, and "turn on the compile timer" of 2026-12-22). The owner's
+      # attended first run comes before the timer: enable it only after that
+      # run, with `timer.enable = true`.
+      compile = {
+        enable = true;
+        timer.enable = false;
+      };
     };
 
     # Helix is the first client of the Pi-hole on infernalnexus. This is a

@@ -12,11 +12,13 @@ import re
 import tomllib
 from pathlib import Path
 
-from .manifest import ManifestError, parse as parse_manifest
+from .manifest import ControllerProfile, ManifestError, parse as parse_manifest
 from .evidence import EvidenceError, tree_digest
 from .publish import GAME, PublishError, read_pointer, version_digest, version_modes
 
-ENTRYPOINTS = {"sm64ex": "sm64.us.f3dex2e"}
+# The game definitions that ship beside these modules (the reviewed release's
+# manifests/). resolve() reads a game's [runtime] from here unless told otherwise.
+PACKAGED_MANIFESTS = Path(__file__).resolve().parent.parent / "manifests"
 
 
 class LaunchError(RuntimeError):
@@ -37,6 +39,7 @@ class RuntimeSpec:
     args: tuple[str, ...]
     env: tuple[tuple[str, str], ...]
     rom_target: str | None
+    controller: ControllerProfile | None = None
 
 
 def manifest_for(game: str, manifests_dir: Path | None):
@@ -63,7 +66,7 @@ def spec_for(game: str, manifests_dir: Path | None) -> RuntimeSpec | None:
     if manifest.entrypoint is None:
         return None
     return RuntimeSpec(manifest.entrypoint, manifest.run_args, manifest.run_env,
-                       manifest.rom_target)
+                       manifest.rom_target, manifest.controller)
 
 
 def _fill(text: str, values: dict[str, str]) -> str:
@@ -101,6 +104,10 @@ def build_command(spec: RuntimeSpec, tree: Path, save_dir: Path, data_dir: Path,
             values["rom"] = str((rom_dir / spec.rom_target).absolute())
             values["romdir"] = str(rom_dir.absolute())
     env = {"HOME": values["saves"], "XDG_DATA_HOME": values["saves"]}
+    if spec.controller is not None:
+        env["SDL_JOYSTICK_HIDAPI_PS5"] = "1"
+        env["SDL_JOYSTICK_HIDAPI_PS5_RUMBLE"] = "1" if spec.controller.rumble else "0"
+        env["SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD"] = "0"
     env.update({k: _fill(v, values) for k, v in spec.env})
     exe = tree / spec.entrypoint
     argv = (str(exe.absolute()), *(_fill(a, values) for a in spec.args))
@@ -109,10 +116,18 @@ def build_command(spec: RuntimeSpec, tree: Path, save_dir: Path, data_dir: Path,
 
 def resolve(library: Path, saves: Path, game: str,
             manifests_dir: Path | None = None, rom_dir: Path | None = None) -> Launch:
+    """Launch facts for the published version, from the game's [runtime] definition.
+
+    ``manifests_dir`` defaults to PACKAGED_MANIFESTS; a definition there with
+    no [runtime] falls back to the packaged one (so a bare manifest beside the
+    packaged sm64ex definition never changes how it launches).
+    """
     if not GAME.fullmatch(game):
         raise LaunchError("unknown game")
-    spec = spec_for(game, manifests_dir)
-    if spec is None and game not in ENTRYPOINTS:
+    spec = spec_for(game, PACKAGED_MANIFESTS if manifests_dir is None else manifests_dir)
+    if spec is None and manifests_dir is not None:
+        spec = spec_for(game, PACKAGED_MANIFESTS)
+    if spec is None:
         raise LaunchError("unknown game")
     try:
         pointer = read_pointer(library / game)
@@ -127,7 +142,7 @@ def resolve(library: Path, saves: Path, game: str,
             raise LaunchError("installed version failed digest verification")
     except (EvidenceError, OSError) as exc:
         raise LaunchError(f"installed version unreadable: {exc}") from exc
-    exe = tree / (spec.entrypoint if spec else ENTRYPOINTS[game])
+    exe = tree / spec.entrypoint
     if not exe.is_file():
         raise LaunchError("entrypoint missing")
     # Executability is not required here: the NAS cannot carry the bit. Running
@@ -136,13 +151,11 @@ def resolve(library: Path, saves: Path, game: str,
     if saves.is_symlink() or not saves.is_dir():
         raise LaunchError("saves directory unavailable; refusing to create or fall back")
     save_dir.mkdir(exist_ok=True)
-    if spec is not None:
-        data_dir = data_dir_for(saves, game)
-        argv, env, cwd = build_command(spec, tree, save_dir, data_dir, rom_dir)
-        return Launch(argv=argv, env=env, cwd=cwd, version=pointer["version"])
-    return Launch(argv=(str(exe), "--savepath", str(save_dir)),
-                  env={"HOME": str(save_dir), "XDG_DATA_HOME": str(save_dir)},
-                  cwd=tree, version=pointer["version"])
+    # Resolution creates the data directory only for a definition that uses it.
+    uses_data = any("{data}" in text for text in (*spec.args, *(v for _, v in spec.env)))
+    data_dir = data_dir_for(saves, game) if uses_data else saves.parent / "data" / game
+    argv, env, cwd = build_command(spec, tree, save_dir, data_dir, rom_dir)
+    return Launch(argv=argv, env=env, cwd=cwd, version=pointer["version"])
 
 
 def stage_for_run(version_dir: Path, cache: Path) -> Path:

@@ -136,10 +136,18 @@ def cmd_build(paths: Paths, args) -> int:
             return 2
         storage_check(paths)
         mount = "PASS"
-    env = pipeline.toolchain_env(args.nix_file)
-    build = pipeline.build(SM64EX, source=args.source, rom=args.rom, scratch=args.scratch,
-                           env=env, bwrap=bwrap, python=os.path.realpath(python),
-                           mount_preflight=mount)
+    from . import worklock
+    # The workspace work lock: compile-pending's start-of-run sweep must never
+    # remove this build's scratch.
+    with worklock.held(paths.workspace if paths.production else args.scratch.resolve().parent) as held:
+        if held is False:
+            print("error: a compile-pending run is building; try again when it has finished",
+                  file=sys.stderr)
+            return 1
+        env = pipeline.toolchain_env(args.nix_file)
+        build = pipeline.build(SM64EX, source=args.source, rom=args.rom, scratch=args.scratch,
+                               env=env, bwrap=bwrap, python=os.path.realpath(python),
+                               mount_preflight=mount)
     print(json.dumps(build.record, indent=1, sort_keys=True))
     return 0 if build.record["checks"]["build"] == "PASS" else 1
 
@@ -152,7 +160,15 @@ def cmd_game(paths: Paths, args) -> int:
     try:
         if args.command == "install":
             import json
-            print(json.dumps(game.install(paths, args.game, rom=args.rom), indent=1, sort_keys=True))
+            from . import worklock
+            # The same lock as compile-pending: its start-of-run sweep must never
+            # remove a concurrent attended install's scratch or stage.
+            with worklock.held(paths.workspace) as held:
+                if held is False:
+                    print("error: a compile-pending run is building; try again when it has "
+                          "finished (or stop it: systemctl stop hamcomp-compile)", file=sys.stderr)
+                    return 1
+                print(json.dumps(game.install(paths, args.game, rom=args.rom), indent=1, sort_keys=True))
         elif args.command == "play":
             game.play(paths, args.game, dry_run=args.dry_run)
         elif args.command == "accept":
@@ -290,6 +306,16 @@ def cmd_production(paths: Paths, args) -> int:
     return 0
 
 
+def cmd_compile_pending(paths: Paths, args) -> int:
+    """Unattended build, verify, stage and smoke of pending definitions; never publishes."""
+    from . import compile_pending as compile_mod
+    if args.max_games < 1 or args.max_seconds <= 0:
+        print("error: --max-games and --max-seconds must be positive", file=sys.stderr)
+        return 2
+    return compile_mod.run(paths, max_games=args.max_games, max_seconds=args.max_seconds,
+                           dry_run=args.dry_run)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hamcomp", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -330,6 +356,14 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--dry-run", action="store_true", help="verify and print the command only")
         if name == "accept":
             sp.add_argument("--approver", required=True, help="your name; recorded in the evidence")
+    pending = sub.add_parser("compile-pending",
+                             help="unattended: build, verify, stage and smoke definitions not yet "
+                                  "built, while the gaming arbiter is idle; never publishes")
+    pending.add_argument("--max-games", type=int, default=1, help="games attempted per run (default 1)")
+    pending.add_argument("--max-seconds", type=float, default=3 * 3600,
+                         help="wall-clock budget for the run (default 3 h)")
+    pending.add_argument("--dry-run", action="store_true",
+                         help="show what is pending and why others are skipped; change nothing")
     crawl = sub.add_parser("crawl", help="propose candidates from a discovery source")
     crawl.add_argument("source", choices=["github", "list"])
     crawl.add_argument("--topic", action="append", help="GitHub topic (repeatable)")
@@ -354,7 +388,8 @@ def main(argv: list[str] | None = None, paths: Paths | None = None) -> int:
                    "candidates": cmd_candidates, "crawl": cmd_crawl,
                    "storage-check": cmd_storage_check, "build": cmd_build,
                    "install": cmd_game, "play": cmd_game, "accept": cmd_game,
-                   "progress": cmd_progress, "production": cmd_production, "inventory": cmd_inventory}[args.command]
+                   "progress": cmd_progress, "production": cmd_production, "inventory": cmd_inventory,
+                   "compile-pending": cmd_compile_pending}[args.command]
         if args.command in {"status", "candidates", "crawl", "inventory"}:
             with checked_state(paths, roms=args.command in {"status", "inventory"}) as checked:
                 return handler(checked, args)

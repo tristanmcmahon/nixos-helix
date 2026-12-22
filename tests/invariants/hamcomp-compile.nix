@@ -5,6 +5,7 @@ let
   # prerequisites forced; `command` stands in for the vendored snapshot.
   withCompile =
     {
+      enable ? true,
       resources ? true,
       workspace ? true,
       command ? true,
@@ -17,8 +18,8 @@ let
           helix = {
             hamcomp = {
               compile = {
-                enable = true;
-                timer.enable = true;
+                enable = lib.mkForce enable;
+                timer.enable = lib.mkForce true;
                 commandAvailable = lib.mkForce command;
               };
               workspace.enable = lib.mkForce workspace;
@@ -28,6 +29,7 @@ let
         };
     }).config;
   enabled = withCompile { };
+  disabled = withCompile { enable = false; };
   # Messages of the compile module's assertions that do not hold.
   refused =
     cfg:
@@ -41,10 +43,19 @@ let
   unit = service.serviceConfig;
   timer = enabled.systemd.timers.hamcomp-compile.timerConfig;
 in
-# Off unless the owner enables it (charter hamComp/C11).
-assert !config.helix.hamcomp.compile.enable;
-assert !(builtins.hasAttr "hamcomp-compile" config.systemd.services);
+# The owner enabled the service (charter hamComp/C11; "turn on the compile
+# timer", 2026-12-22) but not yet the timer: the attended first run comes first.
+assert config.helix.hamcomp.compile.enable;
+assert builtins.hasAttr "hamcomp-compile" config.systemd.services;
+assert !config.helix.hamcomp.compile.timer.enable;
 assert !(builtins.hasAttr "hamcomp-compile" config.systemd.timers);
+# Production satisfies every prerequisite: the arbiter, the workspace and the
+# vendored command, so none of the module's assertions refuses.
+assert config.helix.resources.enable && config.helix.hamcomp.workspace.enable;
+assert config.helix.hamcomp.compile.commandAvailable;
+assert refused config == [ ];
+assert lib.hasSuffix " --compile"
+  config.systemd.services.helix-resource-arbiter.serviceConfig.ExecStart;
 # Only under the gaming arbiter: a root admission check and the inhibitor path
 # gate every start; enabling without the arbiter does not evaluate.
 assert lib.hasPrefix "+" unit.ExecCondition;
@@ -62,15 +73,17 @@ assert names "workspace" (refusedFor {
 assert names "compile-pending" (refusedFor {
   command = false;
 });
-# The vendored snapshot decides the default (today it lacks the command).
+# The vendored snapshot decides the default.
 assert
   config.helix.hamcomp.compile.commandAvailable
   == lib.hasInfix ''"compile-pending"'' (builtins.readFile ../../vendor/hamcomp/hamcomp/cli.py);
-# Strict pause: with the unit enabled the arbiter stops it when a game starts.
+# Strict pause: with the unit enabled the arbiter stops it when a game starts;
+# disabled, the arbiter leaves it alone and nothing is installed.
 assert lib.hasSuffix " --compile"
   enabled.systemd.services.helix-resource-arbiter.serviceConfig.ExecStart;
 assert
-  !(lib.hasInfix "--compile" config.systemd.services.helix-resource-arbiter.serviceConfig.ExecStart);
+  !(lib.hasInfix "--compile" disabled.systemd.services.helix-resource-arbiter.serviceConfig.ExecStart);
+assert !(builtins.hasAttr "hamcomp-compile" disabled.systemd.services);
 # The command builds and never publishes; deferral (exit 2) is not a failure.
 assert lib.hasInfix "/bin/hamcomp compile-pending --max-games 1 --max-seconds 10800" unit.ExecStart;
 assert !(lib.hasInfix "accept" unit.ExecStart);

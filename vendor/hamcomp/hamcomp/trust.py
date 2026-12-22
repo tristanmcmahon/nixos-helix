@@ -21,6 +21,12 @@ def trust_dir(env=None) -> Path:
     return Path(env.get("HAMCOMP_TRUST", Path(env.get("HOME", "~")).expanduser() / ".local/share/hamcomp-trust"))
 
 
+def wanted_policy(recipes: dict[str, str]) -> dict:
+    """The exact policy document ``init`` writes, and accepts unchanged, for these recipes."""
+    return {"version": POLICY_VERSION, "evaluator": EVALUATOR, "recipes": recipes,
+            "max_age_seconds": 86400}
+
+
 def init(directory: Path, recipes: dict[str, str]) -> tuple[Path, Path]:
     directory.mkdir(parents=True, exist_ok=True)
     os.chmod(directory, 0o700)
@@ -29,8 +35,7 @@ def init(directory: Path, recipes: dict[str, str]) -> tuple[Path, Path]:
         fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as stream:
             stream.write(os.urandom(32))
-    wanted = {"version": POLICY_VERSION, "evaluator": EVALUATOR, "recipes": recipes,
-              "max_age_seconds": 86400}
+    wanted = wanted_policy(recipes)
     if policy.exists():
         if json.loads(policy.read_text()) != wanted:
             raise VerifierError("policy exists and differs; review and replace it deliberately")

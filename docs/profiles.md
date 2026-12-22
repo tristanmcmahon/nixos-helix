@@ -20,7 +20,8 @@ gaming, and inference software.
 ### Workstation
 
 `profiles/workstation.nix` imports daily interactive tools, hardware diagnostic
-clients, and desktop media clients. Font policy is owned once by
+clients, and desktop media clients, including hamYak, the messaging workspace,
+built from the reviewed snapshot in `vendor/hamyak`. Font policy is owned once by
 `desktop/fonts.nix`. The profile contains no compiler toolchain or code
 publishing tools.
 

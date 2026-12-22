@@ -47,8 +47,9 @@ failure while the local server is stopped; transparent queuing is not provided.
 
 Status: helix-resources status (idle, draining, gaming, restoring, error).
 
-hamComp's unattended compile (`helix.hamcomp.compile`, off by default): with it
-enabled the daemon runs with `--compile`, queues a stop of
+hamComp's unattended compile (`helix.hamcomp.compile`, off by default; Helix
+enables the service, and the timer only after the owner's attended first run):
+with it enabled the daemon runs with `--compile`, queues a stop of
 `hamcomp-compile.service` (without waiting; its SIGTERM is immediate) as soon as
 gaming is detected, and ignores processes inside that unit's cgroup when it looks
 for games, so the headless smoke of a game the compile just built can never look

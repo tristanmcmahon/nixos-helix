@@ -28,7 +28,7 @@
   },
   "hamcomp": {
     "repository": "tristanmcmahon/hamComp",
-    "commit": "59a0637e98ff20d5a64a2dc73a467a3ad8c1127c",
+    "commit": "cd886eae16c799f91175d206c20fa65ad048f459",
     "paths": [
       "bin/hamcomp",
       "hamcomp",
@@ -43,6 +43,17 @@
       "pyproject.toml",
       "README.md",
       "hambay",
+      "tests"
+    ]
+  },
+  "hamyak": {
+    "repository": "tristanmcmahon/hamYak",
+    "commit": "07f7afdd21e54d63859ef29e4f4fd82a91390b29",
+    "paths": [
+      "README.md",
+      "desktop",
+      "docs/desktop-feasibility.md",
+      "scripts/native-host.py",
       "tests"
     ]
   }

@@ -111,6 +111,8 @@ def load_state(directory: Path) -> dict:
             or not isinstance(data.get("candidates"), dict)
             or len(data["candidates"]) > MAX_CANDIDATES):
         raise WorkerError("invalid worker state")
+    if "capacity" in data and not isinstance(data["capacity"], dict):
+        raise WorkerError("invalid worker state")
     for key, entry in data["candidates"].items():
         if (not REPO.fullmatch(key) or not isinstance(entry, dict)
                 or not isinstance(entry.get("repo"), str)
@@ -165,6 +167,44 @@ def ensure_metadata(item: dict, fetch) -> None:
             item["stars"] = meta["stargazers_count"]
 
 
+MAX_SKIPPED_REPOS = 50
+EVICTABLE_KINDS = research.KINDS - research.PLAYABLE - {"unknown"}
+
+
+def _make_room(entries: dict):
+    """Remove ONE clearly useless entry and return its key, or None.
+
+    Only entries with a researched, non-playable, non-unknown kind (tool, library,
+    research, unrelated) are ever eligible; missing or unknown research is never
+    evicted, whatever its provenance. Among eligible entries, provenance verdict
+    'suspect' goes first, then the oldest `seen`, ties by repo name."""
+    def eligible(v):
+        found = v.get("research")
+        return isinstance(found, dict) and found.get("kind") in EVICTABLE_KINDS
+
+    def suspect(v):
+        prov = v.get("provenance")
+        return isinstance(prov, dict) and prov.get("verdict") == "suspect"
+
+    pool = [(k, v) for k, v in entries.items() if isinstance(v, dict) and eligible(v)]
+    if not pool:
+        return None
+    key, _ = min(pool, key=lambda kv: (not suspect(kv[1]), str(kv[1].get("seen", "")),
+                                       str(kv[1].get("repo", kv[0])).lower(), kv[0]))
+    del entries[key]
+    return key
+
+
+def _capacity(state: dict) -> dict:
+    cap = state.setdefault("capacity", {})
+    for name in ("skipped", "evicted"):
+        if not isinstance(cap.get(name), int):
+            cap[name] = 0
+    if not isinstance(cap.get("skipped_repos"), list):
+        cap["skipped_repos"] = []
+    return cap
+
+
 def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, deep_researcher=None,
          reviewer=None, now=None) -> dict:
     """One bounded tick. Injected fetch/adviser are for offline fixture tests."""
@@ -181,7 +221,12 @@ def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, 
         key = item.repo.lower()
         note = item.note[:1000]
         if key not in entries and len(entries) >= MAX_CANDIDATES:
-            continue
+            cap = _capacity(state)
+            if _make_room(entries) is None:
+                cap["skipped"] += 1
+                cap["skipped_repos"] = (cap["skipped_repos"] + [item.repo])[-MAX_SKIPPED_REPOS:]
+                continue
+            cap["evicted"] += 1
         existing = entries.get(key, {})
         if existing.get("note") != note:
             existing.pop("advice", None)
