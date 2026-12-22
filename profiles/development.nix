@@ -30,7 +30,7 @@ let
   # together. The move is decided from the whole cgroup path
   # (scripts/helix-claude-placement.sh): any scope under app.slice, including
   # scopes a terminal nests (Konsole's tab(N).scope), and login session-*.scope
-  # move. A session started by a user service (the hamLife pilot) stays under
+  # move. A session started by a user service (an agent pilot) stays under
   # that service's own stop and limits, and a deliberate `systemd-run --scope`
   # containment (run-*.scope, at any depth) is never escaped. A `claude` run
   # from inside a session is already under claude.slice and is left alone.

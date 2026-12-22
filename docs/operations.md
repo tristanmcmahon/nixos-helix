@@ -90,7 +90,7 @@ and 11):
   its memory pressure rises over 60%, and after 30 s systemd-oomd kills the
   whole session scope. The launcher decides from the whole cgroup path, so a
   terminal's nested scope (a Konsole tab, `…/app-org.kde.konsole-N.scope/tab(N).scope`)
-  moves too. Sessions started by a user service (the hamLife pilot, Zed) or
+  moves too. Sessions started by a user service (an agent pilot, Zed) or
   inside a deliberate `systemd-run --scope` stay where they are. If the user
   service manager cannot be reached, `claude` starts in place without the
   ceiling and says so on stderr. To see where the newest session runs (the
@@ -131,7 +131,7 @@ Git commands.
 
 Unattended Helix units raise a critical desktop notification when they fail:
 the nightly Restic backup and weekly Nix GC and store optimisation. NAS-internal
-hamology backups and their recovery watchdog now run on infernalnexus itself;
+backups and their recovery watchdog now run on infernalnexus itself;
 they are not Helix systemd units and cannot trigger Helix's old backup alerts.
 `services/failure-alerts.nix` attaches `OnFailure=helix-failure-alert@%n` to
 every unit in `helix.failureAlerts.units` or `userUnits`; each feature

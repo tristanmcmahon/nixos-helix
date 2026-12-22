@@ -2,10 +2,10 @@
 
 A deliberately small Plasma 6 panel plasmoid for Helix.
 
-It consumes the existing read-only hamFence health feed at
+It consumes the existing read-only service-health feed at
 `https://home.alienrobot.org/api/services`. The widget does not probe services,
-run a daemon, keep history, or talk to application APIs. hamFence remains the
-health authority.
+run a daemon, keep history, or talk to application APIs. That feed remains
+the health authority.
 
 ## Panel model
 
@@ -16,12 +16,12 @@ Four aggregate pips:
 - **GET** — SABnzbd, Deluge
 - **SYS** — Netdata, Pi-hole, DSM
 
-Whisparr and LazyLibrarian (books) were retired by owner direction on 2026-12-22;
-hamFence no longer reports them, so they have no rows here.
+Two services were retired by owner direction on 2026-12-22;
+the feed no longer reports them, so they have no rows here.
 
 Green means every service in the group is reachable, amber means partial
 degradation, red means every known service in the group is down, and grey means
-the hamFence feed itself is unavailable or the group state is unknown.
+the health feed itself is unavailable or the group state is unknown.
 
 Click a panel pip to open that group. Click an individual service row to open its
 existing private web interface.

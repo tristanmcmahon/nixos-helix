@@ -16,7 +16,7 @@ Qualification binds baseline/current/booted/selected closure, candidate SHA/tree
 
 ## Protected baseline
 
-Preserve modular non-flake NixOS, no Home Manager, generated hardware evidence, stateVersion 26.05. Preserve gen82 permanent profile generation 2, exact closure /nix/store/ln8f9sbkx7hc5wxlbp69waz73173sgfg-nixos-system-helix-26.05.12400.da6dc0e7b260, EFI entry and GC root; retain gen75 and staged gen82 protections. Gen75 contains retired NAS timer and is not equivalent unattended fallback. Helix owns host and local Restic; hamology NAS lifecycle/backups, hamFence NAS network/TLS, hamKeyDist identities, hamSteam library policy, hamCade arcade policy. Do not touch local greeter work. No Phase 0 deployment, reboot, GC, privileged configuration, branch settings or migration.
+Preserve modular non-flake NixOS, no Home Manager, generated hardware evidence, stateVersion 26.05. Preserve gen82 permanent profile generation 2, exact closure /nix/store/ln8f9sbkx7hc5wxlbp69waz73173sgfg-nixos-system-helix-26.05.12400.da6dc0e7b260, EFI entry and GC root; retain gen75 and staged gen82 protections. Gen75 contains retired NAS timer and is not equivalent unattended fallback. Helix owns host and local Restic; the NAS-service repository NAS lifecycle/backups, the network-policy repository NAS network/TLS, the key-distribution repository identities, hamSteam library policy, hamCade arcade policy. Do not touch local greeter work. No Phase 0 deployment, reboot, GC, privileged configuration, branch settings or migration.
 
 ## Gate sequence
 

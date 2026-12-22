@@ -125,7 +125,7 @@ With no local Gaze configuration the old behavior is unchanged.
 
 After panel #201 is physically qualified, open four existing monitoring
 windows: central Netdata household overview, Helix compute/inference,
-hamFence services, and network/events (initial suggested content; use the
+service health, and network/events (initial suggested content; use the
 actual existing dashboards). The existing Helix Monitor launcher opens the
 Netdata parent. The service-health portal is https://home.alienrobot.org.
 
@@ -138,7 +138,7 @@ bottom-right; default: its position) and optional `"optional": true`. An
 absent optional slot leaves its cell empty; an absent required slot, or any
 slot matching more than one window, refuses Gaze. See
 `config/workspace/gaze.example.json` for the agreed content (Observatory,
-Netdata parent, hamFence health). Use stable unique
+Netdata parent, service health). Use stable unique
 identities; if captions change, rebind rather than guess. Gaze windows are
 excluded from Prime's app matching. No automatic launch is attempted.
 The optional config is data-only and validated using jq. Gaze shares the accepted panel.json reservation with Prime; it will not load before that reservation exists.

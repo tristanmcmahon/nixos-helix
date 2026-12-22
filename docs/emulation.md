@@ -54,7 +54,7 @@ and read-only. The library was never moved into it. Mounting the library's
 real path repairs Helix without moving, copying or deleting any NAS data. If
 the owner later relocates the library into the dedicated share, change
 `shares.roms.source` in `config/infernalnexus.nix` and run `helix-roms-check`.
-(The MiSTer `tfpga` setup mounts `//192.168.1.8/roms` itself and is unaffected
+(The MiSTer FPGA setup mounts `//192.168.1.8/roms` itself and is unaffected
 by this change; it presumably shares the same emptiness until the DSM data is
 placed there.)
 

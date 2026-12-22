@@ -29,7 +29,7 @@ expect stay "$manager/app.slice/run-p123456-i123457.scope"
 expect stay "$manager/app.slice/app-ghostty-surface-transient-4242.scope/run-p123456-i123457.scope"
 expect stay "$manager/app.slice/app-org.kde.konsole-1615817.scope/tab(1615827).scope/run-p987-i988.scope"
 # Services keep their own stop and limits.
-expect stay "$manager/app.slice/hamlife-pilot.service"
+expect stay "$manager/app.slice/agent-pilot.service"
 expect stay "$manager/app.slice/app-dev.zed.Zed@x.service"
 expect stay "$manager/app.slice/app-dev.zed.Zed@x.service/tab(1).scope"
 expect stay "$manager/session.slice/plasma-plasmashell.service"

@@ -18,8 +18,8 @@ state, safety, and network rules.
 - Infernalnexus (the NAS) is optional: nothing may make boot or
   `helix-health --check` depend on it. Disk mounts use `nofail`, and
   initialisers check `ConditionPathIsMountPoint` before touching a disk.
-- Sibling projects (hamCade, hamSteam, hamology, hamFence, hamKeyDist) own their
-  own policy. Helix holds thin adapters only; never duplicate their authority.
+- Sibling projects (the arcade, Steam-library, NAS-service, network-policy and
+  key-distribution repositories) own their own policy. Helix holds thin adapters only; never duplicate their authority.
 - No secrets, tokens, passwords or keys in Git or the Nix store. Per-user state
   (logins, `~/.claude`, `~/.codex`, editor settings) stays mutable.
 - Never write `/nix/store/...` paths into mutable user configuration. They

@@ -95,7 +95,7 @@ in
       }
       {
         assertion = cfg.commandAvailable;
-        message = "vendor/hamcomp does not carry `hamcomp compile-pending` yet (hamComp#60); bump the hamComp vendor snapshot first.";
+        message = "vendor/hamcomp does not carry `hamcomp compile-pending` yet; bump the hamComp vendor snapshot first.";
       }
     ];
 

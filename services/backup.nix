@@ -38,7 +38,7 @@ in
     ];
     extraBackupArgs = [ "--one-file-system" ];
 
-    # The same retention as the hamology archives beside it.
+    # The same retention as the NAS's own service archives beside it.
     pruneOpts = [ "--keep-last ${toString backups.keep}" ];
     # A light structural check after pruning; full data reads are a manual drill.
     runCheck = true;

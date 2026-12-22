@@ -85,7 +85,7 @@ in
     monitoring.enable = true;
     benchmark.enable = true;
 
-    # Gaming-first arbitration of local inference (docs/resource-arbitration.md). Production-on: hamLife's factory
+    # Gaming-first arbitration of local inference (docs/resource-arbitration.md). Production-on: the owner's engineering factory
     # starts work only when `helix-resources status` is exactly idle, so without the arbiter local engineering stops and
     # a game no longer preempts Ollama. Set false to return to the previous behaviour.
     resources.enable = true;

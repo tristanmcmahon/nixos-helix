@@ -70,9 +70,9 @@ Before a release is described as disaster-ready, exercise these independently:
   unencrypted. They contain sensitive user state and machine identity.
 - Reinstall restore currently assumes a mounted canonical Infernalnexus share;
   a complete NAS-free recovery workflow is not yet qualified.
-- hamology Phase 1B provides opt-in tiered retention, sealed independent-copy
+- The NAS-service repository's Phase 1B provides opt-in tiered retention, sealed independent-copy
   artifacts and local restore drills; real off-NAS transport remains pending.
-  hamology owns those artifacts, not Helix or the destination.
+  That repository owns those artifacts, not Helix or the destination.
 - The NVIDIA 620.70.06 production driver is qualified on this RTX 5080;
   its explicit pin does not update automatically. Upstream Xid109 remains
   an incident to monitor, not a reason to revert a working driver.
