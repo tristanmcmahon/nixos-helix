@@ -35,10 +35,17 @@ def _unescape(value: str) -> str:
 def parse_mountinfo(text: str) -> dict[int, Mount]:
     mounts = {}
     for line in text.splitlines():
-        left, right = line.split(" - ", 1)
-        a, b = left.split(), right.split()
-        m = Mount(int(a[0]), Path(_unescape(a[4])), b[0],
-                  _unescape(b[1]), tuple(a[5].split(",")))
+        if not line.strip():
+            continue
+        try:
+            left, right = line.split(" - ", 1)
+            a, b = left.split(), right.split()
+            if len(a) < 6 or len(b) < 2:
+                raise ValueError("too few fields")
+            m = Mount(int(a[0]), Path(_unescape(a[4])), b[0],
+                      _unescape(b[1]), tuple(a[5].split(",")))
+        except (ValueError, IndexError) as exc:
+            raise StorageError("malformed mountinfo line") from exc
         mounts[m.id] = m
     return mounts
 

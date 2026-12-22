@@ -1,14 +1,14 @@
 {
   "hamcade": {
     "repository": "tristanmcmahon/hamCade",
-    "commit": "1d5a2bbc315e617b3062641cbbde1f549f78d065",
+    "commit": "df1791c7d756261bbfb2dd96c6693dc146d972fa",
     "paths": [
       "dependencies.nix"
     ]
   },
   "hamllm": {
     "repository": "tristanmcmahon/hamLLM",
-    "commit": "9efdf04d13a642dc46c180a826426f6e72bd0d55",
+    "commit": "5c6e3719088019f89bc3fc5f63124d2d06ee58fa",
     "paths": [
       "pyproject.toml",
       "README.md",
@@ -28,7 +28,7 @@
   },
   "hamcomp": {
     "repository": "tristanmcmahon/hamComp",
-    "commit": "563c4154d687cad3ac8718f1aadbb298c1f53747",
+    "commit": "59a0637e98ff20d5a64a2dc73a467a3ad8c1127c",
     "paths": [
       "bin/hamcomp",
       "hamcomp",
@@ -38,7 +38,7 @@
   },
   "hambay": {
     "repository": "tristanmcmahon/hamBay",
-    "commit": "6aaa11cabe51e907987597e8d764afbce049eea6",
+    "commit": "7eb01f3fba2dc581ec1dee929ad3bdbf56495c68",
     "paths": [
       "pyproject.toml",
       "README.md",

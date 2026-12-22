@@ -19,9 +19,14 @@ class CandidateError(ValueError):
 
 def _load(path: Path) -> dict[str, dict]:
     try:
-        return json.loads(path.read_text())
+        data = json.loads(path.read_text())
     except FileNotFoundError:
         return {}
+    except json.JSONDecodeError:
+        raise CandidateError(f"candidate file unreadable: {path.name}") from None
+    if not isinstance(data, dict):
+        raise CandidateError(f"candidate file unreadable: {path.name}")
+    return data
 
 
 def _save(path: Path, data: dict[str, dict]) -> None:
@@ -36,8 +41,11 @@ def add(path: Path, repo: str, source: str, url: str, note: str = "", now: float
     key = repo.lower()
     data = _load(path)
     if key in data:
-        data[key].setdefault("sightings", []).append({"source": source, "url": url})
-        _save(path, data)
+        sightings = data[key].setdefault("sightings", [])
+        sighting = {"source": source, "url": url}
+        if sighting not in sightings:
+            sightings.append(sighting)
+            _save(path, data)
         return False
     data[key] = {
         "repo": repo,

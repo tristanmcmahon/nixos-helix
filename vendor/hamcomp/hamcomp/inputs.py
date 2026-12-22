@@ -58,6 +58,66 @@ def normalized_rom(path: Path, *, expected_sha1: str, size: int) -> bytes:
     return data
 
 
+MAX_ROM_BYTES = 64 * 1024 * 1024
+
+
+def provision_rom(source: Path, sha1s, directory: Path, name: str) -> Path:
+    """Write a verified, big-endian copy of a ROM to ``directory/name`` (mode 0600).
+
+    ``source`` is a plain ROM or a one-member zip, each at most 64 MiB. The
+    SHA-1 of the big-endian bytes must be one of ``sha1s``. The write goes via a
+    temporary file in ``directory`` and a rename, so no partial or unverified
+    file ever appears under ``name``.
+    """
+    wanted = {str(h).lower() for h in sha1s}
+    if not name or name in (".", "..") or "/" in name or "\\" in name or "\0" in name:
+        raise InputError("ROM target must be one path component")
+    if directory.is_symlink() or not directory.is_dir():
+        raise InputError("ROM directory must be a real, existing directory")
+    if source.is_symlink() or not source.is_file():
+        raise InputError("ROM input must be a regular file")
+    try:
+        if source.suffix.lower() == ".zip":
+            with zipfile.ZipFile(source) as archive:
+                members = [m for m in archive.infolist() if not m.is_dir()]
+                if len(members) != 1 or members[0].file_size > MAX_ROM_BYTES:
+                    raise InputError("ZIP must contain one ROM of at most 64 MiB")
+                with archive.open(members[0]) as stream:
+                    data = stream.read(MAX_ROM_BYTES + 1)
+        else:
+            with source.open("rb") as stream:
+                data = stream.read(MAX_ROM_BYTES + 1)
+    except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
+        raise InputError("cannot read ROM input") from exc
+    if len(data) > MAX_ROM_BYTES:
+        raise InputError("ROM larger than 64 MiB")
+    if len(data) < 4 or len(data) % 4:
+        raise InputError("unsupported ROM size")
+    magic = data[:4]
+    if magic == N64_V64:
+        data = _swap16(data)
+    elif magic == N64_N64:
+        data = _swap32(data)
+    elif magic != N64_Z64:
+        raise InputError("unrecognized N64 byte order")
+    if hashlib.sha1(data).hexdigest() not in wanted:
+        raise InputError("ROM hash does not match the manifest")
+    fd, tmp_name = tempfile.mkstemp(prefix=".rom-", dir=directory)
+    tmp = Path(tmp_name)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        target = directory / name
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return target
+
+
 def prepare_sm64_us(source: Path, workspace: Path) -> str:
     """Write only to an existing isolated workspace, never overwrite a file.
 
