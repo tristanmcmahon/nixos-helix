@@ -102,4 +102,8 @@ import ./lib/named-checks.nix [
     name = "hamcomp-discovery";
     value = import ./invariants/hamcomp-discovery.nix context;
   }
+  {
+    name = "hamcomp-compile";
+    value = import ./invariants/hamcomp-compile.nix context;
+  }
 ]
