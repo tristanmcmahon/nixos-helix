@@ -1,9 +1,9 @@
 # hamComp's unattended compile timer (charter hamComp/C11; owner decision 4 of
 # 2026-12-22, "4 Yes, with conditions"): it runs only under the Helix gaming
 # arbiter and pauses while the owner plays, under a hard memory cap and at idle
-# CPU and IO priority. It builds, verifies, stages and smokes reviewed game
-# definitions (`hamcomp compile-pending`); playing, accepting and publishing stay
-# with the owner. hamComp owns the behaviour; Helix owns only this unit.
+# CPU priority. It builds, verifies, stages and smokes reviewed game definitions
+# (`hamcomp compile-pending`); playing, accepting and publishing stay with the
+# owner. hamComp owns the behaviour; Helix owns only this unit.
 #
 # Disabled by default. The service runs as the owner, like an attended
 # `hamcomp install`: it needs the owner's NAS mount, the verifier trust directory
@@ -11,16 +11,28 @@
 #
 # How each condition holds:
 # - arbiter: a root ExecCondition (`helix-resources admit`) and the gaming
-#   inhibitor path gate every start; the command itself re-reads the arbiter
-#   before each game and every 5 s during a build and terminates the build when
-#   it is not idle (no half-built stage is left; no attempt is consumed).
+#   inhibitor path gate every start. When a game starts, the arbiter itself
+#   stops this unit (system/resources.nix passes --compile; the stop's SIGTERM
+#   is forwarded to the build at once), and the command also re-reads the
+#   arbiter (status, inhibitor and that its unit is active) before each game
+#   and every 5 s during a build. The arbiter ignores processes inside this
+#   unit's cgroup when it looks for games, so the headless smoke of a game
+#   build can never look like the owner playing.
 # - memory: MemoryMax and MemorySwapMax=0 are a hard cgroup cap on everything
-#   the command runs itself (hamComp, the sandboxed source builds, the headless
-#   smoke), with systemd-oomd killing it first under pressure. Nix-route builds
-#   run inside nix-daemon's cgroup, not this one; they are limited to one job and
-#   `cores` threads, run at nix-daemon's idle CPU policy (services/maintenance.nix)
-#   and stop when the command terminates its nix-build client.
-# - priority: SCHED_IDLE, CPUWeight=idle, Nice=19 and the idle IO class.
+#   that runs in this unit: hamComp, the source-route builds and rebuilds in
+#   bubblewrap, and the headless smoke; systemd-oomd kills it first under
+#   pressure. The cap does NOT cover work the Nix daemon does on the unit's
+#   behalf (it runs in nix-daemon's cgroup). That is why hamComp holds every
+#   Nix-route definition ("awaiting memory cap") until the owner decides on a
+#   cap for nix-daemon. What still reaches the daemon (fetching the pinned
+#   source, realising the toolchain shell) is requested as one job with
+#   `cores` threads, at nix-daemon's idle CPU policy (services/maintenance.nix).
+# - CPU priority: SCHED_IDLE, CPUWeight=idle and Nice=19.
+# - IO priority: not claimed. IOSchedulingClass=idle and IOWeight=1 are set,
+#   but Helix's NVMe devices use the `none` I/O scheduler (see
+#   services/maintenance.nix), which ignores both, and the workspace is a loop
+#   device (scheduler `none`) whose I/O the loop driver re-issues to its SATA
+#   SSD from its own context. Treat build I/O as unprioritised.
 {
   config,
   lib,
@@ -34,7 +46,9 @@ let
   hamcomp = pkgs.callPackage ../packages/hamcomp.nix { };
   # The reviewed snapshot the unit runs. Enabling before it carries the command
   # would only produce failing ticks, so evaluation refuses instead.
-  vendoredCli = builtins.readFile ../vendor/hamcomp/hamcomp/cli.py;
+  vendoredHasCommand = lib.hasInfix ''"compile-pending"'' (
+    builtins.readFile ../vendor/hamcomp/hamcomp/cli.py
+  );
   buildLimits = pkgs.writeText "hamcomp-compile-nix.conf" ''
     max-jobs = 1
     cores = ${toString cfg.cores}
@@ -54,6 +68,12 @@ in
       default = 10800;
       description = "Wall-clock budget of one run; a build still running at the end is terminated and counted as a failed attempt.";
     };
+    commandAvailable = lib.mkOption {
+      type = lib.types.bool;
+      internal = true;
+      default = vendoredHasCommand;
+      description = "Whether the vendored hamComp snapshot carries `hamcomp compile-pending` (read from vendor/hamcomp; overridden only by the fail-closed invariant test).";
+    };
     cores = lib.mkOption {
       type = lib.types.ints.between 1 16;
       default = 4;
@@ -72,7 +92,7 @@ in
         message = "helix.hamcomp.compile needs hamComp's fixed-size workspace (helix.hamcomp.workspace.enable).";
       }
       {
-        assertion = lib.hasInfix ''"compile-pending"'' vendoredCli;
+        assertion = cfg.commandAvailable;
         message = "vendor/hamcomp does not carry `hamcomp compile-pending` yet (hamComp#60); bump the hamComp vendor snapshot first.";
       }
     ];
@@ -116,12 +136,15 @@ in
           # 2 is a recorded deferral or preemption: quiet by contract.
           SuccessExitStatus = 2;
           TimeoutStartSec = cfg.maxSeconds + 300;
-          # On stop, only the command gets SIGTERM; it terminates its build
-          # group and removes the unfinished stage before systemd kills the rest.
+          # On stop (the arbiter's, oomd's or the owner's), only the command gets
+          # SIGTERM; it forwards it to its build group at once and removes the
+          # unfinished stage before systemd kills the rest.
           KillMode = "mixed";
           TimeoutStopSec = "90s";
 
-          # The owner's conditions: hard memory cap, idle priority.
+          # The owner's conditions: hard memory cap (this cgroup only; see the
+          # header), idle CPU priority. The two IO settings have no effect on
+          # Helix's NVMe (`none` scheduler); they claim nothing.
           MemoryMax = cfg.memoryMax;
           MemorySwapMax = "0";
           ManagedOOMMemoryPressure = "kill";

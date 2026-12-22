@@ -1,20 +1,41 @@
 context:
 let
   inherit (context) config lib;
-  enabled =
+  # The production configuration with the compile unit enabled and the given
+  # prerequisites forced; `command` stands in for the vendored snapshot.
+  withCompile =
+    {
+      resources ? true,
+      workspace ? true,
+      command ? true,
+    }:
     (import <nixpkgs/nixos> {
-      configuration = {
-        imports = [ ../../configuration.nix ];
-        helix.hamcomp.compile = {
-          enable = true;
-          timer.enable = true;
+      configuration =
+        { lib, ... }:
+        {
+          imports = [ ../../configuration.nix ];
+          helix.hamcomp.compile = {
+            enable = true;
+            timer.enable = true;
+            commandAvailable = lib.mkForce command;
+          };
+          helix.resources.enable = lib.mkForce resources;
+          helix.hamcomp.workspace.enable = lib.mkForce workspace;
         };
-      };
     }).config;
+  enabled = withCompile { };
+  # Messages of the compile module's assertions that do not hold.
+  refused =
+    cfg:
+    map (a: a.message) (
+      builtins.filter (a: !a.assertion && lib.hasPrefix "helix.hamcomp.compile" a.message) cfg.assertions
+      ++ builtins.filter (a: !a.assertion && lib.hasPrefix "vendor/hamcomp" a.message) cfg.assertions
+    );
+  refusedFor = prerequisites: refused (withCompile prerequisites);
+  names = needle: messages: builtins.any (lib.hasInfix needle) messages;
   service = enabled.systemd.services.hamcomp-compile;
   unit = service.serviceConfig;
   timer = enabled.systemd.timers.hamcomp-compile.timerConfig;
-  messages = map (a: a.message) enabled.assertions;
 in
 # Off unless the owner enables it (charter hamComp/C11).
 assert !config.helix.hamcomp.compile.enable;
@@ -25,8 +46,27 @@ assert !(builtins.hasAttr "hamcomp-compile" config.systemd.timers);
 assert lib.hasPrefix "+" unit.ExecCondition;
 assert lib.hasSuffix "/bin/helix-resources admit" unit.ExecCondition;
 assert service.unitConfig.ConditionPathExists == "!/run/helix-resources/gaming";
-assert builtins.any (lib.hasInfix "gaming arbiter") messages;
-assert builtins.any (lib.hasInfix "compile-pending") messages;
+# Fail closed: each missing prerequisite alone makes evaluation refuse, and with
+# all of them present nothing in this module refuses (so the checks are not vacuous).
+assert refused enabled == [ ];
+assert names "gaming arbiter" (refusedFor {
+  resources = false;
+});
+assert names "workspace" (refusedFor {
+  workspace = false;
+});
+assert names "compile-pending" (refusedFor {
+  command = false;
+});
+# The vendored snapshot decides the default (today it lacks the command).
+assert
+  config.helix.hamcomp.compile.commandAvailable
+  == lib.hasInfix ''"compile-pending"'' (builtins.readFile ../../vendor/hamcomp/hamcomp/cli.py);
+# Strict pause: with the unit enabled the arbiter stops it when a game starts.
+assert lib.hasSuffix " --compile"
+  enabled.systemd.services.helix-resource-arbiter.serviceConfig.ExecStart;
+assert
+  !(lib.hasInfix "--compile" config.systemd.services.helix-resource-arbiter.serviceConfig.ExecStart);
 # The command builds and never publishes; deferral (exit 2) is not a failure.
 assert lib.hasInfix "/bin/hamcomp compile-pending --max-games 1 --max-seconds 10800" unit.ExecStart;
 assert !(lib.hasInfix "accept" unit.ExecStart);
@@ -37,12 +77,11 @@ assert unit.KillMode == "mixed";
 assert unit.MemoryMax == "8G";
 assert unit.MemorySwapMax == "0";
 assert unit.ManagedOOMMemoryPressure == "kill";
-# Idle CPU and IO priority.
+# Idle CPU priority (IO priority is not claimed: NVMe uses the none scheduler).
 assert unit.CPUWeight == "idle";
 assert unit.CPUSchedulingPolicy == "idle";
 assert unit.Nice == 19;
-assert unit.IOSchedulingClass == "idle";
-# Nix-route builds: one job, bounded threads, at the daemon's idle CPU policy.
+# What still reaches nix-daemon: one job, bounded threads, at its idle CPU policy.
 assert lib.hasSuffix "-hamcomp-compile-nix.conf" service.environment.NIX_USER_CONF_FILES;
 assert enabled.helix.hamcomp.compile.cores == 4;
 assert enabled.nix.daemonCPUSchedPolicy == "idle";
