@@ -265,7 +265,7 @@ class GuestHelpers(unittest.TestCase):
     def test_shadow_names(self):
         for name in ("json.py", "json", "tempfile.pyc", "unittest", "site.py", "ssl.cpython-312-x86_64-linux-gnu.so"):
             self.assertTrue(s.shadows_stdlib(name), name)
-        for name in ("hamlife", "tests", "server.py", "README.md", "test_json.py", "jsonx.py"):
+        for name in ("mypackage", "tests", "server.py", "README.md", "test_json.py", "jsonx.py"):
             self.assertFalse(s.shadows_stdlib(name), name)
 
     def test_result_device_claim_refuses_a_second_boot(self):
@@ -625,15 +625,15 @@ class Input(unittest.TestCase):
 
     def test_kernel_command_line(self):
         sha, tree, nonce = "a" * 40, "b" * 40, "c" * 32
-        line = f"quiet helix_ci.recipe=hamlights-unit helix_ci.nonce={nonce} helix_ci.sha={sha} helix_ci.tree={tree}"
-        self.assertEqual(s.parse_cmdline(line), ("hamlights-unit", nonce, sha, tree))
+        line = f"quiet helix_ci.recipe=unit-b helix_ci.nonce={nonce} helix_ci.sha={sha} helix_ci.tree={tree}"
+        self.assertEqual(s.parse_cmdline(line), ("unit-b", nonce, sha, tree))
         for bad in (
             line.replace(f"helix_ci.nonce={nonce}", ""),
             line.replace(nonce, "c" * 31),
             line.replace("helix_ci.tree=" + tree, ""),
             line + f" helix_ci.sha={sha}",
             line.replace(sha, "A" * 40),
-            line.replace("hamlights-unit", "../x"),
+            line.replace("unit-b", "../x"),
         ):
             with self.assertRaises(RuntimeError):
                 s.parse_cmdline(bad)

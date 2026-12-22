@@ -1,7 +1,8 @@
 # Helix CI (Operation Captive Power)
 
-Helix CI is planned to run routine CI for hamLife and hamLights in disposable
-Cloud Hypervisor microVMs on Helix, side by side with hosted Actions. Every
+Helix CI is planned to run routine CI for two of the owner's private
+repositories in disposable Cloud Hypervisor microVMs on Helix, side by side
+with hosted Actions. Every
 VM has no network device, a read-only Nix-built root and a RAM-backed work
 area. This page covers **increment 1**, the guest image and the recipe
 registry (**build only**: no unit is installed, no VM is booted, and nothing
@@ -17,7 +18,7 @@ repository. Increment 1 folds in the review findings listed below.
 |---|---|
 | `ci/guest.nix` | NixOS guest module: no networking, no logins, no setuid wrappers, user `ci`, the supervisor unit. |
 | `ci/image.nix` | Builds the guest. `nix-build ci/image.nix` gives `vmlinux`, `initrd`, `root.erofs`, `cmdline`, `recipes.json`, `ci-uid` and `audit.txt`. |
-| `ci/recipes.nix` | The recipe registry: `hamlife-suite` and `hamlights-unit`. |
+| `ci/recipes.nix` | The recipe registry: `suite-a` and `unit-b`, each bound to a repository by numeric id. |
 | `ci/supervisor.py` | Guest-side supervisor (root): input verification, runner pins, lock-down, steps as `ci`, the result record. |
 | `ci/test-runner.py` | Trusted unittest runner baked into the image (collect and run modes, counts on a pipe). |
 | `ci/audit.py` | Closure audit run as a build dependency of the image. |
@@ -58,13 +59,13 @@ initial values, calibrated in Phase 5). A step can also execute a pinned
 file through `{runner}`, which is written from its pinned blob into a
 root-owned directory, never from the checkout; no recipe needs that now.
 
-- `hamlife-suite` runs the image's trusted runner: a collection-only count,
+- `suite-a` runs the image's trusted runner: a collection-only count,
   then a serial run with `CI=1` that reports runs and skips on its pipe. It
   does not run the repository's parallel `scripts/run-suite.sh`, which
   hosted CI uses, so skips are counted and no repository script is the
   runner (review M-B). Phase 5 compares the two. It needs user namespaces
   for its bubblewrap tests.
-- `hamlights-unit` runs the image's trusted runner (collect, then run) and
+- `unit-b` runs the image's trusted runner (collect, then run) and
   `compileall`, matching its hosted workflow. No user namespaces.
 
 Skipped tests never count towards the floor, an empty collection fails, and
@@ -132,7 +133,7 @@ that patches them after import.
   image, a counting channel the candidate does not author by default, the
   collected-count match, and the restatement above.
 - **M3.** Minimal module set, module loading and io_uring disabled before
-  steps, user namespaces off except for `hamlife-suite`, and the BPF, perf,
+  steps, user namespaces off except for `suite-a`, and the BPF, perf,
   ptrace, kptr and dmesg restrictions.
 - **M4 (format).** Strict typing, no floats, no duplicate keys, exact key
   sets, and an empty step list never passes. The host parser itself is
@@ -170,9 +171,9 @@ first exercised in increment 2.
   KVM and netfilter are modules, not built in, and the guest carries none of
   them; module loading is disabled before any step. A custom kernel removes
   the remaining built-in surface (for example unprivileged user namespaces
-  for `hamlife-suite`). It costs a kernel compile and should be booted, so it
+  for `suite-a`). It costs a kernel compile and should be booted, so it
   belongs with the increment 2 launcher.
-- **Parity with hosted hamLife CI.** Hosted CI runs the parallel
+- **Parity with hosted CI.** Hosted CI runs the parallel
   `scripts/run-suite.sh`; Helix runs the same discovery serially under the
   image's runner. Phase 5 Q1 must show they agree.
 
