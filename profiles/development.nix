@@ -34,7 +34,10 @@ let
   # run from inside a session is already under claude.slice and is left alone.
   # Sessions that were running before the switch keep their scope; this applies
   # to new sessions. Zed runs as a user service (app-dev.zed.Zed@*.service),
-  # so the agent sessions it starts are not covered.
+  # so the agent sessions it starts are not covered. An agent's own
+  # `systemd-run --user --scope` lands outside claude.slice unless it passes
+  # `--slice=claude.slice`. If the user manager cannot be reached, the session
+  # still starts, in place and without the ceiling, with a warning.
   claudeSession = lib.hiPrio (
     pkgs.writeShellApplication {
       name = "claude";
@@ -45,10 +48,15 @@ let
         cgroup=''${cgroup#0::}
         case ''${cgroup##*/} in
           app-*.scope | session-*.scope)
-            if [[ $cgroup != */claude.slice/* && -S ''${XDG_RUNTIME_DIR:-/nonexistent}/systemd/private ]]; then
-              exec ${config.systemd.package}/bin/systemd-run --user --scope --quiet --collect \
-                --slice=claude.slice --unit="claude-$$" --description="Claude Code session" \
-                -- "$claude" "$@"
+            if [[ $cgroup != */claude.slice/* ]]; then
+              # systemd-run's own failure cannot be told apart from Claude's
+              # exit status after exec, so reach the manager first.
+              if ${config.systemd.package}/bin/systemctl --user show --property=Version >/dev/null 2>&1; then
+                exec ${config.systemd.package}/bin/systemd-run --user --scope --quiet --collect \
+                  --slice=claude.slice --unit="claude-$$" --description="Claude Code session" \
+                  -- "$claude" "$@"
+              fi
+              printf 'claude: user service manager unreachable; starting without the claude.slice memory ceiling\n' >&2
             fi
             ;;
         esac
@@ -95,17 +103,20 @@ in
     # The shared ceiling for interactive Claude Code sessions (see
     # claudeSession). Helix has 31.25 GiB of RAM: with every session at
     # MemoryMax the desktop and games keep about 17 GiB, less the compressed
-    # zram footprint of the slice's 4 GiB of swap (about 1-1.5 GiB with zstd).
-    # MemoryHigh throttles and reclaims first; at MemoryMax the kernel kills
-    # inside this slice only. systemd-oomd also kills the session cgroup
-    # under sustained memory pressure in the slice, at 60% for 30 s: lower
-    # than the 80% it uses for the root and user slices.
+    # zram footprint of the slice's 1 GiB of swap (about 0.3 GiB with zstd),
+    # so on its own this leaves at least 16 GiB. It does not when nix-daemon
+    # is at its own ceiling too (services/maintenance.nix). MemoryHigh
+    # throttles and reclaims first; at MemoryMax the kernel kills inside this
+    # slice only. The practical sustained ceiling is 10G: above MemoryHigh the
+    # throttling drives the slice's memory pressure over 60%, and after 30 s
+    # systemd-oomd kills the whole session scope under the most pressure
+    # (oomd uses 80% for the root and user slices).
     systemd.user.slices.claude = {
       description = "Interactive Claude Code sessions";
       sliceConfig = {
         MemoryHigh = "10G";
         MemoryMax = "14G";
-        MemorySwapMax = "4G";
+        MemorySwapMax = "1G";
         ManagedOOMMemoryPressure = "kill";
         ManagedOOMMemoryPressureLimit = "60%";
       };

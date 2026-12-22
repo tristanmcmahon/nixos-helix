@@ -79,24 +79,37 @@ disk swap is created. systemd-oomd watches root and user slices, not system.slic
 Nix builds run at idle CPU priority, so a large local build cannot make the
 desktop, a game or a local model stutter.
 
-Two memory ceilings follow the global OOM of 2026-12-22 (owner decisions 5
-and 11). Each leaves the desktop and games at least 16 GiB of the 31.25 GiB on
-its own. Both at their ceilings at once would leave about 5 GiB; that needs a
-large build and a runaway session together, and the compile unit already
-stops when a game starts. A Nix build an agent starts runs in nix-daemon's
-cgroup, so it counts against the daemon's ceiling, not the session's.
+Memory ceilings follow the global OOM of 2026-12-22 (owner decisions 5
+and 11):
 
 - An interactive `claude` started from a terminal or login scope runs in its
   own `claude-<pid>.scope` under the user unit `claude.slice` (MemoryHigh 10G,
-  MemoryMax 14G, MemorySwapMax 4G, oomd kill at 60% pressure). The ceiling is
-  shared by all such sessions. `systemctl --user status claude.slice` shows
-  them. Sessions started by a user service (the hamLife pilot, Zed) or inside a
-  deliberate `systemd-run --scope` stay where they are.
-- `nix-daemon.service` has MemoryHigh 10G and MemoryMax 12G, which bounds every
-  local build. Swap is not capped, so a build just over the line slows down
-  rather than fails. For an exceptional build, rerun it with `--max-jobs 1`, or
-  lift the cap until the next boot with
+  MemoryMax 14G, MemorySwapMax 1G). The ceiling is shared by all such
+  sessions; `systemctl --user status claude.slice` shows them. The practical
+  sustained ceiling is 10G, not 14G: above MemoryHigh the slice is throttled,
+  its memory pressure rises over 60%, and after 30 s systemd-oomd kills the
+  whole session scope. Sessions started by a user service (the hamLife pilot,
+  Zed) or inside a deliberate `systemd-run --scope` stay where they are. If the
+  user service manager cannot be reached, `claude` starts in place without the
+  ceiling and says so on stderr.
+- An agent's own `systemd-run --user --scope` lands outside `claude.slice`,
+  because the launcher deliberately leaves `run-*` scopes alone. Agents should
+  pass `--slice=claude.slice` (with their own tighter limits) so that work stays
+  under the session ceiling.
+- `nix-daemon.service` has MemoryHigh 10G, MemoryMax 12G and MemorySwapMax 3G,
+  which bounds every local build. A build just over the line slows down rather
+  than fails. For an exceptional build, rerun it with `--max-jobs 1 --cores 4`
+  (`cores = 0` would still give one derivation `-j16`), or lift the cap until
+  the next boot with
   `sudo systemctl set-property --runtime nix-daemon MemoryHigh=infinity MemoryMax=infinity`.
+
+**What is guaranteed.** Each ceiling, on its own, leaves the desktop and games
+at least 16 GiB of the 31.25 GiB, counting the zram its swap occupies. That is
+**not** guaranteed when a Claude session and a Nix build are both at their
+ceilings, which is what happens when an agent runs a build: the build runs in
+nix-daemon's cgroup, outside the session's slice, and together they could leave
+about 5 GiB. hamComp's compile unit (MemoryMax 8G) is a third consumer; the
+gaming arbiter stops it while a game runs.
 
 OpenClaw comes from `openclaw/nix-openclaw` revision
 `d3760a6f103642f11e24bc01ee9aec80a0153774`, fetched with a fixed unpacked hash.

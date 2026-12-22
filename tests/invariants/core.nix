@@ -35,15 +35,17 @@ assert config.systemd.oomd.enableRootSlice;
 assert config.systemd.oomd.enableUserSlices;
 assert !config.systemd.oomd.enableSystemSlice;
 # 2026-12-22 global OOM (owner decisions 5 and 11): interactive Claude Code
-# sessions share one bounded slice that leaves the desktop and games at least
-# 16 GiB of the 31.25 GiB, and every local build is bounded with nix-daemon.
+# sessions share one bounded slice, and every local build is bounded with
+# nix-daemon. Each ceiling, RAM plus the zram cost of its swap, leaves the
+# desktop and games at least 16 GiB of the 31.25 GiB on its own; both at
+# once do not.
 assert
   let
     slice = config.systemd.user.slices.claude.sliceConfig;
   in
   slice.MemoryHigh == "10G"
   && slice.MemoryMax == "14G"
-  && slice.MemorySwapMax == "4G"
+  && slice.MemorySwapMax == "1G"
   && slice.ManagedOOMMemoryPressure == "kill"
   && slice.ManagedOOMMemoryPressureLimit == "60%";
 assert builtins.elem "claude" packageNames;
@@ -51,7 +53,7 @@ assert
   let
     daemon = config.systemd.services.nix-daemon.serviceConfig;
   in
-  daemon.MemoryHigh == "10G" && daemon.MemoryMax == "12G";
+  daemon.MemoryHigh == "10G" && daemon.MemoryMax == "12G" && daemon.MemorySwapMax == "3G";
 assert builtins.elem "adwsteamgtk" packageNames;
 assert builtins.elem "doomrunner" packageNames;
 assert builtins.elem "gzdoom" packageNames;
