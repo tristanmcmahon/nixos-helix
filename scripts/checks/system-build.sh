@@ -16,6 +16,13 @@ ci_image=$(nix-build --no-out-link ci/image.nix)
 grep -qF 'helix-ci image audit passed' "$ci_image/audit.txt"
 helix_timing "subphase=helix-ci-image seconds=$((SECONDS - ci_image_started))"
 
+# The effective KVM and vhost node permissions after every udev and tmpfiles
+# package is applied (system/virtualisation.nix; owner decision D2).
+printf 'Replaying the KVM device policy...\n'
+kvm_policy_started=$SECONDS
+nix-build --no-out-link tests/kvm-device-policy.nix >/dev/null
+helix_timing "subphase=kvm-device-policy seconds=$((SECONDS - kvm_policy_started))"
+
 # One evaluation of the canonical configuration supplies every other artifact.
 printf 'Building inspected artifacts from the canonical configuration...\n'
 artifacts_started=$SECONDS

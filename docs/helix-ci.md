@@ -25,24 +25,43 @@ any CI guest exists (owner decision D2; review findings B1 and M2):
 - **`/dev/kvm`, `/dev/vhost-net` and `/dev/vhost-vsock` are 0660 `root:kvm`.**
   The NixOS systemd build makes them 0666, so every local uid could create VMs
   and vhost workers. A `99-local.rules` rule overrides the mode.
-- **Ordinary virtualisation is kept through the `kvm` group.** An audit before
-  the change found no process, unit, package or project using the devices.
-  The owner and the Nix build users (the daemon's `kvm` system feature, which
-  nixos-test builds use; Nix sets a build user's supplementary groups) are
-  the group's members. Helix CI job units get it through
-  `SupplementaryGroups=kvm`. Every other uid loses access. The owner's
-  sessions keep it, so this does not restrict code running as the owner.
-- `tests/invariants/virtualisation.nix` pins the module option, the three rules,
-  that `kvm_amd` is not loaded from the initrd (where the option would not
-  apply) and the exact group membership.
+- **The node modes are set in both places that set them.** A `99-local.rules`
+  udev rule sorts after systemd's default rule. `z` lines in tmpfiles'
+  `00-nixos.conf` sort before systemd's `static-nodes-permissions.conf`
+  (0666); for tmpfiles, the first file that names a path wins.
+- **Ordinary virtualisation is kept.** An audit before the change found no
+  process, unit, package or project using the devices.
+  - The owner joins `kvm`, for local VMs. This does not restrict code that
+    runs as the owner.
+  - Nix builds with the daemon's `kvm` system feature (nixos-test VM tests)
+    run in a user namespace that drops supplementary groups (`setgroups` is
+    `deny`). A probe build on Helix showed this. Group membership therefore
+    cannot reach them, and QEMU would silently fall back to TCG. The sandbox
+    keeps the build user's primary group, `nixbld`, so `/dev/kvm` carries the
+    POSIX ACL entry `group:nixbld:rw`. udev sets it, and a tmpfiles `a+` line
+    restores it.
+  - Helix CI job units get `kvm` through `SupplementaryGroups=kvm`.
+  - Every other uid loses access.
+- `tests/invariants/virtualisation.nix` pins:
+  - the module option, and that `kvm_amd` stays out of the initrd;
+  - the three udev rules and the ACL, with no other local rule that could
+    loosen the nodes;
+  - the tmpfiles lines;
+  - that the owner is the only `kvm` member.
+- `tests/kvm-device-policy.nix` (`check.sh --full`) replays the generated udev
+  rules and tmpfiles directories, every package included, and requires an
+  effective 0660 `root:kvm` and the ACL.
 
 After activation and a reboot, check:
 
 ```bash
-cat /sys/module/kvm_amd/parameters/nested            # 0
-stat -c '%a %U:%G %n' /dev/kvm /dev/vhost-net /dev/vhost-vsock   # 660 root:kvm
-id -nG                                               # includes kvm (after a fresh login)
+./scripts/kvm-access-check.sh   # after a fresh login; no sudo
 ```
+
+It checks that `nested` is 0, that the three nodes are `660 root:kvm`, and
+that the session holds `kvm`. It then builds `tests/kvm-access-probe.nix`: a
+sandboxed build that needs the `kvm` feature and must open `/dev/kvm`
+read-write, as a nixos-test VM does.
 
 ## Files
 
@@ -50,6 +69,8 @@ id -nG                                               # includes kvm (after a fre
 |---|---|
 | `system/virtualisation.nix` | Host hardening: no nested SVM, KVM and vhost devices 0660 `root:kvm` (increment 0). |
 | `tests/invariants/virtualisation.nix` | Host hardening invariants. |
+| `tests/check-kvm-device-policy.py`, `tests/kvm-device-policy.nix` | Replay of the built udev and tmpfiles rules (`check.sh --full`). |
+| `scripts/kvm-access-check.sh`, `tests/kvm-access-probe.nix` | Post-deployment check, including a sandboxed kvm-feature build that must open `/dev/kvm`. |
 | `ci/guest.nix` | NixOS guest module: no networking, no logins, no setuid wrappers, user `ci`, the supervisor unit. |
 | `ci/image.nix` | Builds the guest. `nix-build ci/image.nix` gives `vmlinux`, `initrd`, `root.erofs`, `cmdline`, `recipes.json`, `ci-uid` and `audit.txt`. |
 | `ci/recipes.nix` | The recipe registry: `hamlife-suite` and `hamlights-unit`. |
