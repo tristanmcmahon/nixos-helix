@@ -17,8 +17,6 @@ grep -qF 'helix-ci image audit passed' "$ci_image/audit.txt"
 helix_timing "subphase=helix-ci-image seconds=$((SECONDS - ci_image_started))"
 ci_probe_image=$(nix-build --no-out-link ci/image.nix --argstr variant probe)
 grep -qF 'helix-ci image audit passed' "$ci_probe_image/audit.txt"
-# shellcheck source=scripts/checks/helix-ci.sh
-source "$repo_root/scripts/checks/helix-ci.sh"
 
 # One evaluation of the canonical configuration supplies every other artifact.
 printf 'Building inspected artifacts from the canonical configuration...\n'

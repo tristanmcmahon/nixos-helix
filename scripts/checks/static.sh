@@ -192,6 +192,10 @@ python3 tests/test-helix-ci-supervisor.py
 # offline, no unit, VM or root; systemd is a fake.
 python3 tests/test-helix-ci-verdict.py
 python3 tests/test-helix-ci-dispatch-local.py
+# systemd-analyze verify of the Helix CI units with the platform drop-ins
+# (evaluation only, so cheap enough for every quick check).
+# shellcheck source=scripts/checks/helix-ci.sh
+source "$repo_root/scripts/checks/helix-ci.sh"
 helix_timing "subphase=fixture-benchmark-profile seconds=$((SECONDS - fixture_started))"
 
 fixture_started=$SECONDS

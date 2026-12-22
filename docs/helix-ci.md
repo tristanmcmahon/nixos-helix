@@ -38,7 +38,7 @@ repository. Increment 1 folds in the review findings listed below.
 | `scripts/helix-ci-verdict.py` | The strict host verdict and result parser (pure). |
 | `scripts/helix-ci-posture-probe.py` | The posture probe run inside the real job template. |
 | `scripts/helix-ci-run.sh`, `scripts/helix-ci-activation-check.sh` | The owner's commands. |
-| `tests/invariants/helix-ci.nix`, `tests/helix-ci-units.nix`, `scripts/checks/helix-ci.sh` | Unit invariants; `systemd-analyze verify` of every generated unit (`check.sh --full`). |
+| `tests/invariants/helix-ci.nix`, `tests/helix-ci-units.nix`, `scripts/checks/helix-ci.sh` | Unit invariants with the platform enabled too; `systemd-analyze verify` of every generated unit with the platform drop-ins applied (quick `check.sh`, evaluation only). |
 | `tests/test-helix-ci-verdict.py`, `tests/test-helix-ci-dispatch-local.py` | Parser corpus, pack, fetch and dispatcher fixtures (run by `check.sh`). |
 
 `check.sh` evaluates the invariants and runs the fixtures. `check.sh --full`
@@ -181,6 +181,30 @@ that patches them after import.
 commit of a local repository. It is the only way to start a job in this
 increment (the GitHub path is increment 4).
 
+The launcher runs on the increment 3 platform, and `helix.ci.enable` requires
+`helix.ci.platform.enable`. The platform's drop-ins own the following for every
+`helix-ci-*` unit:
+- the slices (`helix-ci.slice`; jobs in `helix-ci-job.slice`);
+- root admission;
+- the gaming, sleep and storage conditions;
+- the 5 s stop.
+
+Every per-job file lives on the platform's loop-mounted image, under
+`/var/lib/helix-ci/scratch/<id>/`:
+
+| Path | Owner and mode | Contents |
+|---|---|---|
+| `scratch/<id>/` | `helix-ci`, 0750 | created by `helix-ci-submit` after it checks the mount |
+| `scratch/<id>/spool/` | `helix-ci-fetch:helix-ci`, setgid 2750 | request, submitted bytes, verified input, facts |
+| `scratch/<id>/job/` | `helix-ci`, 0700 | the dispatcher's five job files |
+| `scratch/<id>/record.json` | `helix-ci` | the dispatcher's record |
+
+`helix-ci-submit` copies the record to `results/<id>.json` and removes
+`scratch/<id>`. The platform's recovery removes anything still in `scratch/`
+after a reboot or resume, and rotates `results/`. No tmpfiles line touches
+`/var/lib/helix-ci`, so nothing races the mount, and the platform's recovery
+needed no change.
+
 1. **Pack, as the owner, bounded.** `helix-ci-pack` runs in a transient user
    scope (`MemoryMax=1G`, no swap, `RuntimeMaxSec=120`) with `RLIMIT_FSIZE`.
    It clones the source with `--no-local --bare`, so git only runs
@@ -190,10 +214,10 @@ increment (the GitHub path is increment 4).
    tree line of the raw commit object. Blob sizes, entry counts and gitlinks
    are checked from the tree listing before anything is written. Nothing is
    checked out. The output is the framed bundle of `ci/result-format.md`.
-2. **Submit, as root, bytes only.** `sudo helix-ci-submit job` reads the
-   framed input from standard input (the caller's permissions decide what
-   can be read), writes it into a fresh spool directory and starts the next
-   two units with `--job-mode=fail`. Root never runs git and never reads a
+2. **Submit, as root, bytes only.** `sudo helix-ci-submit job` refuses unless
+   the scratch image is mounted. It reads the framed input from standard
+   input (the caller's permissions decide what can be read), writes it into
+   `scratch/<id>/spool` and starts the next two units with `--job-mode=fail`. Root never runs git and never reads a
    job-written file (review B2, H6).
 3. **Fetch, as `helix-ci-fetch`, bounded.** 1G, 300 s, `LimitFSIZE=1G`, no
    network. The bundle is fetched into a fresh bare repository with fsck,
@@ -203,18 +227,24 @@ increment (the GitHub path is increment 4).
    through a symlinked directory) are read from the object database. Any
    mismatch is `action_required` and no VM starts. Otherwise it writes a
    canonical bundle of S's history alone and its SHA-256.
-4. **Dispatch, as `helix-ci`, bounded.** 512M, no network. It creates the job
-   directory (0700) and the five job files itself, holds descriptors to
-   them, copies and hashes the input and hashes it again just before
-   launch (H1). It compares the instance's `systemctl show` output with the
-   values Nix generated and refuses with `neutral` on any difference (M5).
-   It starts the job with `--job-mode=fail` (M6) and watches it: a second
+4. **Dispatch, as `helix-ci`, bounded.** 512M, no network. It does the
+   following:
+   - creates the job directory (0700) and the five job files itself, and
+     holds descriptors to them;
+   - copies and hashes the input, and hashes it again just before launch (H1);
+   - just before the start, re-opens each path with `O_PATH|O_NOFOLLOW` and
+     requires the inode it holds (H6);
+   - compares the instance's `systemctl show` output with the values Nix
+     generated, including the system-call filter, namespaces, binds, hidden
+     paths and `ExecStart`, and refuses with `neutral` on any difference (M5);
+   - starts the job through `helix-ci-platform start` (`--job-mode=fail`;
+     M6) and watches it: a second
    boot marker stops the VMM (H7), a game starting stops it (`cancelled`),
    and a timeout below the recipe's CPU floor is `neutral` (M8). It then
    reads the serial port, console and result disk through its own
    descriptors and calls the verdict. The record goes to
-   `/var/lib/helix-ci/results/<id>.json`, with log text stripped of escape
-   and control bytes (M12). Repositories are identified by numeric id
+   `scratch/<id>/record.json` (then `results/<id>.json`), with log text
+   stripped of escape and control bytes (M12). Repositories are identified by numeric id
    (`repoId`), never by name.
 
 ### The job unit
@@ -228,13 +258,22 @@ clone. All job, probe and guest-probe templates come from one Nix function
 |---|---|
 | Identity | a fresh `DynamicUser`, `SupplementaryGroups=kvm` |
 | Devices | `PrivateDevices`, `DevicePolicy=closed`, `DeviceAllow=/dev/kvm rw`, `/dev/kvm` bound in |
-| Filesystem | a confinement chroot with only the launcher's closure (Cloud Hypervisor, the image, the probe) and five job files bound singly: `args`, `input.raw` (read-only), `result.raw`, `serial.log`, `console.log`; `ProtectSystem=strict`, `ProtectHome`, `InaccessiblePaths` for `/mnt`, `/media`, `/run/user`, `/home` and the CI state directories; `PrivateTmp`, `PrivateIPC` |
+| Filesystem | a confinement chroot with only the launcher's closure (Cloud Hypervisor, the image, the probe) and five job files bound singly: `args`, `input.raw` (read-only), `result.raw`, `serial.log`, `console.log`; `ProtectSystem=strict`, `ProtectHome`, `InaccessiblePaths` for `/mnt`, `/media`, `/run/user`, `/home` and the CI state directories; `PrivateTmp=disconnected` (a private tmpfs charged to the unit, never the root disk), `PrivateIPC` |
 | Network | `PrivateNetwork`, `IPAddressDeny=any`, `RestrictAddressFamilies=AF_UNIX` |
 | Kernel and `/proc` | `ProtectProc=invisible`, `ProcSubset=pid`, `ProtectKernel{Tunables,Modules,Logs}`, `ProtectControlGroups`, `ProtectClock`, `ProtectHostname` |
 | Privilege | empty `CapabilityBoundingSet`, `NoNewPrivileges`, `RestrictNamespaces`, `RestrictSUIDSGID`, `LockPersonality`, `SystemCallFilter=@system-service` |
-| Resources | `MemoryMax=4608M`, `MemorySwapMax=0`, `CPUQuota=400%`, `AllowedCPUs=4-7,12-15`, `CPUWeight=idle`, `CPUSchedulingPolicy=idle`, `Nice=19`, `IOSchedulingClass=idle`, `TasksMax=64`, `RuntimeMaxSec`, `TimeoutStopSec=5`, `LimitCORE=0`, `LimitFSIZE=64M` |
+| Resources | `MemoryMax=4608M` (inside the platform's 4608M `helix-ci-job.slice`), `MemorySwapMax=0`, `CPUQuota=400%`, `AllowedCPUs=4-7,12-15`, `CPUWeight=idle`, `CPUSchedulingPolicy=idle`, `Nice=19`, `IOSchedulingClass=idle`, `TasksMax=64`, `OOMPolicy=continue`, `RuntimeMaxSec`, `TimeoutStopSec=5`, `LimitCORE=0`, `LimitFSIZE=64M` |
 | Logs | `LogRateLimitIntervalSec`, `LogRateLimitBurst`, `LogLevelMax=notice` |
-| Gating | `ExecCondition=+helix-resources admit`, `ConditionPathExists=!/run/helix-resources/gaming`, `Conflicts=` and `Before=sleep.target` |
+| Gating (platform drop-ins) | `Slice=helix-ci-job.slice`, the platform's root admission, the gaming and storage conditions, `Conflicts=` and `Before=sleep.target` |
+
+The following settings are deliberate:
+- **`PrivateUsers=false`.** `DynamicUser` already gives a fresh uid with no
+  capabilities. A private user namespace would add nothing to that, and would
+  leave the `kvm` group unmapped inside it, which is the one access the unit
+  must keep.
+- **`OOMPolicy=continue`.** The VMM is one process, so an OOM kill ends it
+  either way. The posture probe must survive its own containment test to
+  report it; systemd's default, `stop`, would end the probe first.
 
 The VMM runs with `--seccomp true`, 4 vCPUs with `nested=off`, 4 GiB, and
 three disks, each `image_type=raw,backing_files=off`. Markers go to the serial
@@ -243,8 +282,11 @@ file. `--guest-reset-action exit-vmm` makes a guest reset end the VMM instead
 of re-opening the disks. There is no `--net`, `--vsock`, `--fs`, `--pmem` or
 `--api-socket` (H7, L6). The invariants pin all of this.
 
-`helix-ci-probe-<recipe>@` is the same template with `HELIX_CI_PROBE=1`, which
-runs the posture probe instead of the VMM (M13). The invariant requires the two
+`helix-ci-job-probe-<recipe>@` is the same template with `HELIX_CI_PROBE=1`,
+which runs the posture probe instead of the VMM (M13). The guest-root probe is
+`helix-ci-job-guestprobe@`. Both names start with `helix-ci-job-`, so the
+platform's job drop-in (`helix-ci-job-.service.d`) gives them the job's slice,
+admission and conditions, and `helix-ci-platform start` accepts them. The invariant requires the two
 to be identical apart from that variable. At run time, the dispatcher compares
 their `systemctl show` output, with only identity and state keys excluded.
 
@@ -257,9 +299,11 @@ helix-ci-activation-check --benign unit-b=/path/to/clean/checkout --benign suite
 ```
 
 It prints `PASS` or `FAIL` for each item and exits non-zero on any failure.
+Without `--benign`, it ends `INCOMPLETE` (exit 3), never `PASS`: item 6 is
+required.
 
 1. **Increment 0 is active:** `nested=0`, and the three devices are `660 root:kvm`.
-2. **Guest-root probe** (`helix-ci-guestprobe-svm-probe@`, the probe image).
+2. **Guest-root probe** (`helix-ci-job-guestprobe@`, the probe image).
    It must show all of the following:
    - CPUID `0x80000001` ECX bit 2 is clear;
    - setting `EFER.SVME` raises `#GP` (`EIO` from the msr driver);
@@ -275,8 +319,9 @@ It prints `PASS` or `FAIL` for each item and exits non-zero on any failure.
    - the serial port carries the markers and the console carries guest
      output;
    - after the probe writes a qcow2 header with a backing file to `vdc` and
-     resets the guest, the VMM exits without a second boot, and the host
-     finds those bytes verbatim in a 64 MiB regular file.
+     resets the guest, the VMM exits cleanly (exit 0, `Result=success`)
+     without a second boot, and the host finds those bytes verbatim in a
+     64 MiB regular file.
 
    If any of these fails, switch to Firecracker before activation (H7).
 4. **The posture probe, in each recipe's real template, is denied:**
@@ -293,12 +338,21 @@ It prints `PASS` or `FAIL` for each item and exits non-zero on any failure.
    - `/dev/kvm` and its own job files work;
    - it holds no capabilities, has `NoNewPrivs` and a seccomp filter, and runs
      with a DynamicUser uid in the `kvm` group;
-   - the probe and job instances' `systemctl show` output is equal.
+   - the probe and job instances' `systemctl show` output is equal;
+   - the **kernel's** limits on its own cgroup, read inside the running unit,
+     are the declared ones: `memory.max` 4608M, `memory.swap.max` 0,
+     `pids.max` 64, `cpu.max` `400000 100000` and `cpuset.cpus.effective`
+     `4-7,12-15`;
+   - it sits in `helix-ci-job.slice` and runs under `SCHED_IDLE`;
+   - a child that allocates past the ceiling is OOM-killed inside the unit;
+   - threads beyond `pids.max` cannot start.
 5. **Effective limits.** Each job template reports exactly the generated
-   values. A `MemoryMax=8G` runtime drop-in on one instance is refused as
-   `neutral`; the check removes the drop-in afterwards (M5).
-6. **First benign runs** (`--benign`). Each recipe gives `success` on a clean
-   checkout. The record holds boot, input, total time and `memory.peak`.
+   values (`match`). A `MemoryMax=8G` runtime drop-in on one instance must
+   give `conclusion: neutral` naming `MemoryMax`; the check removes the
+   drop-in afterwards (M5).
+6. **First benign runs** (`--benign`, required). Each recipe gives `success`
+   on a clean checkout. The record holds boot, input, total time and
+   `memory.peak`.
 
 ### Not verified yet (needs the owner on Helix)
 
@@ -330,13 +384,11 @@ A failure there is safe: the dispatcher refuses (`neutral`), and nothing runs.
 - **Fetch and dispatch are oneshot units,** so their run is bounded by
   `TimeoutStartSec=`. `systemd-analyze verify` showed that systemd ignores
   `RuntimeMaxSec=` on a oneshot.
-- **Gaming preemption.** Until increment 3 extends the arbiter, the dispatcher
-  stops a running job itself the moment `/run/helix-resources/gaming`
-  appears (`cancelled`). Admission (`helix-resources admit`) refuses a start
-  while gaming.
-- **Storage** stays on the root filesystem under `/var/lib/helix-ci`, with
-  results aged out after 30 days. The fixed-size image with
-  `RequiresMountsFor` belongs to increment 3 (M7).
+- **Gaming preemption** is the platform's: the arbiter stops `helix-ci.slice`
+  the moment gaming starts. The dispatcher also marks a job it sees stopped
+  that way as `cancelled`.
+- **Storage** is the platform's fixed-size image. With no image there is no
+  run, and nothing falls back to the root disk (M7).
 - **The floor** is the recipe's `minTests`. There is no trusted
   default-branch baseline yet, and there is no deletion credit (M11).
 

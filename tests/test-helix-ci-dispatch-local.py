@@ -327,14 +327,22 @@ class Dispatcher(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         root = self.dir.name
         self.config = {
-            "spool": os.path.join(root, "spool"), "jobs": os.path.join(root, "jobs"), "results": os.path.join(root, "results"),
+            "scratch": os.path.join(root, "scratch"), "results": os.path.join(root, "results"),
             "gamingPath": os.path.join(root, "gaming"), "bootMarginSec": 300, "images": {"job": "/img", "probe": "/probe"},
-            "expected": {"unit-b": EXPECTED},
+            "units": {"job": {"unit-b": "helix-ci-job-unit-b@"}, "probe": {"unit-b": "helix-ci-job-probe-unit-b@"},
+                      "guestprobe": "helix-ci-job-guestprobe@"},
+            "expected": {"helix-ci-job-unit-b@": EXPECTED, "helix-ci-job-probe-unit-b@": EXPECTED},
         }  # fmt: skip
-        for key in ("spool", "jobs", "results"):
+        for key in ("scratch", "results"):
             os.mkdir(self.config[key])
         self.job_id = secrets.token_hex(16)
-        self.spool = os.path.join(self.config["spool"], self.job_id)
+        self.make_job_root()
+
+    def make_job_root(self):
+        """What helix-ci-submit creates: scratch/<id> and scratch/<id>/spool."""
+        self.job_root = os.path.join(self.config["scratch"], self.job_id)
+        os.mkdir(self.job_root, 0o750)
+        self.spool = os.path.join(self.job_root, "spool")
         os.mkdir(self.spool)
         self.sha, self.tree = "a" * 40, "b" * 40
         data = b"HXCIBNDL" + b"\0" * 4088
@@ -367,7 +375,7 @@ class Dispatcher(unittest.TestCase):
         fake = FakeVMM(self.files_ref, behaviour or {}, shown)
         request = {"mode": "job", "recipe": "unit-b", "sha": self.sha}
         record = dispatch.run_job(fake, self.config, self.job_id, request, RECIPES)
-        self.assertEqual(os.listdir(self.config["jobs"]), [], "job files must be removed")
+        self.assertFalse(os.path.exists(os.path.join(self.job_root, "job")), "job files must be removed")
         return record, fake
 
     def test_success_and_sanitised_log(self):
@@ -397,11 +405,12 @@ class Dispatcher(unittest.TestCase):
         self.assertEqual(seen["modes"]["result.raw"], 0o666)
 
     def test_existing_or_symlinked_job_files_are_refused(self):
-        os.mkdir(os.path.join(self.config["jobs"], self.job_id))
+        os.mkdir(os.path.join(self.job_root, "job"))
         with self.assertRaises(FileExistsError):
-            self.run_job()
-        os.rmdir(os.path.join(self.config["jobs"], self.job_id))
-        files = dispatch.JobFiles(self.config["jobs"], self.job_id)
+            dispatch.run_job(FakeVMM(self.files_ref, {}, GOOD_SHOW), self.config, self.job_id,
+                             {"mode": "job", "recipe": "unit-b", "sha": self.sha}, RECIPES)  # fmt: skip
+        os.rmdir(os.path.join(self.job_root, "job"))
+        files = dispatch.JobFiles(self.config["scratch"], self.job_id)
         os.symlink("/etc/passwd", os.path.join(files.path, "result.raw"))
         with self.assertRaises(FileExistsError):
             files.create("result.raw", 0o666, 10)
@@ -427,6 +436,19 @@ class Dispatcher(unittest.TestCase):
                     dispatch.checked_regular(descriptor)
                 finally:
                     os.close(descriptor)
+
+    def test_bound_file_swapped_before_launch_is_refused(self):
+        original = dispatch.JobFiles.verify_binds
+
+        def swap_then_verify(files):
+            os.unlink("result.raw", dir_fd=files.dir_fd)
+            descriptor = os.open("result.raw", os.O_WRONLY | os.O_CREAT, 0o666, dir_fd=files.dir_fd)
+            os.close(descriptor)
+            original(files)
+
+        with mock.patch.object(dispatch.JobFiles, "verify_binds", swap_then_verify):
+            with self.assertRaises(dispatch.Refusal):
+                self.run_job()
 
     def test_input_changed_between_record_and_launch(self):
         original = dispatch.JobFiles.rehash_input
@@ -464,10 +486,11 @@ class Dispatcher(unittest.TestCase):
         self.assertEqual(record_low["conclusion"], "neutral")
 
     def run_job_fresh(self, behaviour):
+        old = self.job_root
         self.job_id = secrets.token_hex(16)
-        old = self.spool
-        self.spool = os.path.join(self.config["spool"], self.job_id)
-        os.rename(old, self.spool)
+        self.job_root = os.path.join(self.config["scratch"], self.job_id)
+        os.rename(old, self.job_root)
+        self.spool = os.path.join(self.job_root, "spool")
         return self.run_job(behaviour)
 
     def test_host_refusals_never_launch(self):
@@ -518,6 +541,49 @@ class Properties(unittest.TestCase):
         missing = dict(good)
         del missing["MemoryMax"]
         self.assertTrue(dispatch.property_mismatches(missing, expected))
+
+    def test_shape_kinds(self):
+        expected = {
+            "SystemCallFilter": {"kind": "syscall-allowlist", "value": ["mount", "ptrace"]},
+            "BindPaths": {"kind": "binds", "value": ["/dev/kvm", "/s/%i/job/result.raw"]},
+            "BindReadOnlyPaths": {"kind": "binds-plus-store", "value": ["/s/%i/job/args"]},
+            "InaccessiblePaths": {"kind": "includes", "value": ["/mnt", "/run/user"]},
+            "ExecStart": {"kind": "contains", "value": "/nix/store/x-helix-ci-vmm-unit-b"},
+        }
+        good = {
+            "SystemCallFilter": "read write ioctl",
+            "BindPaths": "/dev/kvm:/dev/kvm:rbind /s/ID/job/result.raw:/job/result.raw:rbind",
+            "BindReadOnlyPaths": "/s/ID/job/args:/job/args:rbind /nix/store/abc:/nix/store/abc:rbind",
+            "InaccessiblePaths": "-+/run/confinement/x -/mnt -/run/user",
+            "ExecStart": "{ path=/nix/store/x-helix-ci-vmm-unit-b ; argv[]=/nix/store/x-helix-ci-vmm-unit-b ; }",
+        }
+        self.assertEqual(dispatch.property_mismatches(good, expected, "ID"), [])
+        for key, bad in (
+            ("SystemCallFilter", "read mount"), ("SystemCallFilter", "~read"), ("SystemCallFilter", ""),
+            ("BindPaths", "/dev/kvm:/dev/kvm /s/ID/job/result.raw:/x /home:/home"),
+            ("BindPaths", "/dev/kvm:/dev/kvm"),
+            ("BindReadOnlyPaths", "/s/ID/job/args:/a /etc:/etc"),
+            ("BindReadOnlyPaths", "/s/OTHER/job/args:/a"),
+            ("InaccessiblePaths", "-/mnt"),
+            ("ExecStart", "{ path=/bin/sh ; }"),
+        ):
+            with self.subTest(key=key, bad=bad):
+                self.assertTrue(dispatch.property_mismatches(dict(good, **{key: bad}), expected, "ID"))
+
+    def test_start_goes_through_the_platform_helper(self):
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with mock.patch.object(dispatch.subprocess, "run", fake_run):
+            dispatch.Systemd("/bin/systemctl", "/run/platform").start(f"helix-ci-job-unit-b@{'a' * 32}.service")
+        self.assertEqual(calls, [["/run/platform", "start", "a" * 32, "--template", "helix-ci-job-unit-b@"]])
+
+    def test_problem_names(self):
+        problems = dispatch.property_mismatches({"MemoryMax": "8"}, {"MemoryMax": {"kind": "eq", "value": "1"}})
+        self.assertEqual(dispatch.problem_names(problems), ["MemoryMax"])
 
     def test_repeated_show_keys_are_kept(self):
         self.assertEqual(dispatch.parse_show("DeviceAllow=a r\nDeviceAllow=b rw\nX=1")["DeviceAllow"], "a r\nb rw")

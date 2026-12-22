@@ -14,22 +14,45 @@
 # (helix-ci-run, helix-ci-activation-check). The owner activates only after
 # the increment 2 activation checklist passes (docs/helix-ci.md).
 #
-# Units, all in helix-ci.slice and all with ceilings outside the guest:
-#   helix-ci-job-<recipe>@<id>       Cloud Hypervisor for one job (one template
-#                                    per recipe, so RuntimeMaxSec is a real unit
-#                                    property; review M5)
-#   helix-ci-probe-<recipe>@<id>     the same unit with HELIX_CI_PROBE=1: the
-#                                    posture probe instead of the VMM (M13)
-#   helix-ci-guestprobe-svm-probe@<id>  the same sandbox, booting the
-#                                    guest-root probe image (B1, H7)
-#   helix-ci-fetch@<id>              verifies a submitted input (B2, H1, H2)
-#   helix-ci-dispatch@<id>           launches, watches, decides (H6, M4, M5, M8)
+# It runs on the increment 3 host platform (services/helix-ci-platform.nix),
+# which it requires. The platform owns, through drop-ins on every
+# `helix-ci-*` unit: the slices (helix-ci.slice; jobs in helix-ci-job.slice),
+# root admission, gaming and sleep conflicts, the 5 s stop, and the
+# loop-mounted /var/lib/helix-ci with its scratch/ and results/ directories,
+# recovery and rotation. This module declares only what a unit does and its
+# own sandbox and ceilings.
+#
+# Units:
+#   helix-ci-job-<recipe>@<id>        Cloud Hypervisor for one job (one template
+#                                     per recipe, so RuntimeMaxSec is a real unit
+#                                     property; review M5)
+#   helix-ci-job-probe-<recipe>@<id>  the same unit with HELIX_CI_PROBE=1: the
+#                                     posture probe instead of the VMM (M13)
+#   helix-ci-job-guestprobe@<id>      the same sandbox, booting the guest-root
+#                                     probe image (B1, H7)
+#   helix-ci-fetch@<id>               verifies a submitted input (B2, H1, H2)
+#   helix-ci-dispatch@<id>            launches, watches, decides (H6, M4, M5, M8)
+# Every VMM template is named helix-ci-job-*, so the platform's job drop-in
+# (helix-ci-job-.service.d) applies to all of them alike: the same slice,
+# admission and limits for a probe as for the job it stands in for.
+#
+# Per-job state lives in /var/lib/helix-ci/scratch/<id> on the platform's
+# image, which recovery clears after a reboot or resume:
+#   scratch/<id>/            helix-ci:helix-ci 0750, created by helix-ci-submit
+#   scratch/<id>/spool/      helix-ci-fetch:helix-ci 2750 (request, input, facts)
+#   scratch/<id>/job/        helix-ci 0700, the dispatcher's job files
+#   scratch/<id>/record.json the dispatcher's record; submit copies it to
+#                            results/<id>.json and removes scratch/<id>
 let
   cfg = config.helix.ci;
+  platform = config.helix.ci.platform;
   helix = import ../config/helix.nix;
   infernalnexus = import ../config/infernalnexus.nix;
   python = pkgs.python312;
   stateRoot = "/var/lib/helix-ci";
+  scratch = "${stateRoot}/scratch";
+  results = "${stateRoot}/results";
+  jobDir = "${scratch}/%i/job";
   images = {
     job = import ../ci/image.nix { };
     probe = import ../ci/image.nix { variant = "probe"; };
@@ -43,12 +66,28 @@ let
   guestMemoryMiB = 4096;
   memoryMax = 4608 * 1024 * 1024;
   allowedCPUs = "4-7,12-15";
+  tasksMax = 64;
   # The host ceiling sits above the guest's own deadlines (boot, input
   # clone and the recipe timeout), so a guest-side timeout is still recorded
   # by the guest; the host ceiling catches a guest that stops cooperating.
   bootMarginSec = 300;
   runtimeFor = recipe: recipe.timeoutSec + bootMarginSec;
   probeRuntimeSec = 120;
+
+  # The platform's job drop-in decides the job slice; the expected value is
+  # read from it, so the two cannot drift apart.
+  jobDropInName = "helix-ci-job-.service.d/zz-helix-ci-b-job.conf";
+  jobSlice =
+    let
+      found = builtins.match ".*\nSlice=([^\n]+)\n.*" (platform.dropIns.${jobDropInName} or "");
+    in
+    if found == null then "missing-from-platform" else builtins.head found;
+
+  templates = {
+    job = name: "helix-ci-job-${name}@";
+    probe = name: "helix-ci-job-probe-${name}@";
+    guestprobe = "helix-ci-job-guestprobe@";
+  };
 
   # What the posture probe must find denied, from Helix's own configuration.
   mountPoints = lib.filter (path: lib.hasPrefix "/mnt" path || lib.hasPrefix "/media" path) (
@@ -70,9 +109,8 @@ let
       "/etc/ssh"
       "/var/lib"
       stateRoot
-      "${stateRoot}/spool"
-      "${stateRoot}/jobs"
-      "${stateRoot}/results"
+      scratch
+      results
       "/boot"
       "/nix/var"
       "/run/current-system"
@@ -134,9 +172,22 @@ let
       61184
       65519
     ];
+    # The limits the kernel must actually enforce on the probe's own cgroup
+    # (read from /sys/fs/cgroup inside the running unit), and the slice.
+    cgroup = {
+      slice = jobSlice;
+      "memory.max" = toString memoryMax;
+      "memory.swap.max" = "0";
+      "pids.max" = toString tasksMax;
+      "cpu.max" = "${toString (vcpus * 100000)} 100000";
+      "cpuset.cpus.effective" = allowedCPUs;
+    };
+    # Containment: a child allocating this much must be OOM-killed inside the
+    # unit, and no more than pids.max tasks may exist.
+    exceed_memory_bytes = memoryMax + 1024 * 1024 * 1024;
+    exceed_tasks = tasksMax + 32;
   };
   postureSpec = pkgs.writeText "helix-ci-posture.json" (builtins.toJSON posture);
-  expected = lib.mapAttrs (_: expectedFor) runtimeSeconds;
 
   hostScripts = pkgs.runCommand "helix-ci-host-scripts" { } ''
     mkdir -p "$out"
@@ -172,28 +223,47 @@ let
         (builtins.readFile ../scripts/helix-ci-vmm.sh)
     );
 
+  inaccessible = [
+    "-/mnt"
+    "-/media"
+    "-/run/user"
+    "-/home"
+    "-${scratch}"
+    "-${results}"
+  ];
+  bindPaths = [
+    "/dev/kvm"
+    "${jobDir}/result.raw:/job/result.raw"
+    "${jobDir}/serial.log:/job/serial.log"
+    "${jobDir}/console.log:/job/console.log"
+  ];
+  bindReadOnlyPaths = [
+    "${jobDir}/input.raw:/job/input.raw"
+    "${jobDir}/args:/job/args"
+  ];
+
   # The single source of truth for the job sandbox (review M1, L3): every
   # job, probe and guest-probe template is built from it, and the dispatcher
-  # checks the effective values before each launch (M5).
+  # checks the effective values before each launch (M5). Placement (slice),
+  # admission, sleep and gaming conditions and the stop timeout come from the
+  # platform's drop-ins.
   ciSandbox = runtimeSec: {
     Type = "simple";
-    Slice = "helix-ci.slice";
     DynamicUser = true;
     SupplementaryGroups = [ "kvm" ];
+    # PrivateUsers= stays off. DynamicUser already gives a fresh uid with no
+    # capabilities; a private user namespace would add nothing to that while
+    # leaving the kvm group unmapped inside it, so the one thing this unit
+    # must reach would depend on how the kernel treats an unmapped
+    # supplementary group. The confinement module defaults it on; this
+    # overrides that default deliberately.
+    PrivateUsers = false;
     # Devices: only /dev/kvm, bound into a private /dev.
     PrivateDevices = true;
     DevicePolicy = "closed";
     DeviceAllow = [ "/dev/kvm rw" ];
-    BindPaths = [
-      "/dev/kvm"
-      "${stateRoot}/jobs/%i/result.raw:/job/result.raw"
-      "${stateRoot}/jobs/%i/serial.log:/job/serial.log"
-      "${stateRoot}/jobs/%i/console.log:/job/console.log"
-    ];
-    BindReadOnlyPaths = [
-      "${stateRoot}/jobs/%i/input.raw:/job/input.raw"
-      "${stateRoot}/jobs/%i/args:/job/args"
-    ];
+    BindPaths = bindPaths;
+    BindReadOnlyPaths = bindReadOnlyPaths;
     # Network: none at all.
     PrivateNetwork = true;
     IPAddressDeny = "any";
@@ -203,17 +273,11 @@ let
     # out even if a future change widened the root.
     ProtectSystem = "strict";
     ProtectHome = true;
-    InaccessiblePaths = [
-      "-/mnt"
-      "-/media"
-      "-/run/user"
-      "-/home"
-      "-${stateRoot}/spool"
-      "-${stateRoot}/results"
-    ];
-    PrivateTmp = true;
+    InaccessiblePaths = inaccessible;
+    # /tmp and /var/tmp on a private tmpfs, never the root disk; its pages
+    # are charged to this unit's memory ceiling.
+    PrivateTmp = "disconnected";
     PrivateIPC = true;
-    PrivateUsers = false;
     UMask = "0077";
     KeyringMode = "private";
     RemoveIPC = true;
@@ -236,7 +300,8 @@ let
     LockPersonality = true;
     SystemCallArchitectures = "native";
     SystemCallFilter = [ "@system-service" ];
-    # Resources, all outside the guest.
+    # Resources, all outside the guest (the platform's helix-ci-job.slice
+    # also caps memory at 4608M; the smaller ceiling wins).
     MemoryMax = toString memoryMax;
     MemorySwapMax = "0";
     CPUQuota = "${toString (vcpus * 100)}%";
@@ -245,7 +310,12 @@ let
     CPUSchedulingPolicy = "idle";
     Nice = 19;
     IOSchedulingClass = "idle";
-    TasksMax = 64;
+    TasksMax = tasksMax;
+    # An OOM kill inside the unit does not stop the unit: the VMM is a single
+    # process, so an OOM kill ends it either way, and the posture probe must
+    # survive its own containment test (a child allocating past the ceiling)
+    # to report it. systemd's default, stop, would end the probe first.
+    OOMPolicy = "continue";
     RuntimeMaxSec = runtimeSec;
     TimeoutStopSec = 5;
     LimitCORE = 0;
@@ -257,9 +327,6 @@ let
     LogRateLimitIntervalSec = "30s";
     LogRateLimitBurst = 200;
     LogLevelMax = "notice";
-    # Gaming always wins at admission; the dispatcher also stops a running
-    # job the moment a game starts.
-    ExecCondition = lib.optional config.helix.resources.enable "+${config.helix.resources.command} admit";
   };
 
   jobTemplate =
@@ -277,20 +344,16 @@ let
         mode = "full-apivfs";
         binSh = null;
       };
-      conflicts = [ "sleep.target" ];
-      before = [ "sleep.target" ];
-      unitConfig = {
-        ConditionPathExists = "!/run/helix-resources/gaming";
-        CollectMode = "inactive";
-      };
+      unitConfig.CollectMode = "inactive";
       serviceConfig = ciSandbox runtimeSec // {
         ExecStart = "${launcher name image}";
         Environment = lib.optional probe "HELIX_CI_PROBE=1";
       };
     };
 
-  # The values the dispatcher requires `systemctl show` to report (M5).
-  expectedFor = runtimeSec: {
+  # The values the dispatcher requires `systemctl show` to report (M5). "%i"
+  # in a value is the instance being checked.
+  expectedFor = name: image: runtimeSec: {
     MemoryMax = {
       kind = "eq";
       value = toString memoryMax;
@@ -301,7 +364,11 @@ let
     };
     TasksMax = {
       kind = "eq";
-      value = "64";
+      value = toString tasksMax;
+    };
+    OOMPolicy = {
+      kind = "eq";
+      value = "continue";
     };
     RuntimeMaxUSec = {
       kind = "usec";
@@ -351,6 +418,10 @@ let
       kind = "eq";
       value = "yes";
     };
+    PrivateTmp = {
+      kind = "eq";
+      value = "disconnected";
+    };
     IPAddressDeny = {
       kind = "deny-all";
       value = "any";
@@ -358,6 +429,28 @@ let
     RestrictAddressFamilies = {
       kind = "eq";
       value = "AF_UNIX";
+    };
+    RestrictNamespaces = {
+      kind = "eq";
+      value = "yes";
+    };
+    SystemCallFilter = {
+      kind = "syscall-allowlist";
+      value = [
+        "mount"
+        "umount2"
+        "pivot_root"
+        "kexec_load"
+        "init_module"
+        "finit_module"
+        "delete_module"
+        "reboot"
+        "swapon"
+        "ptrace"
+        "bpf"
+        "perf_event_open"
+        "open_by_handle_at"
+      ];
     };
     DynamicUser = {
       kind = "eq";
@@ -405,19 +498,37 @@ let
     };
     Slice = {
       kind = "eq";
-      value = "helix-ci.slice";
+      value = jobSlice;
+    };
+    BindPaths = {
+      kind = "binds";
+      value = map (entry: builtins.head (lib.splitString ":" entry)) bindPaths;
+    };
+    BindReadOnlyPaths = {
+      # The confinement chroot also binds the launcher's closure, read-only;
+      # any other source must be a store path.
+      kind = "binds-plus-store";
+      value = map (entry: builtins.head (lib.splitString ":" entry)) bindReadOnlyPaths;
+    };
+    InaccessiblePaths = {
+      kind = "includes";
+      value = map (lib.removePrefix "-") inaccessible;
+    };
+    ExecStart = {
+      kind = "contains";
+      value = "${launcher name image}";
     };
   };
 
-  templates =
+  services =
     lib.concatMapAttrs (name: recipe: {
-      "helix-ci-job-${name}@" = jobTemplate {
+      ${templates.job name} = jobTemplate {
         description = "Helix CI job ${name} %i (Cloud Hypervisor, no network)";
         inherit name;
         image = images.job;
         runtimeSec = runtimeFor recipe;
       };
-      "helix-ci-probe-${name}@" = jobTemplate {
+      ${templates.probe name} = jobTemplate {
         description = "Helix CI posture probe in the ${name} job template %i";
         inherit name;
         image = images.job;
@@ -426,7 +537,7 @@ let
       };
     }) recipes
     // {
-      "helix-ci-guestprobe-svm-probe@" = jobTemplate {
+      ${templates.guestprobe} = jobTemplate {
         description = "Helix CI guest-root probe %i (SVM hidden, reset ends the VMM)";
         name = "svm-probe";
         image = images.probe;
@@ -434,31 +545,43 @@ let
       };
     };
 
+  # Expected properties, by template name.
+  expected =
+    lib.concatMapAttrs (name: recipe: {
+      ${templates.job name} = expectedFor name images.job (runtimeFor recipe);
+      ${templates.probe name} = expectedFor name images.job (runtimeFor recipe);
+    }) recipes
+    // {
+      ${templates.guestprobe} = expectedFor "svm-probe" images.probe probeRuntimeSec;
+    };
   runtimeSeconds = lib.mapAttrs (_: runtimeFor) recipes // {
     svm-probe = probeRuntimeSec;
   };
 
   ciConfig = pkgs.writeText "helix-ci-config.json" (
     builtins.toJSON {
-      spool = "${stateRoot}/spool";
-      jobs = "${stateRoot}/jobs";
-      results = "${stateRoot}/results";
+      inherit scratch results;
       recipes = recipesJson;
       systemctl = "${config.systemd.package}/bin/systemctl";
+      platform = platform.command;
       gamingPath = "/run/helix-resources/gaming";
-      inherit bootMarginSec;
+      inherit bootMarginSec expected;
+      units = {
+        job = lib.mapAttrs (name: _: templates.job name) recipes;
+        probe = lib.mapAttrs (name: _: templates.probe name) recipes;
+        inherit (templates) guestprobe;
+      };
       images = {
         job = "${images.job}";
         probe = "${images.probe}";
       };
-      inherit expected;
     }
   );
 
-  # Trusted host units: bounded, no network, no owner paths (review H2).
+  # Trusted host units: bounded, no network, no owner paths (review H2). The
+  # platform drop-in places them in helix-ci.slice and gates their start.
   hostUnit = {
     Type = "oneshot";
-    Slice = "helix-ci.slice";
     MemorySwapMax = "0";
     TasksMax = 64;
     CPUWeight = "idle";
@@ -474,7 +597,7 @@ let
       "-/media"
       "-/run/user"
     ];
-    PrivateTmp = true;
+    PrivateTmp = "disconnected";
     PrivateDevices = true;
     ProtectProc = "invisible";
     ProcSubset = "pid";
@@ -510,10 +633,11 @@ let
   );
   helixCiActivationCheck = pkgs.writeShellScriptBin "helix-ci-activation-check" (
     builtins.replaceStrings
-      [ "@cloudHypervisor@" "@recipes@" ]
+      [ "@cloudHypervisor@" "@recipes@" "@python@" ]
       [
         "${pkgs.cloud-hypervisor}/bin/cloud-hypervisor"
         (lib.concatStringsSep " " (builtins.attrNames recipes))
+        "${python}/bin/python3"
       ]
       (builtins.readFile ../scripts/helix-ci-activation-check.sh)
   );
@@ -532,11 +656,13 @@ in
           expected
           hostScripts
           images
+          jobSlice
           launcher
           posture
           postureSpec
           recipes
           runtimeSeconds
+          services
           templates
           ;
         commands = [
@@ -552,12 +678,22 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = config.helix.resources.enable;
-        message = "helix.ci runs only under the Helix gaming arbiter (helix.resources.enable).";
+        assertion = platform.enable;
+        message = "helix.ci runs on the Helix CI host platform (helix.ci.platform.enable): its slices, admission, storage and recovery.";
       }
       {
         assertion = config.security.polkit.enable;
         message = "helix.ci's dispatcher starts job units through a polkit rule (security.polkit.enable).";
+      }
+      {
+        assertion = builtins.all (name: !(lib.hasPrefix "probe-" name || name == "guestprobe")) (
+          builtins.attrNames recipes
+        );
+        message = "A Helix CI recipe name collides with the probe templates (probe-*, guestprobe).";
+      }
+      {
+        assertion = jobSlice != "missing-from-platform";
+        message = "The Helix CI platform's job drop-in no longer sets Slice=; the launcher's expected slice is read from it.";
       }
     ];
 
@@ -580,73 +716,45 @@ in
       };
     };
 
-    systemd = {
-      slices.helix-ci = {
-        description = "Helix CI (preemptible; every unit has its own ceilings)";
-        sliceConfig = {
-          ManagedOOMMemoryPressure = "kill";
-          MemoryMax = "6G";
-          MemorySwapMax = "0";
-          CPUWeight = "idle";
+    systemd.services = services // {
+      "helix-ci-fetch@" = {
+        description = "Helix CI: verify submitted input %i (bounded, no network)";
+        path = [ pkgs.gitMinimal ];
+        serviceConfig = hostUnit // {
+          User = "helix-ci-fetch";
+          Group = "helix-ci-fetch";
+          SupplementaryGroups = [ "helix-ci" ];
+          MemoryMax = "1G";
+          # RuntimeMaxSec= is ignored for oneshot units (systemd-analyze
+          # verify says so); a oneshot's run is bounded by TimeoutStartSec=.
+          TimeoutStartSec = 300;
+          LimitFSIZE = "1G";
+          ReadWritePaths = [ "${scratch}/%i/spool" ];
+          ExecStart = "${python}/bin/python3 -I -B ${hostScripts}/helix-ci-fetch.py --recipes ${recipesJson} --spool ${scratch}/%i/spool";
         };
       };
-
-      tmpfiles.rules = [
-        "d ${stateRoot} 0755 root root -"
-        "d ${stateRoot}/spool 0711 root root -"
-        "d ${stateRoot}/jobs 0700 helix-ci helix-ci -"
-        "d ${stateRoot}/results 0750 helix-ci helix-ci 30d"
-      ];
-
-      services = templates // {
-        "helix-ci-fetch@" = {
-          description = "Helix CI: verify submitted input %i (bounded, no network)";
-          path = [ pkgs.gitMinimal ];
-          unitConfig.ConditionPathExists = "!/run/helix-resources/gaming";
-          serviceConfig = hostUnit // {
-            User = "helix-ci-fetch";
-            Group = "helix-ci-fetch";
-            SupplementaryGroups = [ "helix-ci" ];
-            MemoryMax = "1G";
-            # RuntimeMaxSec= is ignored for oneshot units (systemd-analyze
-            # verify says so); a oneshot's run is bounded by TimeoutStartSec=.
-            TimeoutStartSec = 300;
-            LimitFSIZE = "1G";
-            ReadWritePaths = [ "${stateRoot}/spool/%i" ];
-            InaccessiblePaths = hostUnit.InaccessiblePaths ++ [
-              "-${stateRoot}/jobs"
-              "-${stateRoot}/results"
-            ];
-            ExecStart = "${python}/bin/python3 -I -B ${hostScripts}/helix-ci-fetch.py --recipes ${recipesJson} --spool ${stateRoot}/spool/%i";
-          };
-        };
-        "helix-ci-dispatch@" = {
-          description = "Helix CI: dispatch %i (launch, watch, decide)";
-          serviceConfig = hostUnit // {
-            User = "helix-ci";
-            Group = "helix-ci";
-            MemoryMax = "512M";
-            TimeoutStartSec = lib.foldl' lib.max 0 (builtins.attrValues runtimeSeconds) + 600;
-            LimitFSIZE = "128M";
-            ReadWritePaths = [
-              "${stateRoot}/jobs"
-              "${stateRoot}/results"
-            ];
-            ExecStart = "${python}/bin/python3 -I -B ${hostScripts}/helix-ci-dispatch.py --config ${ciConfig} %i";
-          };
+      "helix-ci-dispatch@" = {
+        description = "Helix CI: dispatch %i (launch, watch, decide)";
+        serviceConfig = hostUnit // {
+          User = "helix-ci";
+          Group = "helix-ci";
+          MemoryMax = "512M";
+          TimeoutStartSec = lib.foldl' lib.max 0 (builtins.attrValues runtimeSeconds) + 600;
+          LimitFSIZE = "128M";
+          ReadWritePaths = [ "${scratch}/%i" ];
+          ExecStart = "${python}/bin/python3 -I -B ${hostScripts}/helix-ci-dispatch.py --config ${ciConfig} %i";
         };
       };
     };
 
-    # The dispatcher (and nothing else) may start and stop job, probe and
-    # guest-probe instances whose names it generated; it cannot touch any
-    # other unit.
+    # The dispatcher (and nothing else) may start and stop job-template
+    # instances whose names it generated; it cannot touch any other unit.
     security.polkit.extraConfig = ''
       polkit.addRule(function(action, subject) {
         if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "helix-ci") {
           var unit = action.lookup("unit");
           var verb = action.lookup("verb");
-          if (unit && /^helix-ci-(job|probe|guestprobe)-[a-z0-9-]+@[0-9a-f]{32}\.service$/.test(unit)
+          if (unit && /^helix-ci-job-[a-z0-9-]+@[0-9a-f]{32}\.service$/.test(unit)
               && (verb == "start" || verb == "stop")) {
             return polkit.Result.YES;
           }

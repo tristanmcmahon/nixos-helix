@@ -14,15 +14,21 @@
 #      accepted, the serial port carries markers, the console carries guest
 #      output, a guest reset ends the VMM and the guest-written qcow2 header
 #      stays raw bytes in a 64 MiB file (H7)
-#   4. the posture probe, in each recipe's real template, is denied home,
-#      the NAS and game mounts, /run/user, secrets, state, the ledger, D-Bus,
-#      journald, userdb, GPU and vhost devices, the LAN and Ollama, and
-#      other processes; its `systemctl show` equals the job's (M1, M13)
+#   4. the posture probe, in each recipe's real template (same slice,
+#      platform drop-ins and admission as the job), is denied home, the NAS
+#      and game mounts, /run/user, secrets, state, the ledger, D-Bus,
+#      journald, userdb, GPU and vhost devices, the LAN and Ollama, and other
+#      processes; reads its own cgroup's real memory.max, memory.swap.max,
+#      pids.max, cpu.max and cpuset.cpus.effective and its SCHED_IDLE policy;
+#      shows a child allocating past the ceiling is OOM-killed inside the
+#      unit and that threads beyond pids.max cannot start; and its
+#      `systemctl show` equals the job's (M1, M13)
 #   5. effective limits: each job template reports exactly the generated
-#      values, and a deliberately mis-set MemoryMax in a runtime drop-in is
-#      refused as neutral (M5)
-#   6. optional first benign runs: --benign RECIPE=DIR runs that recipe on
-#      DIR's HEAD and requires success (boot, total, memory.peak printed)
+#      values (match), and a deliberately mis-set MemoryMax in a runtime
+#      drop-in gives conclusion neutral naming MemoryMax (M5)
+#   6. first benign runs: --benign RECIPE=DIR runs that recipe on DIR's
+#      HEAD and requires success (boot, total, memory.peak printed). It is
+#      REQUIRED before activation; without --benign the check cannot pass.
 #
 # It boots VMs, so a game must not be running. It needs sudo for
 # helix-ci-submit and for the temporary drop-in of item 5, which it removes.
@@ -56,11 +62,21 @@ fail() {
   failures=$((failures + 1))
 }
 # Run a submit mode; print its record indented; succeed when it passed.
+# The record is kept in $record for the caller.
+record=''
 submit() {
-  local out status=0
-  out=$(sudo helix-ci-submit "$@") || status=$?
-  printf '%s\n' "$out" | sed 's/^/      /'
+  local status=0
+  record=$(sudo helix-ci-submit "$@") || status=$?
+  printf '%s\n' "$record" | sed 's/^/      /'
   return "$status"
+}
+# Whether the last record says neutral and names the given property.
+neutral_naming() {
+  @python@ -I -c '
+import json, sys
+record = json.loads(sys.argv[1])
+sys.exit(0 if record.get("conclusion") == "neutral" and sys.argv[2] in record.get("problem_properties", []) else 1)
+' "$record" "$1"
 }
 
 printf '== 1. host hardening (increment 0)\n'
@@ -99,10 +115,11 @@ for recipe in "${recipes[@]}"; do
   sudo mkdir -p "$dropin"
   printf '[Service]\nMemoryMax=8G\n' | sudo tee "$dropin/90-activation-mismatch.conf" >/dev/null
   sudo systemctl daemon-reload
-  if submit properties --recipe "$recipe" --instance "$instance"; then
-    fail "a mis-set MemoryMax on helix-ci-job-$recipe@$instance was NOT refused"
+  submit properties --recipe "$recipe" --instance "$instance" || true
+  if neutral_naming MemoryMax; then
+    pass "a mis-set MemoryMax on helix-ci-job-$recipe@$instance is refused: neutral, naming MemoryMax"
   else
-    pass "a mis-set MemoryMax on helix-ci-job-$recipe@$instance is refused (neutral)"
+    fail "a mis-set MemoryMax on helix-ci-job-$recipe@$instance was not refused as neutral naming MemoryMax"
   fi
   sudo rm -rf -- "$dropin"
   sudo systemctl daemon-reload
@@ -121,11 +138,16 @@ if ((${#benign[@]})); then
     fi
   done
 else
-  printf '== 6. first benign runs: skipped (pass --benign RECIPE=DIR)\n'
+  printf '== 6. first benign runs: SKIPPED (pass --benign RECIPE=DIR for every recipe)\n'
 fi
 
 if ((failures)); then
   printf '\nFAIL: %d item(s) failed. Do not activate Helix CI.\n' "$failures"
   exit 1
+fi
+if ((${#benign[@]} == 0)); then
+  printf '\nINCOMPLETE: items 1-5 passed, but item 6 (first benign runs) was skipped and is required.\n'
+  printf 'Run again with --benign RECIPE=DIR for each recipe before activating.\n'
+  exit 3
 fi
 printf '\nPASS: every activation item passed.\n'

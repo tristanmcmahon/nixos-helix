@@ -4,14 +4,19 @@
 Run through sudo by helix-ci-run and helix-ci-activation-check. Root never
 runs git and never reads a file the job wrote (review B2, H6). It:
 
-1. creates a fresh spool directory /var/lib/helix-ci/spool/<id>, owned by
-   helix-ci-fetch with group helix-ci;
-2. for a job, copies at most the input bound of bytes from **standard
+1. refuses unless the platform's scratch image is mounted at
+   /var/lib/helix-ci (nothing is ever written to the root disk);
+2. creates scratch/<id> (helix-ci, 0750) and scratch/<id>/spool
+   (helix-ci-fetch:helix-ci, setgid 2750) on that image; the platform's
+   recovery removes anything left in scratch/ after a reboot or resume;
+3. for a job, copies at most the input bound of bytes from **standard
    input** (so the caller's own permissions decide what can be read) into
-   submitted.raw, and writes request.json;
-3. starts helix-ci-fetch@<id> (jobs only) and then helix-ci-dispatch@<id>,
+   spool/submitted.raw, and writes spool/request.json;
+4. starts helix-ci-fetch@<id> (jobs only) and then helix-ci-dispatch@<id>,
    both with --job-mode=fail and --wait;
-4. prints the dispatcher's record and removes the spool directory.
+5. copies the dispatcher's record (scratch/<id>/record.json, written by
+   the trusted dispatcher, never by a job) to results/<id>.json, prints it
+   and removes scratch/<id>.
 
 Usage:
   helix-ci-submit job --recipe NAME --sha SHA < framed-input
@@ -30,6 +35,7 @@ import pwd
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -73,15 +79,31 @@ def main(argv=None):
     if args.mode == "job" and sys.stdin.isatty():
         raise SystemExit("helix-ci-submit job reads the framed input from standard input")
 
+    scratch, results = config["scratch"], config["results"]
+    if not os.path.ismount(os.path.dirname(scratch)):
+        raise SystemExit("helix-ci-submit: the Helix CI scratch image is not mounted (see helix-cistore-image and the platform)")
+    for directory, mode in ((scratch, 0o711), (results, 0o755)):
+        try:
+            os.mkdir(directory, mode)  # normally made by the platform's recovery
+        except FileExistsError:
+            pass
+        info = os.lstat(directory)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0:
+            raise SystemExit(f"helix-ci-submit: {directory} is not a root-owned directory")
     job_id = secrets.token_hex(16)
-    spool = os.path.join(config["spool"], job_id)
+    job_root = os.path.join(scratch, job_id)
+    spool = os.path.join(job_root, "spool")
+    ci_uid = pwd.getpwnam("helix-ci").pw_uid
     fetch_uid = pwd.getpwnam("helix-ci-fetch").pw_uid
     ci_gid = grp.getgrnam("helix-ci").gr_gid
-    os.mkdir(spool, 0o750)
+    os.mkdir(job_root, 0o700)
+    os.mkdir(spool, 0o700)
     os.chown(spool, fetch_uid, ci_gid)
     # setgid: what helix-ci-fetch writes here is group helix-ci, so the
     # dispatcher can read it and nobody else can.
     os.chmod(spool, 0o2750)
+    os.chown(job_root, ci_uid, ci_gid)
+    os.chmod(job_root, 0o750)
     try:
         request = {"mode": args.mode, "recipe": args.recipe, "sha": args.sha, "instance": args.instance}
         descriptor = os.open(os.path.join(spool, "request.json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o444)
@@ -99,20 +121,26 @@ def main(argv=None):
             subprocess.run([systemctl, "start", "--wait", "--job-mode=fail", f"helix-ci-fetch@{job_id}.service"], check=False)
         print(f"helix-ci-submit: {args.mode} {job_id}: dispatching", file=sys.stderr, flush=True)
         subprocess.run([systemctl, "start", "--wait", "--job-mode=fail", f"helix-ci-dispatch@{job_id}.service"], check=False)
-        record_path = os.path.join(config["results"], f"{job_id}.json")
+        record_path = os.path.join(job_root, "record.json")
         try:
-            descriptor = os.open(record_path, os.O_RDONLY | os.O_NOFOLLOW)
+            descriptor = os.open(record_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                os.close(descriptor)
+                raise FileNotFoundError(record_path)
         except FileNotFoundError:
             print(json.dumps({"id": job_id, "mode": args.mode, "conclusion": "neutral", "pass": False,
                               "reason": "the dispatcher wrote no record (see journalctl -u helix-ci-dispatch@" + job_id + ")"}))  # fmt: skip
             return 1
         with os.fdopen(descriptor) as handle:
             text = handle.read(4 * 1024 * 1024)
-        print(text)
         record = json.loads(text)
+        out = os.open(os.path.join(results, f"{job_id}.json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        with os.fdopen(out, "w") as handle:
+            handle.write(text)
+        print(text)
         return 0 if record.get("conclusion") in ("success", "match") or record.get("pass") is True else 1
     finally:
-        shutil.rmtree(spool, ignore_errors=True)
+        shutil.rmtree(job_root, ignore_errors=True)
 
 
 if __name__ == "__main__":

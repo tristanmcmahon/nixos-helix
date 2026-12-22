@@ -5,8 +5,10 @@ Runs as the helix-ci system user in helix-ci-dispatch@<id>.service (512M,
 bounded runtime, no network). It never runs git and never reads a file
 through a path the job could have replaced (review H6):
 
-- the job directory /var/lib/helix-ci/jobs/<id> is created here, mode 0700;
-  the job sees only five files, bound one by one into its unit;
+- the job directory scratch/<id>/job on the platform's image is created
+  here, mode 0700; the job sees only five files, bound one by one into its
+  unit, and just before the start each path is re-opened with O_PATH and
+  must name the very inode this process holds;
 - the input is copied from the fetch spool and hashed; the copy is hashed
   again immediately before launch (H1);
 - result.raw is created here at exactly 64 MiB and held open; the serial
@@ -14,7 +16,8 @@ through a path the job could have replaced (review H6):
   these descriptors, with fstat checks, never by path;
 - before every launch the unit's effective properties (systemctl show) are
   compared with the values Nix generated; any difference refuses the job as
-  neutral (M5); the start uses --job-mode=fail, so it never cancels a
+  neutral (M5); the start goes through the platform helper
+  (`helix-ci-platform start`, --job-mode=fail), so it never cancels a
   pending sleep (M6);
 - a second boot marker on the serial port stops the VMM (H7); a game
   starting stops the job (cancelled); a timeout below the recipe's CPU
@@ -27,8 +30,9 @@ Modes (the request.json that helix-ci-submit wrote, as root, says which):
   guest-probe  boot the guest-root probe image (B1, H7)
   properties   only compare a job instance's effective properties (M5)
 
-The record goes to /var/lib/helix-ci/results/<id>.json. Repositories are
-identified by numeric id (the recipe's repoId), never by name.
+The record goes to scratch/<id>/record.json; helix-ci-submit copies it into
+the platform's results/ directory. Repositories are identified by numeric id
+(the recipe's repoId), never by name.
 """
 
 from __future__ import annotations
@@ -124,11 +128,19 @@ def parse_timespan(text):
     return total
 
 
-def property_mismatches(shown, expected):
+def instantiate(value, instance):
+    if isinstance(value, str):
+        return value.replace("%i", instance)
+    if isinstance(value, list):
+        return [instantiate(item, instance) for item in value]
+    return value
+
+
+def property_mismatches(shown, expected, instance=""):
     """Every expected property that systemd does not report exactly (M5)."""
     problems = []
     for name, rule in sorted(expected.items()):
-        kind, want = rule["kind"], rule["value"]
+        kind, want = rule["kind"], instantiate(rule["value"], instance)
         have = shown.get(name)
         if have is None:
             problems.append(f"{name}: not reported")
@@ -148,6 +160,20 @@ def property_mismatches(shown, expected):
                 ok = want in entries and all(
                     entry == want or entry.split()[0] in PSEUDO_DEVICES for entry in entries
                 )
+            elif kind == "syscall-allowlist":
+                words = set(have.split())
+                ok = bool(words) and not have.startswith("~") and not words & set(want)
+            elif kind in ("binds", "binds-plus-store"):
+                sources = {entry.split(":", 1)[0].lstrip("-") for entry in have.split()}
+                extra = sources - set(want)
+                ok = set(want) <= sources and (
+                    not extra or (kind == "binds-plus-store" and all(path.startswith("/nix/store/") for path in extra))
+                )
+            elif kind == "includes":
+                tokens = {entry.lstrip("-+") for entry in have.split()}
+                ok = set(want) <= tokens
+            elif kind == "contains":
+                ok = want in have
             elif kind == "nonempty":
                 ok = have != ""
             else:
@@ -160,8 +186,9 @@ def property_mismatches(shown, expected):
 
 
 class Systemd:
-    def __init__(self, systemctl):
+    def __init__(self, systemctl, platform=None):
         self.systemctl = systemctl
+        self.platform = platform
 
     def run(self, *args, check=True):
         proc = subprocess.run([self.systemctl, *args], capture_output=True, text=True, timeout=60, check=False)
@@ -174,7 +201,13 @@ class Systemd:
         return parse_show(self.run(*args).stdout)
 
     def start(self, unit):
-        self.run("start", "--no-block", "--job-mode=fail", unit)
+        """Start through the platform helper: --job-mode=fail, never replace."""
+        template, _, rest = unit.partition("@")
+        instance = rest[: -len(".service")]
+        proc = subprocess.run([self.platform, "start", instance, "--template", f"{template}@"],
+                              capture_output=True, text=True, timeout=60, check=False)  # fmt: skip
+        if proc.returncode != 0:
+            raise Refusal(f"helix-ci-platform start failed: {proc.stderr.strip()[-300:]}")
 
     def stop(self, unit):
         self.run("stop", "--no-block", unit, check=False)
@@ -235,7 +268,7 @@ def sha256_fd(descriptor):
 
 
 def open_spool_file(spool, name, limit):
-    descriptor = os.open(os.path.join(spool, name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NOCTTY | os.O_CLOEXEC)
+    descriptor = os.open(os.path.join(spool, name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NOCTTY | os.O_CLOEXEC | os.O_NONBLOCK)
     info = os.fstat(descriptor)
     if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
         os.close(descriptor)
@@ -246,8 +279,8 @@ def open_spool_file(spool, name, limit):
 class JobFiles:
     """The dispatcher-owned job directory and the descriptors it holds."""
 
-    def __init__(self, jobs_root, job_id):
-        self.path = os.path.join(jobs_root, job_id)
+    def __init__(self, scratch, job_id):
+        self.path = os.path.join(scratch, job_id, "job")
         os.mkdir(self.path, 0o700)
         self.dir_fd = os.open(self.path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         self.fds = {}
@@ -278,12 +311,26 @@ class JobFiles:
 
     def rehash_input(self):
         """A fresh no-follow open of our own copy, just before launch (H1)."""
-        descriptor = os.open("input.raw", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=self.dir_fd)
+        descriptor = os.open("input.raw", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=self.dir_fd)
         try:
             checked_regular(descriptor)
             return sha256_fd(descriptor)
         finally:
             os.close(descriptor)
+
+    def verify_binds(self):
+        """Each path systemd will bind must be the inode this process holds."""
+        info = os.fstat(self.dir_fd)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise Refusal("the job directory is not ours alone")
+        for name, descriptor in self.fds.items():
+            probe = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=self.dir_fd)
+            try:
+                bound, held = os.fstat(probe), os.fstat(descriptor)
+            finally:
+                os.close(probe)
+            if not stat.S_ISREG(bound.st_mode) or (bound.st_dev, bound.st_ino) != (held.st_dev, held.st_ino):
+                raise Refusal(f"job file {name} was replaced before launch")
 
     def remove(self):
         for name, descriptor in self.fds.items():
@@ -301,6 +348,7 @@ class JobFiles:
 
 def watch(systemd, unit, files, limit_sec, gaming_path, poll=0.5, clock=time.monotonic, sleep=time.sleep):
     """Start the unit and follow it to the end; return what the host saw."""
+    files.verify_binds()
     started = clock()
     systemd.start(unit)
     seen = {"cancelled": False, "reset_stopped": False, "boot_at": None, "input_at": None, "deadline_stopped": False}
@@ -345,19 +393,26 @@ def watch(systemd, unit, files, limit_sec, gaming_path, poll=0.5, clock=time.mon
 # --- modes ---------------------------------------------------------------------------
 
 
-def unit_name(config, kind, recipe, job_id):
-    return f"helix-ci-{kind}-{recipe}@{job_id}.service"
+def template_for(config, kind, recipe=None):
+    """The template a kind of unit uses: job, probe (per recipe) or guestprobe."""
+    units = config["units"]
+    return units["guestprobe"] if kind == "guestprobe" else units[kind][recipe]
 
 
-def check_properties(systemd, config, recipe, kind, job_id):
-    unit = unit_name(config, kind, recipe, job_id)
-    expected = config["expected"][recipe]
+def check_properties(systemd, config, kind, recipe, instance):
+    template = template_for(config, kind, recipe)
+    unit = f"{template}{instance}.service"
+    expected = config["expected"][template]
     shown = systemd.show(unit, sorted(expected))
-    return unit, property_mismatches(shown, expected)
+    return unit, property_mismatches(shown, expected, instance)
+
+
+def problem_names(problems):
+    return sorted({problem.split(":", 1)[0] for problem in problems})
 
 
 def prepare(config, job_id, input_fd=None):
-    files = JobFiles(config["jobs"], job_id)
+    files = JobFiles(config["scratch"], job_id)
     files.create("result.raw", 0o666, RESULT_SIZE)
     files.create("serial.log", 0o666)
     files.create("console.log", 0o666)
@@ -377,7 +432,7 @@ def run_job(systemd, config, job_id, request, recipes):
         "image": config["images"]["job"], "repo_id": recipe["repoId"], "source": "local-tree",
         "sha": request["sha"],
     }  # fmt: skip
-    spool = os.path.join(config["spool"], job_id)
+    spool = os.path.join(config["scratch"], job_id, "spool")
     try:
         facts_fd = open_spool_file(spool, "facts.json", 64 * 1024)
         with os.fdopen(facts_fd, "rb") as handle:
@@ -400,7 +455,7 @@ def run_job(systemd, config, job_id, request, recipes):
     try:
         nonce = secrets.token_hex(16)
         files.write_args(nonce, request["sha"], facts["tree"])
-        unit, problems = check_properties(systemd, config, name, "job", job_id)
+        unit, problems = check_properties(systemd, config, "job", name, job_id)
         hash_ok = digest == facts["input_sha256"] and files.rehash_input() == digest
         seen = {}
         if not problems and hash_ok:
@@ -448,8 +503,8 @@ def run_posture(systemd, config, job_id, request):
     files, _ = prepare(config, job_id)
     try:
         files.write_args("0" * 32, "0" * 40, "0" * 40)
-        probe, probe_problems = check_properties(systemd, config, name, "probe", job_id)
-        job, job_problems = check_properties(systemd, config, name, "job", job_id)
+        probe, probe_problems = check_properties(systemd, config, "probe", name, job_id)
+        job, job_problems = check_properties(systemd, config, "job", name, job_id)
         probe_show = comparable(systemd.show(probe), probe, job)
         job_show = comparable(systemd.show(job), job, job)
         differing = sorted(key for key in set(probe_show) | set(job_show) if probe_show.get(key) != job_show.get(key))
@@ -465,6 +520,7 @@ def run_posture(systemd, config, job_id, request):
         return {
             "v": 1, "id": job_id, "mode": "posture", "recipe": name, "pass": passed,
             "property_problems": probe_problems + job_problems, "probe_vs_job_differences": differing,
+            "problem_properties": problem_names(probe_problems + job_problems),
             "probe_report": report, "unit_result": seen.get("unit_result"),
         }  # fmt: skip
     finally:
@@ -476,7 +532,7 @@ def run_guest_probe(systemd, config, job_id):
     try:
         nonce = secrets.token_hex(16)
         files.write_args(nonce, "0" * 40, "0" * 40)
-        unit, problems = check_properties(systemd, config, "svm-probe", "guestprobe", job_id)
+        unit, problems = check_properties(systemd, config, "guestprobe", None, job_id)
         seen = {}
         if not problems:
             seen = watch(systemd, unit, files, 120, config["gamingPath"])
@@ -496,7 +552,14 @@ def run_guest_probe(systemd, config, job_id):
             "one boot with this nonce": {"ok": boots == [f"HELIX-CI-BOOT {nonce}"], "detail": len(boots)},
             "guest-root probe passed": {"ok": bool(report and report.get("pass") is True), "detail": report},
             "reset ended the VMM": {
-                "ok": "HELIX-CI-SVM-PROBE-RESETTING" in lines and not seen.get("reset_stopped") and not seen.get("deadline_stopped"),
+                # exit-vmm: the reset ends the VMM cleanly (exit 0), with no
+                # second boot and no stop by the dispatcher.
+                "ok": "HELIX-CI-SVM-PROBE-RESETTING" in lines
+                and seen.get("unit_result") == "success"
+                and seen.get("exit_status") == 0
+                and not seen.get("reset_stopped")
+                and not seen.get("deadline_stopped")
+                and not seen.get("cancelled"),
                 "detail": {key: seen.get(key) for key in ("unit_result", "exit_status", "seconds")},
             },
             "result disk raw and 64 MiB": {
@@ -514,17 +577,23 @@ def run_guest_probe(systemd, config, job_id):
 
 
 def run_properties(systemd, config, job_id, request):
-    unit, problems = check_properties(systemd, config, request["recipe"], "job", request.get("instance") or job_id)
-    shown = systemd.show(unit, sorted(config["expected"][request["recipe"]]))
+    instance = request.get("instance") or job_id
+    unit, problems = check_properties(systemd, config, "job", request["recipe"], instance)
+    shown = systemd.show(unit, sorted(config["expected"][template_for(config, "job", request["recipe"])]))
     return {
         "v": 1, "id": job_id, "mode": "properties", "recipe": request["recipe"], "unit": unit,
-        "conclusion": "neutral" if problems else "match", "property_problems": problems, "effective": shown,
+        "conclusion": "neutral" if problems else "match", "property_problems": problems,
+        "problem_properties": problem_names(problems), "effective": shown,
     }  # fmt: skip
 
 
-def write_record(results, job_id, record):
-    descriptor = os.open(f"{job_id}.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640,
-                         dir_fd=os.open(results, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW))  # fmt: skip
+def write_record(scratch, job_id, record):
+    """scratch/<id>/record.json; helix-ci-submit copies it into results/."""
+    directory = os.open(os.path.join(scratch, job_id), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        descriptor = os.open("record.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640, dir_fd=directory)
+    finally:
+        os.close(directory)
     with os.fdopen(descriptor, "w") as handle:
         json.dump(record, handle, sort_keys=True, indent=1)
 
@@ -540,7 +609,7 @@ def main(argv=None):
         config = json.load(handle)
     with open(config["recipes"]) as handle:
         recipes = json.load(handle)
-    descriptor = open_spool_file(os.path.join(config["spool"], args.job_id), "request.json", 4096)
+    descriptor = open_spool_file(os.path.join(config["scratch"], args.job_id, "spool"), "request.json", 4096)
     with os.fdopen(descriptor, "rb") as handle:
         request = json.loads(handle.read())
     mode = request.get("mode")
@@ -551,7 +620,7 @@ def main(argv=None):
         raise SystemExit("helix-ci-dispatch: malformed commit id")
     if request.get("instance") is not None and not JOB_ID.fullmatch(str(request["instance"])):
         raise SystemExit("helix-ci-dispatch: malformed instance id")
-    systemd = Systemd(config["systemctl"])
+    systemd = Systemd(config["systemctl"], config["platform"])
     started = time.time()
     try:
         if mode == "job":
@@ -567,7 +636,7 @@ def main(argv=None):
     except Refusal as refusal:
         record = {"v": 1, "id": args.job_id, "mode": mode, "conclusion": "neutral", "pass": False, "reason": str(refusal)}
     record.update(started=round(started), finished=round(time.time()))
-    write_record(config["results"], args.job_id, record)
+    write_record(config["scratch"], args.job_id, record)
     print(json.dumps({key: record.get(key) for key in ("id", "mode", "conclusion", "pass", "reason")}))
     return 0
 
