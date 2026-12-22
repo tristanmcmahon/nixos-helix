@@ -63,14 +63,23 @@ def active(unit: str) -> str:
     return systemctl("show", "--property=ActiveState", "--value", unit)
 
 
+COMPILE_CGROUP = "/system.slice/" + COMPILE
+
+
 def in_compile_unit(entry: Path) -> bool:
-    """Whether the process belongs to hamcomp-compile.service's cgroup."""
+    """Whether the process is in the system hamcomp-compile.service's cgroup (or below it).
+
+    An exact path match: a user-manager unit, or anything else, with the same
+    name is still checked for games.
+    """
     try:
-        return any(line.split(":", 2)[-1].rstrip().endswith("/" + COMPILE)
-                   or ("/" + COMPILE + "/") in line
-                   for line in (entry / "cgroup").read_text().splitlines())
+        for line in (entry / "cgroup").read_text().splitlines():
+            path = line.split(":", 2)[-1].rstrip()
+            if path == COMPILE_CGROUP or path.startswith(COMPILE_CGROUP + "/"):
+                return True
     except OSError:
-        return False
+        pass
+    return False
 
 
 def detected_game(uid: int, proc: Path = Path("/proc")) -> bool:

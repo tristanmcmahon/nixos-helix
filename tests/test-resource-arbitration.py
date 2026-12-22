@@ -145,6 +145,14 @@ class ResourceTest(unittest.TestCase):
         self.assertTrue(r.detected_game(os.getuid(), self.root))
         (proc / "cgroup").write_text("0::/user.slice/not-hamcomp-compile.service.scope\n")
         self.assertTrue(r.detected_game(os.getuid(), self.root))
+        # The owner's own user manager could run a unit with the same name: not excluded.
+        (proc / "cgroup").write_text(
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/hamcomp-compile.service\n")
+        self.assertTrue(r.detected_game(os.getuid(), self.root))
+        (proc / "cgroup").write_text("0::/system.slice/hamcomp-compile.service.d/x\n")
+        self.assertTrue(r.detected_game(os.getuid(), self.root))
+        (proc / "cgroup").write_text("0::/elsewhere/system.slice/hamcomp-compile.service\n")
+        self.assertTrue(r.detected_game(os.getuid(), self.root))
 
     def test_no_ready_if_stop_fails(self):
         self.c.ctl = lambda *_: None
