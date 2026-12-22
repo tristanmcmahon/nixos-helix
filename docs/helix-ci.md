@@ -186,14 +186,15 @@ drop-ins, so it applies to whatever units they declare:
 
 | Drop-in | Applies to | Sets |
 |---|---|---|
-| `helix-ci-.service.d/zz-helix-ci-platform.conf` | every `helix-ci-*.service`, template instances included (systemd reads dash-prefix drop-in directories) | `Slice=helix-ci.slice`; `Conflicts=` and `Before=sleep.target`; `RequiresMountsFor=` and `ConditionPathIsMountPoint=/var/lib/helix-ci`; `ConditionPathExists=!/run/helix-resources/gaming`; ordered after recovery; `TimeoutStopSec=5` then SIGKILL |
-| `helix-ci-job@.service.d/zz-helix-ci-admission.conf` (and `helix-ci-job-.service.d/`, for per-recipe templates) | every job instance | `ExecCondition=+helix-ci-platform admit --unit %n ...`; `MemoryMax=4608M`, `MemorySwapMax=0` |
+| `helix-ci-.service.d/zz-helix-ci-a-platform.conf` | every `helix-ci-*.service`, template instances included (systemd reads dash-prefix drop-in directories) | `Slice=helix-ci.slice`; `Conflicts=` and `Before=sleep.target`; `RequiresMountsFor=` and `ConditionPathIsMountPoint=/var/lib/helix-ci`; `ConditionPathExists=!/run/helix-resources/gaming`; ordered after recovery; `TimeoutStopSec=5` then SIGKILL |
+| `helix-ci-job@.service.d/zz-helix-ci-b-job.conf` (and `helix-ci-job-.service.d/`, for per-recipe templates) | every job instance | `ExecCondition=+helix-ci-platform admit --unit %n ...`; `Slice=helix-ci-job.slice` (the per-job memory ceiling); `MemorySwapMax=0` |
 
 The names start `zz-` so they sort after the launcher's own drop-ins, NixOS's
 `overrides.conf` included: systemd applies drop-ins in file-name order across
 directories, and the last assignment of a setting wins. List settings
 (conditions, `Conflicts=`) accumulate, so an earlier reset cannot remove the
-platform's. The two files have different names on purpose: systemd merges
+platform's. The job file sorts after the platform file (`a-` before `b-`), so
+its `Slice=` moves jobs into `helix-ci-job.slice`. The two files have different names on purpose: systemd merges
 drop-ins by file name, so a job drop-in with the platform's name would replace
 it. A test merges them with a deliberately contradictory launcher unit and
 drop-ins, checks the conditions with `systemd-analyze condition --unit`, and
@@ -214,7 +215,7 @@ inhibitor. Recover cleanly after suspension."
 |---|---|
 | One worker | `admit` refuses while another job instance runs, starts or stops. |
 | 4 cores, idle priority | `helix-ci.slice`: `AllowedCPUs=4-7,12-15` (four cores and their SMT siblings), `CPUQuota=400%`, `CPUWeight=idle`. The job unit adds its own idle scheduling. |
-| 4 GiB, external enforcement | Each job: `MemoryMax=4608M` (a 4 GiB guest plus VMM overhead) and `MemorySwapMax=0`, set by the platform's job drop-in whatever the launcher sets. The slice is the outer ceiling for everything CI runs: `MemoryMax=7G`, `MemorySwapMax=0`, `TasksMax=512`, `ManagedOOMMemoryPressure=kill`. The per-unit ceilings sum to 6.375 GiB (job 4.5 GiB; planned host units broker 128M, dispatch 512M, fetch 1G, report 256M), leaving 0.625 GiB of slack. |
+| 4 GiB, external enforcement | Each job runs in `helix-ci-job.slice`, a child of `helix-ci.slice` with `MemoryMax=4608M` per worker (a 4 GiB guest plus VMM overhead) and `MemorySwapMax=0`. It is a ceiling, not a value: a unit cannot exceed its parent cgroup, and the platform sets no unit `MemoryMax`, so a stricter value from the launcher still applies (the smaller wins). `helix-ci.slice` is the outer ceiling for everything CI runs: `MemoryMax=7G`, `MemorySwapMax=0`, `TasksMax=512`, `ManagedOOMMemoryPressure=kill`. The per-unit ceilings sum to 6.375 GiB (job 4.5 GiB; planned host units broker 128M, dispatch 512M, fetch 1G, report 256M), leaving 0.625 GiB of slack. |
 | Unconditional gaming preemption | The arbiter stops `helix-ci.slice` (below), and no CI unit starts while the gaming inhibitor exists. |
 | No sleep inhibitor | None exists. Every CI unit conflicts with `sleep.target`, so systemd stops it before sleep: SIGTERM, SIGKILL after 5 s, and up to about 5 s more for the kill to complete, so a stuck unit can delay sleep by up to about 10 s. |
 | Clean recovery after suspension | `helix-cistore-resume.service` runs after every resume; `helix-cistore-recover.service` at boot. |

@@ -93,12 +93,13 @@ let
     # Names start `zz-` so they sort after the launcher's own drop-ins
     # (including NixOS's overrides.conf): systemd applies drop-ins in file-name
     # order across all directories, and the last assignment of a setting wins.
-    "helix-ci-.service.d/zz-helix-ci-platform.conf" = platformDropIn;
+    # `a-` before `b-`: the job file's Slice= must replace the platform's.
+    "helix-ci-.service.d/zz-helix-ci-a-platform.conf" = platformDropIn;
     # A different file name: systemd merges drop-ins by name, so a job drop-in
     # with the platform's name would replace the one above.
-    "helix-ci-job@.service.d/zz-helix-ci-admission.conf" = jobDropIn;
+    "helix-ci-job@.service.d/zz-helix-ci-b-job.conf" = jobDropIn;
     # Per-recipe templates (`helix-ci-job-<recipe>@`), if the launcher uses them.
-    "helix-ci-job-.service.d/zz-helix-ci-admission.conf" = jobDropIn;
+    "helix-ci-job-.service.d/zz-helix-ci-b-job.conf" = jobDropIn;
   };
   dropInPackage = pkgs.runCommand "helix-ci-platform-dropins" { } (
     lib.concatStrings (
@@ -195,21 +196,34 @@ in
     systemd = {
       packages = [ dropInPackage ];
 
-      # External enforcement for everything CI runs, the outer ceiling. The
-      # per-unit ceilings sum to 6.375 GiB: one job 4.5 GiB (4608M, set by
-      # the job drop-in) plus the planned host units, broker 128M, dispatch
-      # 512M, fetch 1G and report 256M (1.875 GiB). 7G leaves 0.625 GiB of
-      # slack, so the slice bites only if a unit's own ceiling is missing.
-      slices.helix-ci = {
-        description = "Helix CI (stopped whenever the owner games)";
-        sliceConfig = {
-          MemoryMax = "7G";
-          MemorySwapMax = "0";
-          ManagedOOMMemoryPressure = "kill";
-          CPUQuota = "400%";
-          CPUWeight = "idle";
-          AllowedCPUs = "4-7,12-15";
-          TasksMax = 512;
+      slices = {
+        # External enforcement for everything CI runs, the outer ceiling. The
+        # per-unit ceilings sum to 6.375 GiB: one job 4.5 GiB (4608M, the
+        # helix-ci-job.slice ceiling) plus the planned host units, broker
+        # 128M, dispatch 512M, fetch 1G and report 256M (1.875 GiB). 7G leaves
+        # 0.625 GiB of slack, so it bites only if a unit's ceiling is missing.
+        helix-ci = {
+          description = "Helix CI (stopped whenever the owner games)";
+          sliceConfig = {
+            MemoryMax = "7G";
+            MemorySwapMax = "0";
+            ManagedOOMMemoryPressure = "kill";
+            CPUQuota = "400%";
+            CPUWeight = "idle";
+            AllowedCPUs = "4-7,12-15";
+            TasksMax = 512;
+          };
+        };
+
+        # Every job runs here (the job drop-in's Slice=), a child of
+        # helix-ci.slice: the owner's 4 GiB per job as a cgroup ceiling that the
+        # launcher can tighten with its own MemoryMax but never loosen.
+        helix-ci-job = {
+          description = "Helix CI jobs (4608M per worker, inside helix-ci.slice)";
+          sliceConfig = {
+            MemoryMax = "${toString (workers * 4608)}M";
+            MemorySwapMax = "0";
+          };
         };
       };
 

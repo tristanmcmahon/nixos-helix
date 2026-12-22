@@ -35,9 +35,9 @@ GOOD_MOUNTINFO = (
 MEMINFO = "MemTotal:       32769484 kB\nMemAvailable:   22666032 kB\n"
 # (template, directory, file name) exactly as services/helix-ci-platform.nix installs them.
 DROP_INS = (
-    ("platform.conf", "helix-ci-.service.d", "zz-helix-ci-platform.conf"),
-    ("job.conf", "helix-ci-job@.service.d", "zz-helix-ci-admission.conf"),
-    ("job.conf", "helix-ci-job-.service.d", "zz-helix-ci-admission.conf"),
+    ("platform.conf", "helix-ci-.service.d", "zz-helix-ci-a-platform.conf"),
+    ("job.conf", "helix-ci-job@.service.d", "zz-helix-ci-b-job.conf"),
+    ("job.conf", "helix-ci-job-.service.d", "zz-helix-ci-b-job.conf"),
 )
 PSI_QUIET = ("some avg10=0.00 avg60=0.00 avg300=0.00 total=1\n"
              "full avg10=0.00 avg60=0.00 avg300=0.00 total=1\n")
@@ -445,6 +445,18 @@ class ImageTest(unittest.TestCase):
         self.assertIn("symlinks are refused", p.root_chain_problem(str(self.host), root_lstat({str(self.host): link})))
         self.assertEqual(list(self.host.iterdir()), [])
 
+    def test_existing_image_under_a_bad_chain_is_refused(self):
+        # The chain gates the mount once per boot, not only the first creation.
+        image = self.host / ".helix-ci-scratch.img"
+        image.write_bytes(b"\0" * (16 * p.GIB))
+        writable = types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o777, st_uid=0)
+        self.assertEqual(self.create(916, 500, lstat=root_lstat({str(self.host): writable})), 1)
+        user = types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=1000)
+        self.assertEqual(self.create(916, 500, lstat=root_lstat({str(self.host.parent): user})), 1)
+        self.assertEqual(self.create(916, 500), 0)
+        self.assertEqual(image.stat().st_size, 16 * p.GIB)
+        self.assertEqual(self.made, [])
+
     def test_mkfs_formats_the_open_descriptor(self):
         calls = []
         original = p.subprocess.run
@@ -505,7 +517,8 @@ class DropInTest(unittest.TestCase):
         for unit in ("helix-ci-job@.service", "helix-ci-job-example-recipe@.service",
                      "helix-ci-fetch.service", "helix-cistore-recover.service"):
             (self.units / unit).write_text(f"[Service]\nType=oneshot\nExecStart={self.true}\n")
-        for unit in ("helix-ci.slice", "helix-resource-arbiter.service", "helix-cistore-resume.service"):
+        for unit in ("helix-ci.slice", "helix-ci-job.slice", "helix-resource-arbiter.service",
+                     "helix-cistore-resume.service"):
             (self.units / unit).write_text(
                 f"[Service]\nExecStart={self.true}\n" if unit.endswith(".service") else "[Slice]\n")
 
@@ -519,7 +532,7 @@ class DropInTest(unittest.TestCase):
         for unit in ("helix-ci-job@x.service", "helix-ci-job-example-recipe@x.service", "helix-ci-fetch.service"):
             with self.subTest(unit):
                 output = self.verify(unit)
-                self.assertNotRegex(output, r"zz-helix-ci-[a-z]+\.conf:\d+:", output)
+                self.assertNotRegex(output, r"zz-helix-ci-[a-z-]+\.conf:\d+:", output)
 
     def test_prefix_drop_ins_reach_every_ci_unit_and_nothing_else(self):
         # A deliberately unknown key in each directory shows which drop-in
@@ -575,11 +588,21 @@ class DropInTest(unittest.TestCase):
         dirs = ["helix-ci-.service.d", "helix-ci-job@.service.d"]
         dropins = sorted((f for d in dirs for f in (self.units / d).iterdir()), key=lambda f: f.name)
         final = self.merged([self.units / "helix-ci-job@.service"] + dropins)
-        self.assertEqual(final["Slice"], "helix-ci.slice")
+        # Jobs land in the child slice whose 4608M is the per-job ceiling.
+        self.assertEqual(final["Slice"], "helix-ci-job.slice")
         self.assertEqual(final["TimeoutStopSec"], "5")
         self.assertEqual(final["SendSIGKILL"], "yes")
-        self.assertEqual(final["MemoryMax"], "4608M")
         self.assertEqual(final["MemorySwapMax"], "0")
+        # The platform never assigns a unit MemoryMax, so the launcher's own
+        # value stands: stricter than 4608M it tightens, looser it is capped
+        # by the parent slice (a unit cannot exceed its parent cgroup).
+        self.assertEqual(final["MemoryMax"], "16G")
+        for _, target, file in DROP_INS:
+            self.assertNotIn("\nMemoryMax=", "\n" + (self.units / target / file).read_text())
+        # A non-job CI service stays in helix-ci.slice.
+        fetch = self.merged([self.units / "helix-ci-fetch.service"]
+                            + sorted((self.units / "helix-ci-.service.d").iterdir(), key=lambda f: f.name))
+        self.assertEqual(fetch["Slice"], "helix-ci.slice")
         self.assertIn("Conflicts=sleep.target", final["Conflicts"])
         # Conditions accumulate: the launcher's resets come before the platform's
         # file, so they cannot remove its conditions (its own extra condition
@@ -611,8 +634,10 @@ class DropInTest(unittest.TestCase):
         self.assertIn("Restart=", self.verify("helix-ci-job@x.service"))
 
     def test_job_admission_does_not_shadow_the_platform_drop_in(self):
-        # systemd merges drop-ins by file name; distinct names keep both.
+        # systemd merges drop-ins by file name; distinct names keep both, and
+        # the job file sorts after the platform's so its Slice= wins.
         names = [file for _, _, file in DROP_INS]
+        self.assertLess(names[0], names[1])
         self.assertEqual(len(set(names[0:2])), 2)
         self.assertEqual(len(set(names[::2])), 2)
         nix = (ROOT / "services/helix-ci-platform.nix").read_text()

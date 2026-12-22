@@ -43,8 +43,8 @@ let
   ciMounts = cfg: builtins.filter (m: m.where == mountPoint) cfg.systemd.mounts;
 
   dropIns = enabled.helix.ci.platform.dropIns;
-  platform = dropIns."helix-ci-.service.d/zz-helix-ci-platform.conf";
-  job = dropIns."helix-ci-job@.service.d/zz-helix-ci-admission.conf";
+  platform = dropIns."helix-ci-.service.d/zz-helix-ci-a-platform.conf";
+  job = dropIns."helix-ci-job@.service.d/zz-helix-ci-b-job.conf";
   lines = text: lib.splitString "\n" text;
   hasLine = text: line: builtins.elem line (lines text);
   services = enabled.systemd.services;
@@ -109,11 +109,11 @@ assert
 # drop-ins by name, so a shared name would let one replace the other).
 assert
   builtins.attrNames dropIns == [
-    "helix-ci-.service.d/zz-helix-ci-platform.conf"
-    "helix-ci-job-.service.d/zz-helix-ci-admission.conf"
-    "helix-ci-job@.service.d/zz-helix-ci-admission.conf"
+    "helix-ci-.service.d/zz-helix-ci-a-platform.conf"
+    "helix-ci-job-.service.d/zz-helix-ci-b-job.conf"
+    "helix-ci-job@.service.d/zz-helix-ci-b-job.conf"
   ];
-assert dropIns."helix-ci-job-.service.d/zz-helix-ci-admission.conf" == job;
+assert dropIns."helix-ci-job-.service.d/zz-helix-ci-b-job.conf" == job;
 # They sort after any launcher drop-in, NixOS's overrides.conf included.
 assert builtins.all (path: lib.hasPrefix "zz-helix-ci-" (baseNameOf path)) (
   builtins.attrNames dropIns
@@ -138,9 +138,17 @@ assert hasLine job (
   + " --arbiter ${enabled.helix.resources.command} --workers 1 --mem-available-mib 12800"
   + " --psi-memory-full 1 --psi-cpu-some 40 --scratch-free-gib 2 --root-free-gib 16"
 );
-# The owner's 4 GiB per job, owned by the platform, inside the 7G slice.
-assert hasLine job "MemoryMax=4608M";
+# The owner's 4 GiB per job is a ceiling: jobs run in a child slice capped at
+# 4608M per worker (one worker), inside the 7G slice. The job drop-in sets no
+# unit MemoryMax, so a stricter launcher value still applies.
+assert hasLine job "Slice=helix-ci-job.slice";
 assert hasLine job "MemorySwapMax=0";
+assert !(builtins.any (lib.hasPrefix "MemoryMax=") (lines job));
+assert
+  enabled.systemd.slices.helix-ci-job.sliceConfig == {
+    MemoryMax = "4608M";
+    MemorySwapMax = "0";
+  };
 # No sleep inhibitor and no wake timer anywhere in the platform.
 assert !(lib.hasInfix "systemd-inhibit" everyCiText);
 assert !(lib.hasInfix "--what=" everyCiText);

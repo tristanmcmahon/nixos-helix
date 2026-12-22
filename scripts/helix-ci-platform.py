@@ -448,6 +448,13 @@ def mkfs_fd(fd: int) -> None:
 def create_image(args, statvfs=os.statvfs, ismount=os.path.ismount, mkfs=mkfs_fd, lstat=os.lstat) -> int:
     image = Path(args.image)
     size = args.size_gib * GIB
+    # Checked first, also for an existing image: this unit gates the mount once
+    # per boot, and a directory a user could write would let them swap the
+    # filesystem root mounts.
+    problem = root_chain_problem(str(image.parent), lstat)
+    if problem:
+        print(f"helix-ci storage: refusing: {problem}", file=sys.stderr)
+        return 1
     try:
         info = image.lstat()
     except FileNotFoundError:
@@ -462,10 +469,6 @@ def create_image(args, statvfs=os.statvfs, ismount=os.path.ismount, mkfs=mkfs_fd
                   file=sys.stderr)
             return 1
         return 0
-    problem = root_chain_problem(str(image.parent), lstat)
-    if problem:
-        print(f"helix-ci storage: refusing: {problem}", file=sys.stderr)
-        return 1
     if not ismount(args.host_mount):
         print(f"helix-ci storage: {args.host_mount} is not mounted; refusing to write to the root disk",
               file=sys.stderr)
