@@ -22,9 +22,11 @@
 #   that runs in this unit: hamComp, the source-route builds and rebuilds in
 #   bubblewrap, and the headless smoke; systemd-oomd kills it first under
 #   pressure. The cap does NOT cover work the Nix daemon does on the unit's
-#   behalf (it runs in nix-daemon's cgroup). That is why hamComp holds every
-#   Nix-route definition ("awaiting memory cap") until the owner decides on a
-#   cap for nix-daemon. What still reaches the daemon (fetching the pinned
+#   behalf (it runs in nix-daemon's cgroup); that work is bounded by
+#   nix-daemon's own MemoryHigh/MemoryMax (services/maintenance.nix, owner
+#   decision 11 of 2026-12-22). hamComp held every Nix-route definition
+#   ("awaiting memory cap") until that cap existed; lifting the hold is
+#   hamComp's change. What still reaches the daemon (fetching the pinned
 #   source, realising the toolchain shell) is requested as one job with
 #   `cores` threads, at nix-daemon's idle CPU policy (services/maintenance.nix).
 # - CPU priority: SCHED_IDLE, CPUWeight=idle and Nice=19.

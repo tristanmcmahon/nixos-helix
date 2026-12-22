@@ -79,6 +79,21 @@ in
     daemonCPUSchedPolicy = "idle";
   };
 
+  # Every local build runs in nix-daemon's cgroup, so this bounds them all:
+  # rebuilds, nix-build and work done for hamComp's compile unit (owner decision
+  # 11 of 2026-12-22). MemoryHigh reclaims page cache and pushes anonymous
+  # memory to zram first; swap is deliberately not capped, so a build slightly
+  # above the line slows down rather than fails. Only beyond MemoryMax does the
+  # kernel kill, and then inside the daemon's cgroup, never the desktop or a
+  # game. A build that needs more (an uncached Node.js after a Nixpkgs bump is
+  # the plausible case) can be rerun with `--max-jobs 1`, or the cap lifted
+  # until the next boot with
+  # `sudo systemctl set-property --runtime nix-daemon MemoryHigh=infinity MemoryMax=infinity`.
+  systemd.services.nix-daemon.serviceConfig = {
+    MemoryHigh = "10G";
+    MemoryMax = "12G";
+  };
+
   environment.etc."helix/configuration-revision" = lib.mkIf (revision != "") {
     text = revision + "\n";
   };

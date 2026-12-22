@@ -79,6 +79,25 @@ disk swap is created. systemd-oomd watches root and user slices, not system.slic
 Nix builds run at idle CPU priority, so a large local build cannot make the
 desktop, a game or a local model stutter.
 
+Two memory ceilings follow the global OOM of 2026-12-22 (owner decisions 5
+and 11). Each leaves the desktop and games at least 16 GiB of the 31.25 GiB on
+its own. Both at their ceilings at once would leave about 5 GiB; that needs a
+large build and a runaway session together, and the compile unit already
+stops when a game starts. A Nix build an agent starts runs in nix-daemon's
+cgroup, so it counts against the daemon's ceiling, not the session's.
+
+- An interactive `claude` started from a terminal or login scope runs in its
+  own `claude-<pid>.scope` under the user unit `claude.slice` (MemoryHigh 10G,
+  MemoryMax 14G, MemorySwapMax 4G, oomd kill at 60% pressure). The ceiling is
+  shared by all such sessions. `systemctl --user status claude.slice` shows
+  them. Sessions started by a user service (the hamLife pilot, Zed) or inside a
+  deliberate `systemd-run --scope` stay where they are.
+- `nix-daemon.service` has MemoryHigh 10G and MemoryMax 12G, which bounds every
+  local build. Swap is not capped, so a build just over the line slows down
+  rather than fails. For an exceptional build, rerun it with `--max-jobs 1`, or
+  lift the cap until the next boot with
+  `sudo systemctl set-property --runtime nix-daemon MemoryHigh=infinity MemoryMax=infinity`.
+
 OpenClaw comes from `openclaw/nix-openclaw` revision
 `d3760a6f103642f11e24bc01ee9aec80a0153774`, fetched with a fixed unpacked hash.
 Its first-party `nix/packages` definition pins stable OpenClaw 2026.7.1-2. The
