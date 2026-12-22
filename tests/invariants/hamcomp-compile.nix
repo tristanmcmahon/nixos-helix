@@ -14,13 +14,17 @@ let
         { lib, ... }:
         {
           imports = [ ../../configuration.nix ];
-          helix.hamcomp.compile = {
-            enable = true;
-            timer.enable = true;
-            commandAvailable = lib.mkForce command;
+          helix = {
+            hamcomp = {
+              compile = {
+                enable = true;
+                timer.enable = true;
+                commandAvailable = lib.mkForce command;
+              };
+              workspace.enable = lib.mkForce workspace;
+            };
+            resources.enable = lib.mkForce resources;
           };
-          helix.resources.enable = lib.mkForce resources;
-          helix.hamcomp.workspace.enable = lib.mkForce workspace;
         };
     }).config;
   enabled = withCompile { };
