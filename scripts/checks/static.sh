@@ -188,6 +188,10 @@ python3 tests/test-resource-arbitration.py
 python3 tests/test-helix-ci-platform.py
 # Helix CI guest supervisor and trusted runner (ci/): offline, no VM, no root.
 python3 tests/test-helix-ci-supervisor.py
+# Helix CI host verdict, pack, fetch and dispatcher (scripts/helix-ci-*.py):
+# offline, no unit, VM or root; systemd is a fake.
+python3 tests/test-helix-ci-verdict.py
+python3 tests/test-helix-ci-dispatch-local.py
 helix_timing "subphase=fixture-benchmark-profile seconds=$((SECONDS - fixture_started))"
 
 fixture_started=$SECONDS
