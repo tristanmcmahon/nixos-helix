@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Effective /dev/kvm and vhost permissions in a built Helix configuration.
 
-Usage: check-kvm-device-policy.py UDEV_RULES_DIR TMPFILES_DIR
+Usage: check-kvm-device-policy.py UDEV_RULES_DIR TMPFILES_DIR SYSTEMD_TMPFILES
 
 Evaluation-time invariants (tests/invariants/virtualisation.nix) see only
 this repository's own rules. This check reads the generated rule
@@ -13,7 +13,9 @@ the order systemd does:
   it could match the device: its KERNEL glob matches the node name (or it
   has none) and its SUBSYSTEM, if any, could be misc. Other conditions are
   assumed to match, so the check errs towards reporting.
-- tmpfiles: for one path, the first file by name to set its mode wins.
+- tmpfiles: not replayed by hand. The real systemd-tmpfiles runs over the
+  relevant lines in a scratch root (see tmpfiles_effective); `z` lines, for
+  example, are adjustments that all apply in file order.
 
 The effective result must be 0660 root:kvm for all three nodes, and /dev/kvm
 must carry the group:nixbld:rw ACL from both udev and tmpfiles.
@@ -21,11 +23,14 @@ must carry the group:nixbld:rw ACL from both udev and tmpfiles.
 import fnmatch
 import os
 import re
+import shutil
+import stat
+import subprocess
 import sys
+import tempfile
 
 DEVICES = ("kvm", "vhost-net", "vhost-vsock")
 TOKEN = re.compile(r'([A-Z_]+)(\{[^}]*\})?\s*(==|!=|\+=|-=|:=|=)\s*"((?:[^"\\]|\\.)*)"')
-MODE_TYPES = {"z", "Z", "c", "c+", "c!", "c+!", "b", "b+", "b!"}
 
 
 def udev_lines(directory):
@@ -91,43 +96,90 @@ def udev_effective(directory, device):
     return modes, groups, acl
 
 
-def tmpfiles_effective(directory, device):
-    path = f"/dev/{device}"
-    winner, acl = None, False
-    for name in sorted(os.listdir(directory)):
-        if not name.endswith(".conf"):
-            continue
-        with open(os.path.join(directory, name), errors="replace") as handle:
-            for line in handle:
-                fields = line.split()
-                if len(fields) < 2 or fields[0].startswith("#") or fields[1] != path:
-                    continue
-                kind = fields[0].rstrip("-=~^$?")
-                if kind in MODE_TYPES and winner is None and len(fields) >= 3 and fields[2] != "-":
-                    winner = (name, fields[2], fields[4] if len(fields) > 4 else "-")
-                if kind in ("a", "a+") and "group:nixbld:rw" in line:
-                    acl = True
-        # The first file that names the path settles it.
-    return winner, acl
+def tmpfiles_effective(directory, systemd_tmpfiles):
+    """Run the real systemd-tmpfiles over the generated tmpfiles.d.
+
+    Every line that can touch a node (its path, a glob matching it, or a
+    recursive Z on a parent) is copied, in its own file and order, into a
+    scratch root whose nodes start out 0666 (the kernel's and udev's
+    default). User and group are replaced by "-" so the run needs no
+    privilege, and ACL lines are set aside (checked separately). Then
+    `systemd-tmpfiles --root=R --create` applies them, exactly as at boot,
+    and the resulting modes are read back. Groups and ACLs are checked from
+    the same lines: every group any line sets must be kvm.
+    """
+    root = tempfile.mkdtemp(prefix="kvm-tmpfiles-")
+    try:
+        os.makedirs(os.path.join(root, "etc", "tmpfiles.d"))
+        os.makedirs(os.path.join(root, "dev"))
+        for device in DEVICES:
+            node = os.path.join(root, "dev", device)
+            with open(node, "w"):
+                pass
+            os.chmod(node, 0o666)
+        groups, acl = [], False
+        for name in sorted(os.listdir(directory)):
+            if not name.endswith(".conf"):
+                continue
+            kept = []
+            with open(os.path.join(directory, name), errors="replace") as handle:
+                for line in handle:
+                    fields = line.split()
+                    if len(fields) < 2 or fields[0].startswith("#"):
+                        continue
+                    kind, path = fields[0], fields[1]
+                    touched = [
+                        device for device in DEVICES
+                        if fnmatch.fnmatchcase(f"/dev/{device}", path)
+                        or (kind.startswith("Z") and f"/dev/{device}".startswith(path.rstrip("/") + "/"))
+                    ]
+                    if not touched:
+                        continue
+                    if kind.rstrip("+!-=~^$?").upper() == "A":
+                        if "/dev/kvm" in [f"/dev/{d}" for d in touched] and "group:nixbld:rw" in line:
+                            acl = True
+                        continue
+                    if len(fields) > 4 and fields[4] != "-":
+                        groups.append((name, fields[4]))
+                    fields = fields + ["-"] * (5 - len(fields))
+                    fields[3] = fields[4] = "-"
+                    kept.append(" ".join(fields))
+            if kept:
+                with open(os.path.join(root, "etc", "tmpfiles.d", name), "w") as handle:
+                    handle.write("\n".join(kept) + "\n")
+        run = subprocess.run(
+            [systemd_tmpfiles, f"--root={root}", "--create"] + [f"--prefix=/dev/{device}" for device in DEVICES],
+            capture_output=True, text=True, timeout=60, check=False,
+        )
+        modes = {device: stat.S_IMODE(os.lstat(os.path.join(root, "dev", device)).st_mode) for device in DEVICES}
+        return modes, groups, acl, run
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def main():
-    udev_dir, tmpfiles_dir = sys.argv[1:3]
+    udev_dir, tmpfiles_dir, systemd_tmpfiles = sys.argv[1:4]
     problems = []
+    modes, groups, tmpfiles_acl, run = tmpfiles_effective(tmpfiles_dir, systemd_tmpfiles)
+    if run.returncode != 0:
+        problems.append(f"systemd-tmpfiles failed ({run.returncode}): {run.stderr.strip()[-500:]}")
     for device in DEVICES:
-        modes, groups, udev_acl = udev_effective(udev_dir, device)
-        if modes != {"0660"} or groups != {"kvm"}:
-            problems.append(f"udev may leave /dev/{device} at MODE in {sorted(map(str, modes))}, GROUP in {sorted(map(str, groups))}")
-        winner, tmpfiles_acl = tmpfiles_effective(tmpfiles_dir, device)
-        if winner is None or winner[1:] != ("0660", "kvm"):
-            problems.append(f"tmpfiles leaves /dev/{device} at {winner}")
+        udev_modes, udev_groups, udev_acl = udev_effective(udev_dir, device)
+        if udev_modes != {"0660"} or udev_groups != {"kvm"}:
+            problems.append(f"udev may leave /dev/{device} at MODE in {sorted(map(str, udev_modes))}, GROUP in {sorted(map(str, udev_groups))}")
+        if modes[device] != 0o660:
+            problems.append(f"systemd-tmpfiles leaves /dev/{device} at {modes[device]:04o}")
         if device == "kvm" and not (udev_acl and tmpfiles_acl):
             problems.append(f"/dev/kvm lacks the nixbld ACL (udev={udev_acl}, tmpfiles={tmpfiles_acl})")
+    for name, group in groups:
+        if group != "kvm":
+            problems.append(f"tmpfiles {name} sets a KVM or vhost node's group to {group}")
     for problem in problems:
         print(f"kvm device policy: {problem}", file=sys.stderr)
     if problems:
         return 1
-    print("kvm device policy: /dev/kvm, /dev/vhost-net and /dev/vhost-vsock are 0660 root:kvm; /dev/kvm has group:nixbld:rw")
+    print("kvm device policy: /dev/kvm, /dev/vhost-net and /dev/vhost-vsock are 0660 root:kvm "
+          "(udev replayed, systemd-tmpfiles run); /dev/kvm has group:nixbld:rw")
     return 0
 
 

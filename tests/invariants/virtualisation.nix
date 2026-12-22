@@ -76,14 +76,15 @@ assert builtins.any (
   lib.hasPrefix ''KERNEL=="kvm",'' line
   && lib.hasSuffix ''/bin/setfacl -m group:nixbld:rw /dev/kvm"'' line
 ) nodeRules;
-# tmpfiles: our lines sort first (00-nixos.conf) and are the only ones here.
-assert
-  tmpfilesForNodes == [
-    "z /dev/kvm 0660 root kvm -"
-    "z /dev/vhost-net 0660 root kvm -"
-    "z /dev/vhost-vsock 0660 root kvm -"
-    "a+ /dev/kvm - - - - group:nixbld:rw"
-  ];
+# tmpfiles: systemd's static-nodes-permissions.conf (which sets 0666 with `z`
+# adjust lines, all of which apply in file order) is shadowed by name, and
+# the only other line for these nodes is the ACL. The effective result is
+# proved by running systemd-tmpfiles in tests/kvm-device-policy.nix.
+assert tmpfilesForNodes == [ "a+ /dev/kvm - - - - group:nixbld:rw" ];
+assert config.environment.etc."tmpfiles.d/static-nodes-permissions.conf".enable;
+assert lib.hasInfix "static-nodes-permissions.conf" (
+  toString config.environment.etc."tmpfiles.d/static-nodes-permissions.conf".source
+);
 assert settingsForNodes == [ ];
 # Ordinary host virtualisation: the owner is the only kvm member. Nix build
 # users get /dev/kvm through the ACL, since the build sandbox drops

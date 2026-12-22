@@ -18,11 +18,15 @@
 # - /dev/kvm, /dev/vhost-net and /dev/vhost-vsock become 0660 root:kvm. The
 #   NixOS systemd build makes all three 0666, so every local uid (every
 #   service, DynamicUser and sandboxed tool) can create VMs and vhost workers.
-#   Two places set the mode, and both are overridden: the udev rules here land
-#   in 99-local.rules after systemd's 50-udev-default.rules, and the tmpfiles
-#   lines land in 00-nixos.conf, which sorts before the static-node
-#   permissions systemd-tmpfiles would otherwise apply (the first file to name
-#   a path wins).
+#   Two places set the mode, and both are overridden:
+#   - the udev rules here land in 99-local.rules, after systemd's
+#     50-udev-default.rules, and a later MODE= wins;
+#   - systemd's tmpfiles static-nodes-permissions.conf also says 0666 with
+#     `z` lines. `z` is an adjust item: every file's lines run, in file
+#     order, so an earlier 0660 line would simply be overwritten. The file is
+#     shadowed by name instead (/etc/tmpfiles.d replaces a packaged file of
+#     the same name): upstream's text with only these three lines changed,
+#     and the build fails if upstream stops carrying them as expected.
 #
 # Ordinary host virtualisation is preserved without a world-writable node. The
 # audit before this change (docs/helix-ci.md) found no current consumer.
@@ -43,6 +47,25 @@ let
     "vhost-vsock"
   ];
   nixbldAcl = "${pkgs.acl}/bin/setfacl -m group:nixbld:rw /dev/kvm";
+  # systemd's own static-nodes-permissions.conf with the three nodes at
+  # 0660 root:kvm; every other line verbatim.
+  staticNodesPermissions =
+    pkgs.runCommand "static-nodes-permissions.conf" { nativeBuildInputs = [ pkgs.gnused ]; }
+      ''
+        upstream=${config.systemd.package}/example/tmpfiles.d/static-nodes-permissions.conf
+        sed -E 's#^z (/dev/(kvm|vhost-net|vhost-vsock)) +0666 +- +kvm +-$#z \1 0660 root kvm -#' "$upstream" > "$out"
+        for device in kvm vhost-net vhost-vsock; do
+          grep -qxE "z /dev/$device 0660 root kvm -" "$out" || {
+            echo "upstream static-nodes-permissions.conf no longer sets /dev/$device as expected" >&2
+            exit 1
+          }
+        done
+        if grep -E '^[^#]*/dev/(kvm|vhost-net|vhost-vsock)' "$out" | grep -qv ' 0660 root kvm -$'; then
+          echo "a line for a KVM or vhost node is still not 0660 root:kvm" >&2
+          exit 1
+        fi
+        test "$(grep -cvE '/dev/(kvm|vhost-net|vhost-vsock)' "$out")" = "$(grep -cvE '/dev/(kvm|vhost-net|vhost-vsock)' "$upstream")"
+      '';
   rule =
     device:
     ''KERNEL=="${device}", GROUP="kvm", MODE="0660", OPTIONS+="static_node=${device}"''
@@ -55,9 +78,9 @@ in
 
   services.udev.extraRules = lib.concatMapStrings (device: rule device + "\n") devices;
 
-  systemd.tmpfiles.rules = map (device: "z /dev/${device} 0660 root kvm -") devices ++ [
-    "a+ /dev/kvm - - - - group:nixbld:rw"
-  ];
+  environment.etc."tmpfiles.d/static-nodes-permissions.conf".source = staticNodesPermissions;
+
+  systemd.tmpfiles.rules = [ "a+ /dev/kvm - - - - group:nixbld:rw" ];
 
   users.users.${helix.user}.extraGroups = [ "kvm" ];
 

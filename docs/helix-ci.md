@@ -25,10 +25,15 @@ any CI guest exists (owner decision D2; review findings B1 and M2):
 - **`/dev/kvm`, `/dev/vhost-net` and `/dev/vhost-vsock` are 0660 `root:kvm`.**
   The NixOS systemd build makes them 0666, so every local uid could create VMs
   and vhost workers. A `99-local.rules` rule overrides the mode.
-- **The node modes are set in both places that set them.** A `99-local.rules`
-  udev rule sorts after systemd's default rule. `z` lines in tmpfiles'
-  `00-nixos.conf` sort before systemd's `static-nodes-permissions.conf`
-  (0666); for tmpfiles, the first file that names a path wins.
+- **The node modes are set in both places that set them.**
+  - A `99-local.rules` udev rule sorts after systemd's default rule, and the
+    later `MODE=` wins.
+  - systemd's tmpfiles `static-nodes-permissions.conf` sets 0666 with `z`
+    lines. `z` is an adjust item: every file's lines run, in file order, so
+    an earlier 0660 line would simply be overwritten. The file is therefore
+    shadowed by name (`environment.etc."tmpfiles.d/static-nodes-permissions.conf"`).
+    The replacement is upstream's text with only the three lines changed,
+    and the build fails if upstream stops carrying them as expected.
 - **Ordinary virtualisation is kept.** An audit before the change found no
   process, unit, package or project using the devices.
   - The owner joins `kvm`, for local VMs. This does not restrict code that
@@ -48,9 +53,17 @@ any CI guest exists (owner decision D2; review findings B1 and M2):
     loosen the nodes;
   - the tmpfiles lines;
   - that the owner is the only `kvm` member.
-- `tests/kvm-device-policy.nix` (`check.sh --full`) replays the generated udev
-  rules and tmpfiles directories, every package included, and requires an
-  effective 0660 `root:kvm` and the ACL.
+- `tests/kvm-device-policy.nix` (`check.sh --full`) checks the generated
+  configuration, every package and every `environment.etc."tmpfiles.d/*"`
+  file included:
+  - it replays the udev rules;
+  - it runs the **real** `systemd-tmpfiles --root=<scratch> --create` over
+    every line that can touch the three nodes, with owners stripped and the
+    nodes starting at 0666.
+
+  It requires an effective 0660 `root:kvm` and the ACL. It runs in `--full`,
+  not the quick check, because it needs the built udev rules and every
+  tmpfiles package of the system (a large substitution on a fresh machine).
 
 After activation and a reboot, check:
 
@@ -61,7 +74,8 @@ After activation and a reboot, check:
 It checks that `nested` is 0, that the three nodes are `660 root:kvm`, and
 that the session holds `kvm`. It then builds `tests/kvm-access-probe.nix`: a
 sandboxed build that needs the `kvm` feature and must open `/dev/kvm`
-read-write, as a nixos-test VM does.
+read-write, as a nixos-test VM does. The probe runs only once `/dev/kvm` is
+`660 root:kvm`; on a world-writable node it would pass for the wrong reason.
 
 ## Files
 

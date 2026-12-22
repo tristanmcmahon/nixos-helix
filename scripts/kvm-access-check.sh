@@ -30,13 +30,19 @@ for device in /dev/kvm /dev/vhost-net /dev/vhost-vsock; do
 done
 if id -nG | tr ' ' '\n' | grep -qx kvm; then pass 'this session holds the kvm group'; else fail 'this session lacks the kvm group (log in again after activation)'; fi
 
-nonce=$(date +%s%N)
-probe=$(nix-build --no-out-link --max-jobs 1 --argstr nonce "$nonce" "$repo_root/tests/kvm-access-probe.nix")
-result=$(<"$probe")
-if [[ $result == open ]]; then
-  pass 'a sandboxed kvm-feature Nix build opens /dev/kvm (nixos-test VMs keep KVM)'
+# The probe proves the ACL only while /dev/kvm is no longer world-writable:
+# on a 0666 node it would pass for the wrong reason, so it is not run then.
+if [[ $(stat -c '%a %U:%G' /dev/kvm 2>/dev/null) != '660 root:kvm' ]]; then
+  fail 'sandboxed kvm-feature Nix build: not run, /dev/kvm is not 660 root:kvm yet (a pass would prove nothing)'
 else
-  fail "a sandboxed kvm-feature Nix build reports: $result (nixos-test VMs would fall back to TCG)"
+  nonce=$(date +%s%N)
+  probe=$(nix-build --no-out-link --max-jobs 1 --argstr nonce "$nonce" "$repo_root/tests/kvm-access-probe.nix")
+  result=$(<"$probe")
+  if [[ $result == open ]]; then
+    pass 'a sandboxed kvm-feature Nix build opens /dev/kvm through the nixbld ACL (nixos-test VMs keep KVM)'
+  else
+    fail "a sandboxed kvm-feature Nix build reports: $result (nixos-test VMs would fall back to TCG)"
+  fi
 fi
 
 if ((failures)); then
