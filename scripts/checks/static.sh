@@ -190,6 +190,10 @@ python3 scripts/test-zed-agent-setup.py
 helix_timing "subphase=fixture-zed-agent seconds=$((SECONDS - fixture_started))"
 
 fixture_started=$SECONDS
+bash scripts/test-claude-placement.sh
+helix_timing "subphase=fixture-claude-placement seconds=$((SECONDS - fixture_started))"
+
+fixture_started=$SECONDS
 bash scripts/test-openclaw-mcp.sh
 helix_timing "subphase=fixture-openclaw-mcp seconds=$((SECONDS - fixture_started))"
 

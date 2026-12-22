@@ -88,10 +88,15 @@ and 11):
   sessions; `systemctl --user status claude.slice` shows them. The practical
   sustained ceiling is 10G, not 14G: above MemoryHigh the slice is throttled,
   its memory pressure rises over 60%, and after 30 s systemd-oomd kills the
-  whole session scope. Sessions started by a user service (the hamLife pilot,
-  Zed) or inside a deliberate `systemd-run --scope` stay where they are. If the
-  user service manager cannot be reached, `claude` starts in place without the
-  ceiling and says so on stderr.
+  whole session scope. The launcher decides from the whole cgroup path, so a
+  terminal's nested scope (a Konsole tab, `…/app-org.kde.konsole-N.scope/tab(N).scope`)
+  moves too. Sessions started by a user service (the hamLife pilot, Zed) or
+  inside a deliberate `systemd-run --scope` stay where they are. If the user
+  service manager cannot be reached, `claude` starts in place without the
+  ceiling and says so on stderr. To see where the newest session runs (the
+  process name is `.claude-wrapped`, so `pgrep -x claude` finds nothing):
+  `cat /proc/$(pgrep -n -f claude-wrapped)/cgroup` should end in
+  `/claude.slice/claude-<pid>.scope`.
 - An agent's own `systemd-run --user --scope` lands outside `claude.slice`,
   because the launcher deliberately leaves `run-*` scopes alone. Agents should
   pass `--slice=claude.slice` (with their own tighter limits) so that work stays

@@ -27,11 +27,13 @@ let
   # surface scope of a Claude Code session and the kernel had to make a global
   # OOM kill (owner decision 5). An interactive `claude` therefore starts in its
   # own scope under claude.slice, whose ceiling bounds every interactive session
-  # together. The move happens only from a terminal or login scope (app-*.scope,
-  # session-*.scope): a session started by a user service (the hamLife pilot)
-  # stays under that service's own stop and limits, and a deliberate
-  # `systemd-run --scope` containment (run-*.scope) is never escaped. A `claude`
-  # run from inside a session is already under claude.slice and is left alone.
+  # together. The move is decided from the whole cgroup path
+  # (scripts/helix-claude-placement.sh): any scope under app.slice, including
+  # scopes a terminal nests (Konsole's tab(N).scope), and login session-*.scope
+  # move. A session started by a user service (the hamLife pilot) stays under
+  # that service's own stop and limits, and a deliberate `systemd-run --scope`
+  # containment (run-*.scope, at any depth) is never escaped. A `claude` run
+  # from inside a session is already under claude.slice and is left alone.
   # Sessions that were running before the switch keep their scope; this applies
   # to new sessions. Zed runs as a user service (app-dev.zed.Zed@*.service),
   # so the agent sessions it starts are not covered. An agent's own
@@ -41,25 +43,21 @@ let
   claudeSession = lib.hiPrio (
     pkgs.writeShellApplication {
       name = "claude";
-      text = ''
+      text = builtins.readFile ../scripts/helix-claude-placement.sh + ''
         claude=${lib.getExe' pkgs.claude-code "claude"}
         # Without a readable cgroup (some sandboxes), run in place.
         { read -r cgroup </proc/self/cgroup; } 2>/dev/null || cgroup=
         cgroup=''${cgroup#0::}
-        case ''${cgroup##*/} in
-          app-*.scope | session-*.scope)
-            if [[ $cgroup != */claude.slice/* ]]; then
-              # systemd-run's own failure cannot be told apart from Claude's
-              # exit status after exec, so reach the manager first.
-              if ${config.systemd.package}/bin/systemctl --user show --property=Version >/dev/null 2>&1; then
-                exec ${config.systemd.package}/bin/systemd-run --user --scope --quiet --collect \
-                  --slice=claude.slice --unit="claude-$$" --description="Claude Code session" \
-                  -- "$claude" "$@"
-              fi
-              printf 'claude: user service manager unreachable; starting without the claude.slice memory ceiling\n' >&2
-            fi
-            ;;
-        esac
+        if claude_session_movable "$cgroup"; then
+          # systemd-run's own failure cannot be told apart from Claude's
+          # exit status after exec, so reach the manager first.
+          if ${config.systemd.package}/bin/systemctl --user show --property=Version >/dev/null 2>&1; then
+            exec ${config.systemd.package}/bin/systemd-run --user --scope --quiet --collect \
+              --slice=claude.slice --unit="claude-$$" --description="Claude Code session" \
+              -- "$claude" "$@"
+          fi
+          printf 'claude: user service manager unreachable; starting without the claude.slice memory ceiling\n' >&2
+        fi
         exec "$claude" "$@"
       '';
     }
