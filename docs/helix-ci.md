@@ -186,11 +186,19 @@ drop-ins, so it applies to whatever units they declare:
 
 | Drop-in | Applies to | Sets |
 |---|---|---|
-| `helix-ci-.service.d/50-helix-ci-platform.conf` | every `helix-ci-*.service`, template instances included (systemd reads dash-prefix drop-in directories) | `Slice=helix-ci.slice`; `Conflicts=` and `Before=sleep.target`; `RequiresMountsFor=` and `ConditionPathIsMountPoint=/var/lib/helix-ci`; `ConditionPathExists=!/run/helix-resources/gaming`; ordered after recovery; `TimeoutStopSec=5` then SIGKILL |
-| `helix-ci-job@.service.d/51-helix-ci-admission.conf` (and `helix-ci-job-.service.d/`, for per-recipe templates) | every job instance | `ExecCondition=+helix-ci-platform admit --unit %n ...` |
+| `helix-ci-.service.d/zz-helix-ci-platform.conf` | every `helix-ci-*.service`, template instances included (systemd reads dash-prefix drop-in directories) | `Slice=helix-ci.slice`; `Conflicts=` and `Before=sleep.target`; `RequiresMountsFor=` and `ConditionPathIsMountPoint=/var/lib/helix-ci`; `ConditionPathExists=!/run/helix-resources/gaming`; ordered after recovery; `TimeoutStopSec=5` then SIGKILL |
+| `helix-ci-job@.service.d/zz-helix-ci-admission.conf` (and `helix-ci-job-.service.d/`, for per-recipe templates) | every job instance | `ExecCondition=+helix-ci-platform admit --unit %n ...`; `MemoryMax=4608M`, `MemorySwapMax=0` |
 
-The two files have different names on purpose: systemd merges drop-ins by file
-name, so a job drop-in with the platform's name would replace it.
+The names start `zz-` so they sort after the launcher's own drop-ins, NixOS's
+`overrides.conf` included: systemd applies drop-ins in file-name order across
+directories, and the last assignment of a setting wins. List settings
+(conditions, `Conflicts=`) accumulate, so an earlier reset cannot remove the
+platform's. The two files have different names on purpose: systemd merges
+drop-ins by file name, so a job drop-in with the platform's name would replace
+it. A test merges them with a deliberately contradictory launcher unit and
+drop-ins, checks the conditions with `systemd-analyze condition --unit`, and
+checks with a `Type=oneshot`/`Restart=` probe that a `zz-helix-ci-` file is
+applied after the launcher's files.
 `tests/test-helix-ci-platform.py` renders both templates
 (`services/helix-ci-platform/*.conf`) and runs `systemd-analyze verify` on
 throwaway units, so a misspelt directive fails the check instead of being
@@ -206,9 +214,9 @@ inhibitor. Recover cleanly after suspension."
 |---|---|
 | One worker | `admit` refuses while another job instance runs, starts or stops. |
 | 4 cores, idle priority | `helix-ci.slice`: `AllowedCPUs=4-7,12-15` (four cores and their SMT siblings), `CPUQuota=400%`, `CPUWeight=idle`. The job unit adds its own idle scheduling. |
-| 4 GiB, external enforcement | The job's own ceiling (4 GiB guest plus VMM overhead) is the launcher's. The slice is the outer ceiling for everything CI runs: `MemoryMax=7G`, `MemorySwapMax=0`, `TasksMax=512`, `ManagedOOMMemoryPressure=kill`. |
+| 4 GiB, external enforcement | Each job: `MemoryMax=4608M` (a 4 GiB guest plus VMM overhead) and `MemorySwapMax=0`, set by the platform's job drop-in whatever the launcher sets. The slice is the outer ceiling for everything CI runs: `MemoryMax=7G`, `MemorySwapMax=0`, `TasksMax=512`, `ManagedOOMMemoryPressure=kill`. The per-unit ceilings sum to 6.375 GiB (job 4.5 GiB; planned host units broker 128M, dispatch 512M, fetch 1G, report 256M), leaving 0.625 GiB of slack. |
 | Unconditional gaming preemption | The arbiter stops `helix-ci.slice` (below), and no CI unit starts while the gaming inhibitor exists. |
-| No sleep inhibitor | None exists. Every CI unit conflicts with `sleep.target`, so systemd stops it before sleep, within 5 s. |
+| No sleep inhibitor | None exists. Every CI unit conflicts with `sleep.target`, so systemd stops it before sleep: SIGTERM, SIGKILL after 5 s, and up to about 5 s more for the kill to complete, so a stuck unit can delay sleep by up to about 10 s. |
 | Clean recovery after suspension | `helix-cistore-resume.service` runs after every resume; `helix-cistore-recover.service` at boot. |
 
 ### Admission
@@ -225,6 +233,12 @@ state it cannot read refuses:
 - `helix-cistore-recover.service` is active: recovery has run this boot. If
   the image was unavailable at boot, jobs stay refused until
   `systemctl start helix-cistore-recover` or the next boot;
+- `helix-cistore-resume.service` has not failed (after a failed post-resume
+  recovery, jobs stay refused until `systemctl start helix-cistore-resume`
+  succeeds);
+- the image and every directory above it are owned by root and not group- or
+  other-writable, with no symlink, so no user can swap the filesystem root
+  later mounts;
 - no other job instance is running (one worker);
 - `/var/lib/helix-ci` is the expected image: ext4, read-write, on a loop device
   whose backing file is the image (an autofs stub, a tmpfs or another disk
@@ -283,7 +297,12 @@ loop-mounted at `/var/lib/helix-ci` (`nosuid,nodev,noexec`).
   using the same formula. It runs after hamComp's own image creation. On
   2026-12-23 that leaves about 21 GiB above hamComp's reserve, down from 37.
   The image is allocated up front (not sparse), created once, and never grown,
-  reformatted or deleted unattended.
+  reformatted or deleted unattended. Creation refuses unless every directory
+  down to the image's is root-owned and not group- or other-writable (no
+  symlinks), and formats the new file through its open descriptor
+  (`/proc/self/fd/N`), never by a path that could be swapped. It runs with
+  `PrivateDevices=yes`: the loop device is set up later by the mount unit, so
+  it needs no device node.
 - **Fail closed, never onto root.** The mount is not in fstab, is not `nofail`
   and has no automount (an autofs stub would satisfy
   `ConditionPathIsMountPoint` with the image absent). It is mounted only as a
@@ -318,7 +337,10 @@ so they run even when no CI unit may. Recovery:
 4. rotates `results/`.
 
 It never reads a file a job wrote: it lists names, reads metadata and unlinks,
-through directory descriptors that never follow a symlink.
+through directory descriptors that never follow a symlink. Recovery and image
+creation run at idle CPU priority (`SCHED_IDLE`, nice 19) with the idle I/O
+class, which Helix's `none` scheduler does not enforce, and without device
+nodes.
 
 ### Composition with the launcher
 

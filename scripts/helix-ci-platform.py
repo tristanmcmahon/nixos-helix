@@ -36,6 +36,7 @@ MIB = 1024 ** 2
 ARBITER_ROOT = Path("/run/helix-resources")
 COMPILE = "hamcomp-compile.service"
 RECOVER = "helix-cistore-recover.service"
+RESUME = "helix-cistore-resume.service"
 # Every job template: `helix-ci-job@` and any per-recipe `helix-ci-job-<recipe>@`.
 JOB_PATTERN = "helix-ci-job*@*.service"
 CI_PATTERN = "helix-ci-*.service"
@@ -156,6 +157,34 @@ def storage_problem(point: str, image: str, mountinfo: str, backing=loop_backing
     return None
 
 
+def root_chain_problem(path: str, lstat=os.lstat, leaf_file: bool = False) -> str | None:
+    """Why path (and every directory above it) could be replaced by a non-root user, or None.
+
+    Every component must be a real directory (no symlink) owned by uid 0 and
+    not group- or other-writable; with leaf_file the last component is a
+    regular file under the same rule. The image is mounted by root, so a
+    swapped image would hand the kernel a filesystem a user crafted.
+    """
+    parts = Path(path).parts
+    for index in range(1, len(parts) + 1):
+        component = str(Path(*parts[:index]))
+        try:
+            info = lstat(component)
+        except FileNotFoundError:
+            return f"{component} does not exist"
+        last = index == len(parts)
+        if last and leaf_file:
+            if not stat.S_ISREG(info.st_mode):
+                return f"{component} is not a regular file"
+        elif not stat.S_ISDIR(info.st_mode):
+            return f"{component} is not a directory (symlinks are refused)"
+        if info.st_uid != 0:
+            return f"{component} is not owned by root"
+        if info.st_mode & 0o022:
+            return f"{component} is group- or other-writable"
+    return None
+
+
 def cgroup_bytes(path: Path) -> int | None:
     """A cgroup memory value in bytes; None when absent or unlimited ("max")."""
     try:
@@ -171,7 +200,8 @@ class Admission:
     """Every check reads one host fact; tests replace the readers."""
 
     def __init__(self, args, read=lambda p: Path(p).read_text(), state=unit_state,
-                 jobs=running_jobs, statvfs=os.statvfs, arbiter=None, backing=loop_backing):
+                 jobs=running_jobs, statvfs=os.statvfs, arbiter=None, backing=loop_backing,
+                 lstat=os.lstat):
         self.args = args
         self.read = read
         self.state = state
@@ -179,6 +209,7 @@ class Admission:
         self.statvfs = statvfs
         self.arbiter = arbiter or (lambda: run(args.arbiter, "admit").returncode == 0)
         self.backing = backing
+        self.lstat = lstat
 
     def free_bytes(self, path: str) -> int:
         vfs = self.statvfs(path)
@@ -196,12 +227,17 @@ class Admission:
             raise Refused("a hamComp compile is running")
         if self.state(RECOVER) != "active":
             raise Refused(f"{RECOVER} is not active; scratch was not recovered this boot")
+        if self.state(RESUME) == "failed":
+            raise Refused(f"{RESUME} failed; scratch was not recovered after the last resume")
         others = [name for name in self.jobs() if name != unit]
         if len(others) >= a.workers:
             raise Refused(f"worker limit {a.workers} reached: {' '.join(sorted(others))}")
         problem = storage_problem(a.mount, a.image, self.read("/proc/self/mountinfo"), self.backing)
         if problem:
             raise Refused(problem)
+        problem = root_chain_problem(a.image, self.lstat, leaf_file=True)
+        if problem:
+            raise Refused(f"scratch image path is not root-controlled: {problem}")
         if self.free_bytes(a.mount) < a.scratch_free_gib * GIB:
             raise Refused(f"scratch image has under {a.scratch_free_gib} GiB free")
         if self.free_bytes("/") < a.root_free_gib * GIB:
@@ -403,7 +439,13 @@ def host_reserve(total_bytes: int) -> int:
     return max(50 * GIB, (total_bytes + 9) // 10)
 
 
-def create_image(args, statvfs=os.statvfs, ismount=os.path.ismount, mkfs=None) -> int:
+def mkfs_fd(fd: int) -> None:
+    """Format the open image through its descriptor, never by a path that could be swapped."""
+    subprocess.run(["mkfs.ext4", "-q", "-F", "-m", "0", "-L", "HELIX_CI", "-E", "root_owner=0:0",
+                    f"/proc/self/fd/{fd}"], check=True, timeout=600, pass_fds=(fd,))
+
+
+def create_image(args, statvfs=os.statvfs, ismount=os.path.ismount, mkfs=mkfs_fd, lstat=os.lstat) -> int:
     image = Path(args.image)
     size = args.size_gib * GIB
     try:
@@ -420,6 +462,10 @@ def create_image(args, statvfs=os.statvfs, ismount=os.path.ismount, mkfs=None) -
                   file=sys.stderr)
             return 1
         return 0
+    problem = root_chain_problem(str(image.parent), lstat)
+    if problem:
+        print(f"helix-ci storage: refusing: {problem}", file=sys.stderr)
+        return 1
     if not ismount(args.host_mount):
         print(f"helix-ci storage: {args.host_mount} is not mounted; refusing to write to the root disk",
               file=sys.stderr)
@@ -443,12 +489,10 @@ def create_image(args, statvfs=os.statvfs, ismount=os.path.ismount, mkfs=None) -
         try:
             # Allocated for real, not sparse: the space is committed up front.
             os.posix_fallocate(fd, 0, size)
+            mkfs(fd)
             os.fsync(fd)
         finally:
             os.close(fd)
-        (mkfs or (lambda path: subprocess.run(
-            ["mkfs.ext4", "-q", "-F", "-m", "0", "-L", "HELIX_CI", "-E", "root_owner=0:0", str(path)],
-            check=True, timeout=600)))(temporary)
         os.replace(temporary, image)
     except BaseException:
         temporary.unlink(missing_ok=True)

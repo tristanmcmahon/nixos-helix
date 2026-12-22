@@ -6,7 +6,7 @@
 #
 # - every `helix-ci-*.service` (a dash-prefix drop-in, which systemd applies to
 #   every unit whose name starts `helix-ci-`, template instances included)
-#   runs in helix-ci.slice, conflicts with sleep.target, stops within 5 s and
+#   runs in helix-ci.slice, conflicts with sleep.target, is SIGKILLed 5 s into a stop and
 #   cannot start unless the scratch image is mounted at /var/lib/helix-ci or
 #   while the owner is gaming;
 # - every job (`helix-ci-job@` and any per-recipe `helix-ci-job-<recipe>@`)
@@ -61,9 +61,11 @@ let
 
   # Admission policy, visible here rather than as script defaults. These are
   # start conditions, not enforcement: the slice and per-unit cgroup caps are
-  # the enforcement. MemAvailable 12.5 GiB leaves room for the 7 GiB slice and
-  # for nix-daemon to grow towards its own cap without pushing the desktop
-  # into swap; nix-daemon above its MemoryHigh defers a job outright.
+  # the enforcement. MemAvailable 12.5 GiB covers a full 7 GiB slice and
+  # leaves 5.5 GiB. That is not enough for nix-daemon to grow all the way to
+  # its 12 GiB cap from idle, so a job is deferred outright while nix-daemon
+  # is above its MemoryHigh, and the cgroup caps plus systemd-oomd (which
+  # kills inside helix-ci.slice under pressure) are the backstop.
   admitCommand = lib.concatStringsSep " " [
     "+${tool}/bin/helix-ci-platform admit --unit %n"
     "--arbiter ${config.helix.resources.command}"
@@ -88,12 +90,15 @@ let
   platformDropIn = render ./helix-ci-platform/platform.conf;
   jobDropIn = render ./helix-ci-platform/job.conf;
   dropIns = {
-    "helix-ci-.service.d/50-helix-ci-platform.conf" = platformDropIn;
+    # Names start `zz-` so they sort after the launcher's own drop-ins
+    # (including NixOS's overrides.conf): systemd applies drop-ins in file-name
+    # order across all directories, and the last assignment of a setting wins.
+    "helix-ci-.service.d/zz-helix-ci-platform.conf" = platformDropIn;
     # A different file name: systemd merges drop-ins by name, so a job drop-in
-    # called 50-helix-ci-platform.conf would replace the one above.
-    "helix-ci-job@.service.d/51-helix-ci-admission.conf" = jobDropIn;
+    # with the platform's name would replace the one above.
+    "helix-ci-job@.service.d/zz-helix-ci-admission.conf" = jobDropIn;
     # Per-recipe templates (`helix-ci-job-<recipe>@`), if the launcher uses them.
-    "helix-ci-job-.service.d/51-helix-ci-admission.conf" = jobDropIn;
+    "helix-ci-job-.service.d/zz-helix-ci-admission.conf" = jobDropIn;
   };
   dropInPackage = pkgs.runCommand "helix-ci-platform-dropins" { } (
     lib.concatStrings (
@@ -126,8 +131,15 @@ let
       ProtectHome = true;
       PrivateTmp = true;
       PrivateNetwork = true;
+      # Recovery touches only files on the mounted image; no device node.
+      PrivateDevices = true;
       NoNewPrivileges = true;
       LimitCORE = 0;
+      # Background housekeeping: idle CPU and I/O class. The I/O class is not
+      # enforced on Helix's `none` scheduler; it claims nothing.
+      CPUSchedulingPolicy = "idle";
+      Nice = 19;
+      IOSchedulingClass = "idle";
     };
   };
 in
@@ -183,9 +195,11 @@ in
     systemd = {
       packages = [ dropInPackage ];
 
-      # External enforcement for everything CI runs: the sum of the per-unit
-      # ceilings (job 4.5 GiB, host units under 2 GiB) fits inside it, so it
-      # bites only if a unit's own ceiling is missing.
+      # External enforcement for everything CI runs, the outer ceiling. The
+      # per-unit ceilings sum to 6.375 GiB: one job 4.5 GiB (4608M, set by
+      # the job drop-in) plus the planned host units, broker 128M, dispatch
+      # 512M, fetch 1G and report 256M (1.875 GiB). 7G leaves 0.625 GiB of
+      # slack, so the slice bites only if a unit's own ceiling is missing.
       slices.helix-ci = {
         description = "Helix CI (stopped whenever the owner games)";
         sliceConfig = {
@@ -229,7 +243,14 @@ in
             ReadWritePaths = [ hostMount ];
             ProtectHome = true;
             PrivateNetwork = true;
+            # Allocation and mkfs work on a regular file through its descriptor;
+            # the loop device is set up later by the mount unit (PID 1), so no
+            # device node is needed here.
+            PrivateDevices = true;
             NoNewPrivileges = true;
+            CPUSchedulingPolicy = "idle";
+            Nice = 19;
+            IOSchedulingClass = "idle";
           };
         };
 

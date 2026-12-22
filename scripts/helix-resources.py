@@ -133,10 +133,15 @@ class Controller:
         # Preemptible slices (Helix CI) are stopped first and never waited for:
         # gaming is published without waiting on them, and the inhibitor above
         # already blocks their restart. A slice that is not loaded reads
-        # inactive, so a missing slice is never stopped.
+        # inactive, so a missing slice is never stopped. Gaming never loses to
+        # CI: a failed or timed-out query or stop is logged and the compile
+        # stop and Ollama drain still run; the next tick asks again.
         for name in self.preempt_slices:
-            if self.state(name) in RUNNING:
-                self.ctl("stop", "--no-block", name)
+            try:
+                if self.state(name) in RUNNING:
+                    self.ctl("stop", "--no-block", name)
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"resource arbitration: could not stop {name}: {exc}", file=sys.stderr, flush=True)
         # The compile only uses idle CPU, so the GPU handoff does not wait for it:
         # the stop is queued (its SIGTERM is immediate) and the unit cleans up its
         # half-built stage within its own stop timeout.

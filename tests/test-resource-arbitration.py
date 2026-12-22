@@ -244,6 +244,49 @@ class ResourceTest(unittest.TestCase):
         self.c.gaming()                       # a stop already in progress is not re-queued
         self.assertNotIn(("stop", "--no-block", "helix-ci.slice"), calls)
 
+    def slice_failure(self, exc):
+        """A slice query or stop that raises: gaming still drains Ollama and stops the compile."""
+        import contextlib, io
+        self.states.update({"helix-ci.slice": "active", r.COMPILE: "active"})
+        self.c.preempt_slices = ("helix-ci.slice",)
+        self.c.compile_unit = True
+        ctl = self.c.ctl
+
+        def failing(*args):
+            if "helix-ci.slice" in args:
+                raise exc
+            return ctl(*args)
+        self.c.ctl = failing
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.c.gaming()
+        self.assertEqual(self.actions, [("stop", r.COMPILE), ("stop", r.WORKER), ("stop", r.OLLAMA)])
+        self.assertEqual(r.status(self.root), "gaming")
+        self.assertIn("could not stop helix-ci.slice", err.getvalue())
+
+    def test_slice_stop_error_never_blocks_gaming(self):
+        import subprocess
+        self.slice_failure(subprocess.CalledProcessError(1, ["systemctl", "stop"]))
+
+    def test_slice_stop_timeout_never_blocks_gaming(self):
+        import subprocess
+        self.slice_failure(subprocess.TimeoutExpired(["systemctl", "stop"], 45))
+
+    def test_slice_state_query_error_never_blocks_gaming(self):
+        import contextlib, io, subprocess
+        self.c.preempt_slices = ("helix-ci.slice",)
+        state = self.c.state
+
+        def failing(unit):
+            if unit == "helix-ci.slice":
+                raise subprocess.TimeoutExpired(["systemctl", "show"], 45)
+            return state(unit)
+        self.c.state = failing
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.c.gaming()
+        self.assertEqual(self.actions, [("stop", r.WORKER), ("stop", r.OLLAMA)])
+        self.assertEqual(r.status(self.root), "gaming")
+
     def test_missing_slice_is_harmless(self):
         # `systemctl show` reports a slice that is not loaded as inactive.
         self.states.update({"helix-ci.slice": "inactive", "absent.slice": "inactive"})

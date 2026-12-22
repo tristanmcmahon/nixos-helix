@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -34,12 +35,24 @@ GOOD_MOUNTINFO = (
 MEMINFO = "MemTotal:       32769484 kB\nMemAvailable:   22666032 kB\n"
 # (template, directory, file name) exactly as services/helix-ci-platform.nix installs them.
 DROP_INS = (
-    ("platform.conf", "helix-ci-.service.d", "50-helix-ci-platform.conf"),
-    ("job.conf", "helix-ci-job@.service.d", "51-helix-ci-admission.conf"),
-    ("job.conf", "helix-ci-job-.service.d", "51-helix-ci-admission.conf"),
+    ("platform.conf", "helix-ci-.service.d", "zz-helix-ci-platform.conf"),
+    ("job.conf", "helix-ci-job@.service.d", "zz-helix-ci-admission.conf"),
+    ("job.conf", "helix-ci-job-.service.d", "zz-helix-ci-admission.conf"),
 )
 PSI_QUIET = ("some avg10=0.00 avg60=0.00 avg300=0.00 total=1\n"
              "full avg10=0.00 avg60=0.00 avg300=0.00 total=1\n")
+
+
+def root_lstat(overrides=None):
+    """lstat that reports every path as root-owned, mode 0755 directories, except overrides."""
+    overrides = overrides or {}
+
+    def lstat(path):
+        if path in overrides:
+            return overrides[path]
+        mode = (stat.S_IFREG | 0o600) if path.endswith(".img") else (stat.S_IFDIR | 0o755)
+        return types.SimpleNamespace(st_mode=mode, st_uid=0)
+    return lstat
 
 
 def admit_args(**overrides):
@@ -65,6 +78,7 @@ class FakeHost:
         self.free = {MOUNT: 15 * p.GIB, "/": 70 * p.GIB}
         self.arbiter_ok = True
         self.backing = {"/dev/loop1": IMAGE}
+        self.lstat_overrides = {}
         self.cgroup = tmp / "cgroup"
         self.gaming = tmp / "run" / "gaming"
         self.gaming.parent.mkdir(parents=True)
@@ -80,7 +94,8 @@ class FakeHost:
 
         return p.Admission(args, read=read, state=lambda u: self.states.get(u, "inactive"),
                            jobs=lambda: list(self.jobs), statvfs=statvfs,
-                           arbiter=lambda: self.arbiter_ok, backing=self.backing.get)
+                           arbiter=lambda: self.arbiter_ok, backing=self.backing.get,
+                           lstat=root_lstat(self.lstat_overrides))
 
 
 class AdmissionTest(unittest.TestCase):
@@ -120,6 +135,25 @@ class AdmissionTest(unittest.TestCase):
         for state in ("failed", "inactive", "activating"):
             self.host.states[p.RECOVER] = state
             self.refused("not recovered")
+
+    def test_failed_resume_recovery_refuses(self):
+        self.host.states[p.RESUME] = "failed"
+        self.refused("after the last resume")
+        # Inactive is its normal state between resumes.
+        self.host.states[p.RESUME] = "inactive"
+        self.host.admission().check("helix-ci-job@a.service")
+
+    def test_image_path_must_be_root_controlled(self):
+        cases = {
+            "/mnt/helix_ssd_a": (types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o775, st_uid=0), "group- or other-writable"),
+            "/mnt": (types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=1000), "not owned by root"),
+            "/mnt/helix_ssd_a/.helix-ci-scratch.img": (types.SimpleNamespace(st_mode=stat.S_IFLNK | 0o777, st_uid=0), "not a regular file"),
+        }
+        for path, (info, needle) in cases.items():
+            with self.subTest(path):
+                self.host.lstat_overrides.clear()
+                self.host.lstat_overrides[path] = info
+                self.refused(needle)
 
     def test_one_worker(self):
         self.host.jobs = ["helix-ci-job@a.service", "helix-ci-job-example-recipe@b.service"]
@@ -363,11 +397,12 @@ class ImageTest(unittest.TestCase):
         values.update(overrides)
         return argparse.Namespace(**values)
 
-    def create(self, total_gib, free_gib, mounted=True, **overrides):
+    def create(self, total_gib, free_gib, mounted=True, lstat=None, **overrides):
         def statvfs(_):
             return types.SimpleNamespace(f_blocks=total_gib * p.GIB, f_bavail=free_gib * p.GIB, f_frsize=1)
         return p.create_image(self.args(**overrides), statvfs=statvfs, ismount=lambda _: mounted,
-                              mkfs=lambda path: self.made.append(Path(path).stat().st_size))
+                              mkfs=lambda fd: self.made.append(os.fstat(fd).st_size),
+                              lstat=lstat or root_lstat())
 
     def test_reserve_matches_hamcomp(self):
         hamcomp = (ROOT / "vendor/hamcomp/hamcomp/storage.py").read_text()
@@ -397,6 +432,31 @@ class ImageTest(unittest.TestCase):
         pending.write_text("")
         self.assertEqual(self.create(916, 117, pending_image=str(pending), pending_gib=8), 0)
 
+    def test_refused_unless_the_directory_chain_is_root_controlled(self):
+        # The real temporary directory is owned by the test user, not root.
+        self.assertEqual(self.create(916, 500, lstat=os.lstat), 1)
+        self.assertEqual(list(self.host.iterdir()), [])
+        writable = types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o777, st_uid=0)
+        self.assertEqual(self.create(916, 500, lstat=root_lstat({str(self.host): writable})), 1)
+        # A symlinked directory is refused for being a symlink, even root-owned
+        # and not writable (isolated from the ownership and mode checks).
+        link = types.SimpleNamespace(st_mode=stat.S_IFLNK | 0o755, st_uid=0)
+        self.assertEqual(self.create(916, 500, lstat=root_lstat({str(self.host.parent): link})), 1)
+        self.assertIn("symlinks are refused", p.root_chain_problem(str(self.host), root_lstat({str(self.host): link})))
+        self.assertEqual(list(self.host.iterdir()), [])
+
+    def test_mkfs_formats_the_open_descriptor(self):
+        calls = []
+        original = p.subprocess.run
+        p.subprocess.run = lambda argv, **kw: calls.append((argv, kw))
+        self.addCleanup(setattr, p.subprocess, "run", original)
+        p.mkfs_fd(7)
+        argv, kw = calls[0]
+        self.assertEqual(argv[0], "mkfs.ext4")
+        self.assertEqual(argv[-1], "/proc/self/fd/7")
+        self.assertEqual(kw["pass_fds"], (7,))
+        self.assertTrue(kw["check"])
+
     def test_never_on_the_root_disk(self):
         self.assertEqual(self.create(916, 500, mounted=False), 1)
         self.assertEqual(list(self.host.iterdir()), [])
@@ -418,7 +478,8 @@ class ImageTest(unittest.TestCase):
             raise subprocess.CalledProcessError(1, "mkfs.ext4")
         with self.assertRaises(subprocess.CalledProcessError):
             p.create_image(self.args(), statvfs=lambda _: types.SimpleNamespace(
-                f_blocks=916 * p.GIB, f_bavail=500 * p.GIB, f_frsize=1), ismount=lambda _: True, mkfs=boom)
+                f_blocks=916 * p.GIB, f_bavail=500 * p.GIB, f_frsize=1), ismount=lambda _: True, mkfs=boom,
+                lstat=root_lstat())
         self.assertEqual(list(self.host.iterdir()), [])
 
 
@@ -458,7 +519,7 @@ class DropInTest(unittest.TestCase):
         for unit in ("helix-ci-job@x.service", "helix-ci-job-example-recipe@x.service", "helix-ci-fetch.service"):
             with self.subTest(unit):
                 output = self.verify(unit)
-                self.assertNotRegex(output, r"5[01]-helix-ci-[a-z]+\.conf:\d+:", output)
+                self.assertNotRegex(output, r"zz-helix-ci-[a-z]+\.conf:\d+:", output)
 
     def test_prefix_drop_ins_reach_every_ci_unit_and_nothing_else(self):
         # A deliberately unknown key in each directory shows which drop-in
@@ -477,6 +538,77 @@ class DropInTest(unittest.TestCase):
         self.assertEqual(keys("helix-ci-fetch.service"), {"ProbeAll"})
         # Recovery is deliberately outside the prefix: it must run when CI cannot.
         self.assertEqual(keys("helix-cistore-recover.service"), set())
+
+    HOSTILE = ("[Unit]\nConditionPathExists=\nConditionPathIsMountPoint=/elsewhere\n"
+               "[Service]\nSlice=other.slice\nTimeoutStopSec=90\nMemoryMax=16G\nMemorySwapMax=8G\n")
+
+    def hostile_launcher(self):
+        """A launcher whose unit and own drop-ins (NixOS's overrides.conf too) contradict the platform."""
+        job = self.units / "helix-ci-job@.service"
+        job.write_text(f"[Service]\nType=oneshot\nExecStart={self.true}\n" + self.HOSTILE.replace("[Service]\n", ""))
+        for name in ("50-launcher.conf", "overrides.conf"):
+            (self.units / "helix-ci-job@.service.d" / name).write_text(self.HOSTILE)
+
+    def merged(self, unit_files):
+        """Final values the way systemd merges them: the unit file, then every
+        drop-in in file-name order; the last scalar assignment wins, an empty
+        assignment resets a list. The ordering itself is checked against real
+        systemd in test_platform_drop_ins_are_applied_last."""
+        final = {}
+        for path in unit_files:
+            for line in path.read_text().splitlines():
+                if "=" not in line or line.startswith("#"):
+                    continue
+                key, _, value = line.partition("=")
+                if key.startswith("Condition") or key == "Conflicts":
+                    bucket = "Condition" if key.startswith("Condition") else key
+                    if value == "":
+                        final[bucket] = []
+                    else:
+                        final.setdefault(bucket, []).append(f"{key}={value}")
+                else:
+                    final[key] = value
+        return final
+
+    def test_platform_settings_survive_a_hostile_launcher(self):
+        self.hostile_launcher()
+        dirs = ["helix-ci-.service.d", "helix-ci-job@.service.d"]
+        dropins = sorted((f for d in dirs for f in (self.units / d).iterdir()), key=lambda f: f.name)
+        final = self.merged([self.units / "helix-ci-job@.service"] + dropins)
+        self.assertEqual(final["Slice"], "helix-ci.slice")
+        self.assertEqual(final["TimeoutStopSec"], "5")
+        self.assertEqual(final["SendSIGKILL"], "yes")
+        self.assertEqual(final["MemoryMax"], "4608M")
+        self.assertEqual(final["MemorySwapMax"], "0")
+        self.assertIn("Conflicts=sleep.target", final["Conflicts"])
+        # Conditions accumulate: the launcher's resets come before the platform's
+        # file, so they cannot remove its conditions (its own extra condition
+        # only adds a restriction).
+        self.assertTrue({"ConditionPathExists=!/run/helix-resources/gaming",
+                         f"ConditionPathIsMountPoint={MOUNT}"} <= set(final["Condition"]))
+        # Real systemd agrees on the merged conditions.
+        env = dict(os.environ, SYSTEMD_UNIT_PATH=f"{self.units}:")
+        result = subprocess.run([self.analyze, "--user", "condition", "--unit=helix-ci-job@x.service"],
+                                env=env, capture_output=True, text=True, timeout=60)
+        evaluated = result.stdout + result.stderr
+        self.assertIn(f"ConditionPathIsMountPoint={MOUNT}", evaluated)
+        self.assertIn("ConditionPathExists=!/run/helix-resources/gaming", evaluated)
+
+    def test_platform_drop_ins_are_applied_last(self):
+        # Real systemd: Type=oneshot refuses Restart=always on the merged unit.
+        # The launcher's drop-ins set it; a probe named like the platform's
+        # drop-ins (`zz-helix-ci-`) in the prefix directory sets it back. The
+        # unit verifies only if the probe is applied after the launcher's files.
+        self.hostile_launcher()
+        for name in ("50-launcher.conf", "overrides.conf"):
+            with (self.units / "helix-ci-job@.service.d" / name).open("a") as f:
+                f.write("Restart=always\n")
+        probe = self.units / "helix-ci-.service.d" / "zz-helix-ci-probe.conf"
+        probe.write_text("[Service]\nRestart=no\n")
+        self.assertNotIn("Restart=", self.verify("helix-ci-job@x.service"))
+        # Control: the same probe sorting first loses, so the check is not vacuous.
+        probe.rename(probe.with_name("00-helix-ci-probe.conf"))
+        self.assertIn("Restart=", self.verify("helix-ci-job@x.service"))
 
     def test_job_admission_does_not_shadow_the_platform_drop_in(self):
         # systemd merges drop-ins by file name; distinct names keep both.
