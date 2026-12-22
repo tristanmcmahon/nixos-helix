@@ -13,11 +13,11 @@ Four aggregate pips:
 
 - **ARR** — Sonarr, Radarr, Prowlarr
 - **MEDIA** — Plex, Seerr, Mylar
+- **GET** — SABnzbd, Deluge
+- **SYS** — Netdata, Pi-hole, DSM
 
 Whisparr and LazyLibrarian (books) were retired by owner direction on 2026-12-22;
 hamFence no longer reports them, so they have no rows here.
-- **GET** — SABnzbd, Deluge
-- **SYS** — Netdata, Pi-hole, DSM
 
 Green means every service in the group is reachable, amber means partial
 degradation, red means every known service in the group is down, and grey means
