@@ -1,0 +1,492 @@
+#!/usr/bin/env python3
+"""Offline fixtures for the Helix CI host platform (scripts/helix-ci-platform.py).
+
+No unit is started, nothing is mounted and nothing runs as root: systemctl,
+/proc and statvfs are replaced, files live in a temporary directory, and image
+sizes are scaled down (GIB is patched) so nothing large is allocated. The
+drop-in templates are checked with `systemd-analyze verify` against throwaway
+units in a private unit path, so a misspelt directive fails here instead of
+being ignored by systemd with a warning.
+"""
+import argparse
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+import types
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("platform", ROOT / "scripts/helix-ci-platform.py")
+p = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(p)
+
+IMAGE = "/mnt/helix_ssd_a/.helix-ci-scratch.img"
+MOUNT = "/var/lib/helix-ci"
+GOOD_MOUNTINFO = (
+    "22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw\n"
+    "97 22 7:1 / /var/lib/helix-ci rw,nosuid,nodev,noexec,noatime shared:50 - ext4 /dev/loop1 rw\n"
+)
+MEMINFO = "MemTotal:       32769484 kB\nMemAvailable:   22666032 kB\n"
+# (template, directory, file name) exactly as services/helix-ci-platform.nix installs them.
+DROP_INS = (
+    ("platform.conf", "helix-ci-.service.d", "50-helix-ci-platform.conf"),
+    ("job.conf", "helix-ci-job@.service.d", "51-helix-ci-admission.conf"),
+    ("job.conf", "helix-ci-job-.service.d", "51-helix-ci-admission.conf"),
+)
+PSI_QUIET = ("some avg10=0.00 avg60=0.00 avg300=0.00 total=1\n"
+             "full avg10=0.00 avg60=0.00 avg300=0.00 total=1\n")
+
+
+def admit_args(**overrides):
+    values = dict(mount=MOUNT, image=IMAGE, arbiter="/bin/false", workers=1, mem_available_mib=12800,
+                  psi_memory_full=1.0, psi_cpu_some=40.0, scratch_free_gib=2, root_free_gib=16,
+                  cgroup_root="/nonexistent-cgroup-root", unit="helix-ci-job@a.service")
+    values.update(overrides)
+    return argparse.Namespace(**values)
+
+
+class FakeHost:
+    """Host facts for one admission decision; every field can be spoiled."""
+
+    def __init__(self, tmp: Path):
+        self.files = {
+            "/proc/self/mountinfo": GOOD_MOUNTINFO,
+            "/proc/meminfo": MEMINFO,
+            "/proc/pressure/memory": PSI_QUIET,
+            "/proc/pressure/cpu": PSI_QUIET,
+        }
+        self.states = {p.COMPILE: "inactive", p.RECOVER: "active"}
+        self.jobs = ["helix-ci-job@a.service"]
+        self.free = {MOUNT: 15 * p.GIB, "/": 70 * p.GIB}
+        self.arbiter_ok = True
+        self.backing = {"/dev/loop1": IMAGE}
+        self.cgroup = tmp / "cgroup"
+        self.gaming = tmp / "run" / "gaming"
+        self.gaming.parent.mkdir(parents=True)
+
+    def admission(self, **overrides):
+        args = admit_args(cgroup_root=str(self.cgroup), **overrides)
+
+        def statvfs(path):
+            return types.SimpleNamespace(f_bavail=self.free[path], f_frsize=1)
+
+        def read(path):
+            return self.files[str(path)]
+
+        return p.Admission(args, read=read, state=lambda u: self.states.get(u, "inactive"),
+                           jobs=lambda: list(self.jobs), statvfs=statvfs,
+                           arbiter=lambda: self.arbiter_ok, backing=self.backing.get)
+
+
+class AdmissionTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.host = FakeHost(Path(temp.name))
+        original = p.ARBITER_ROOT
+        p.ARBITER_ROOT = self.host.gaming.parent
+        self.addCleanup(setattr, p, "ARBITER_ROOT", original)
+
+    def refused(self, needle, **overrides):
+        with self.assertRaises(p.Refused) as caught:
+            self.host.admission(**overrides).check(overrides.get("unit", "helix-ci-job@a.service"))
+        self.assertIn(needle, str(caught.exception))
+
+    def test_admits_on_a_quiet_host(self):
+        self.host.admission().check("helix-ci-job@a.service")
+
+    def test_gaming_refuses_even_if_the_arbiter_disagreed(self):
+        self.host.gaming.touch()
+        self.refused("gaming")
+
+    def test_arbiter_must_admit(self):
+        self.host.arbiter_ok = False
+        self.refused("arbiter not idle")
+
+    def test_hamcomp_compile_excludes_ci(self):
+        for state in ("active", "activating", "reloading", "deactivating"):
+            self.host.states[p.COMPILE] = state
+            self.refused("hamComp compile")
+        for state in ("inactive", "failed"):
+            self.host.states[p.COMPILE] = state
+            self.host.admission().check("helix-ci-job@a.service")
+
+    def test_recovery_must_have_run_this_boot(self):
+        for state in ("failed", "inactive", "activating"):
+            self.host.states[p.RECOVER] = state
+            self.refused("not recovered")
+
+    def test_one_worker(self):
+        self.host.jobs = ["helix-ci-job@a.service", "helix-ci-job-hamlife-suite@b.service"]
+        self.refused("worker limit 1")
+        # The unit being admitted never counts against itself.
+        self.host.jobs = ["helix-ci-job@a.service"]
+        self.host.admission().check("helix-ci-job@a.service")
+        self.refused("worker limit", unit="helix-ci-job@c.service")
+
+    def test_storage_must_be_the_expected_image(self):
+        root_only = GOOD_MOUNTINFO.splitlines()[0] + "\n"
+        cases = {
+            "not mounted": root_only,
+            # An automount stub satisfies ConditionPathIsMountPoint; it is not the image.
+            "autofs": root_only + "98 22 0:60 / /var/lib/helix-ci rw - autofs systemd-1 rw\n",
+            "tmpfs": root_only + "98 22 0:61 / /var/lib/helix-ci rw - tmpfs tmpfs rw\n",
+            "read-write": root_only + "98 22 7:1 / /var/lib/helix-ci ro - ext4 /dev/loop1 ro\n",
+            "not backed": root_only + "98 22 7:2 / /var/lib/helix-ci rw - ext4 /dev/loop2 rw\n",
+        }
+        for needle, mountinfo in cases.items():
+            with self.subTest(needle):
+                self.host.files["/proc/self/mountinfo"] = mountinfo
+                self.refused(needle)
+
+    def test_topmost_mount_counts(self):
+        # A later mount over the image hides it; the topmost entry decides.
+        self.host.files["/proc/self/mountinfo"] = (
+            GOOD_MOUNTINFO + "99 97 0:62 / /var/lib/helix-ci rw - tmpfs tmpfs rw\n")
+        self.refused("tmpfs")
+
+    def test_disk_headroom(self):
+        self.host.free[MOUNT] = 2 * p.GIB - 1
+        self.refused("scratch image has under 2 GiB")
+        self.host.free[MOUNT] = 2 * p.GIB
+        self.host.free["/"] = 16 * p.GIB - 1
+        self.refused("root filesystem has under 16 GiB")
+
+    def test_memory_available(self):
+        self.host.files["/proc/meminfo"] = "MemAvailable:   13107199 kB\n"
+        self.refused("MemAvailable")
+        self.host.files["/proc/meminfo"] = "MemAvailable:   13107200 kB\n"
+        self.host.admission().check("helix-ci-job@a.service")
+
+    def test_pressure(self):
+        self.host.files["/proc/pressure/memory"] = PSI_QUIET.replace(
+            "full avg10=0.00", "full avg10=1.00")
+        self.refused("memory pressure")
+        self.host.files["/proc/pressure/memory"] = PSI_QUIET
+        self.host.files["/proc/pressure/cpu"] = PSI_QUIET.replace("some avg10=0.00", "some avg10=40.00")
+        self.refused("CPU pressure")
+
+    def test_nix_daemon_above_its_high_mark_defers(self):
+        daemon = self.host.cgroup / "system.slice/nix-daemon.service"
+        daemon.mkdir(parents=True)
+        (daemon / "memory.high").write_text("10737418240\n")
+        (daemon / "memory.current").write_text("10737418240\n")
+        self.refused("nix-daemon")
+        (daemon / "memory.current").write_text("351686656\n")
+        self.host.admission().check("helix-ci-job@a.service")
+        (daemon / "memory.high").write_text("max\n")
+        (daemon / "memory.current").write_text("20000000000\n")
+        self.host.admission().check("helix-ci-job@a.service")
+
+    def test_unreadable_state_never_admits(self):
+        args = admit_args()
+        original = p.Admission
+
+        class Broken(original):
+            def check(self, unit=None):
+                raise OSError("no /proc")
+
+        p.Admission = Broken
+        self.addCleanup(setattr, p, "Admission", original)
+        self.assertEqual(p.admit(args), 1)
+
+    def test_parsers(self):
+        self.assertEqual(p.meminfo_kib(MEMINFO, "MemAvailable"), 22666032)
+        self.assertEqual(p.psi_avg10("some avg10=3.50 avg60=0 avg300=0 total=1\n", "some"), 3.5)
+        with self.assertRaises(ValueError):
+            p.psi_avg10("some avg60=0\n", "some")
+        self.assertEqual(p.mount_entry(GOOD_MOUNTINFO, MOUNT), ("ext4", "/dev/loop1", "rw,nosuid,nodev,noexec,noatime"))
+        self.assertIsNone(p.loop_backing("/dev/sdb1"))
+
+
+class SystemctlParsingTest(unittest.TestCase):
+    def test_busy_means_running_services_or_queued_job_instances(self):
+        outputs = {
+            "list-units": ("helix-ci-dispatch.service loaded active running Helix CI dispatch\n"
+                           "helix-ci-job@a.service loaded activating start-pre job a\n"),
+            "list-jobs": ("12 helix-ci-job@b.service start waiting\n"
+                          "13 helix-ci-broker.service start waiting\n"
+                          "14 helix-ci-job-hamlife-suite@c.service start waiting\n"
+                          "15 sleep.target start waiting\n"),
+        }
+        calls = []
+        original = p.systemctl
+        p.systemctl = lambda *a: (calls.append(a), outputs[a[0]])[1]
+        self.addCleanup(setattr, p, "systemctl", original)
+        self.assertEqual(p.running_units(p.CI_PATTERN), ["helix-ci-dispatch.service", "helix-ci-job@a.service"])
+        self.assertIn("--state=activating,active,deactivating,reloading", calls[-1])
+        self.assertEqual(calls[-1][-1], "helix-ci-*.service")
+        # A service waiting behind recovery (the broker at boot) is not busy;
+        # a queued job instance is (its launcher prepared its scratch).
+        self.assertEqual(p.queued_jobs(), ["helix-ci-job@b.service", "helix-ci-job-hamlife-suite@c.service"])
+
+
+class CompileGateAndStartTest(unittest.TestCase):
+    def test_compile_waits_for_ci(self):
+        self.assertEqual(p.compile_gate(None, jobs=lambda: []), 0)
+        self.assertEqual(p.compile_gate(None, jobs=lambda: ["helix-ci-job@a.service"]), 1)
+
+        def broken():
+            raise OSError("bus")
+        self.assertEqual(p.compile_gate(None, jobs=broken), 1)
+
+    def test_start_never_cancels_a_suspend(self):
+        calls = []
+        args = argparse.Namespace(instance="0f3c-job.1", template="helix-ci-job@")
+        self.assertEqual(p.start(args, ctl=lambda *a: calls.append(a)), 0)
+        self.assertEqual(calls, [("start", "--job-mode=fail", "--no-block", "helix-ci-job@0f3c-job.1.service")])
+        args.template = "helix-ci-job-hamlife-suite@"
+        p.start(args, ctl=lambda *a: calls.append(a))
+        self.assertEqual(calls[-1][-1], "helix-ci-job-hamlife-suite@0f3c-job.1.service")
+
+    def test_start_rejects_odd_names(self):
+        for instance in ("", "-x", "../x", "a/b", "a b", "x" * 200):
+            with self.subTest(instance):
+                with self.assertRaises(ValueError):
+                    p.start(argparse.Namespace(instance=instance, template="helix-ci-job@"), ctl=print)
+        for template in ("helix-ci-job", "sshd@", "helix-ci-fetch@"):
+            with self.assertRaises(ValueError):
+                p.start(argparse.Namespace(instance="a", template=template), ctl=print)
+
+
+class RecoveryTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.mount = self.base / "helix-ci"
+        self.mount.mkdir()
+        self.outside = self.base / "outside"
+        self.outside.mkdir()
+        (self.outside / "precious").write_text("keep")
+        self.calls = []
+        self.mountinfo = f"97 22 7:1 / {self.mount} rw - ext4 /dev/loop1 rw\n"
+
+    def recover(self, busy=(), cause="boot", mountinfo=None, now=None, **extra):
+        args = argparse.Namespace(mount=str(self.mount), image=IMAGE, cause=cause,
+                                  results_days=extra.get("days", 30),
+                                  results_max_gib=extra.get("max_gib", 4))
+        return p.recover(args, busy=lambda: list(busy), ctl=lambda *a: self.calls.append(a),
+                         mountinfo=self.mountinfo if mountinfo is None else mountinfo,
+                         backing={"/dev/loop1": IMAGE}.get, now=now or time.time)
+
+    def records(self):
+        path = self.mount / "recovery/cancelled.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_unmounted_scratch_is_never_touched(self):
+        self.assertEqual(self.recover(mountinfo=""), 1)
+        self.assertEqual(list(self.mount.iterdir()), [])
+
+    def test_interrupted_jobs_are_cancelled_and_removed(self):
+        self.recover()  # creates the layout
+        scratch = self.mount / "scratch"
+        (scratch / "job-1").mkdir()
+        (scratch / "job-1" / "result.raw").write_bytes(b"x" * 10)
+        (scratch / "job-2").mkdir()
+        # Planted by a job uid: symlinks out of scratch, at the top and inside.
+        (scratch / "job-2" / "escape").symlink_to(self.outside)
+        (scratch / "link").symlink_to(self.outside)
+        (scratch / "bad name\n").write_text("")
+        self.assertEqual(self.recover(cause="resume"), 0)
+        self.assertEqual(list(scratch.iterdir()), [])
+        self.assertEqual((self.outside / "precious").read_text(), "keep")
+        records = self.records()
+        self.assertEqual([r["instance"] for r in records], [None, "job-1", "job-2", "link"])
+        self.assertTrue(all(r["conclusion"] == "cancelled" and r["cause"] == "resume" for r in records))
+        self.assertEqual(bytes.fromhex(records[0]["entry"]), b"bad name\n")
+        self.assertIn(("reset-failed", p.JOB_PATTERN), self.calls)
+
+    def test_active_ci_leaves_scratch_to_its_owner(self):
+        self.recover()
+        (self.mount / "scratch" / "job-9").mkdir()
+        self.calls.clear()
+        self.assertEqual(self.recover(busy=["helix-ci-dispatch.service"]), 0)
+        self.assertTrue((self.mount / "scratch" / "job-9").is_dir())
+        self.assertEqual(self.records(), [])
+        self.assertNotIn(("reset-failed", p.JOB_PATTERN), self.calls)
+
+    def test_layout_through_a_symlink_is_refused(self):
+        (self.mount / "scratch").symlink_to(self.outside)
+        with self.assertRaises(OSError):
+            self.recover()
+        self.assertEqual((self.outside / "precious").read_text(), "keep")
+
+    def test_results_rotate_by_age_then_size(self):
+        self.recover()
+        results = self.mount / "results" / "hamlife" / "abc"
+        results.mkdir(parents=True)
+        now = time.time()
+        for index, age_days in enumerate((40, 20, 10, 1)):
+            path = results / f"r{index}.json"
+            path.write_bytes(b"x" * 400)
+            os.utime(path, (now - age_days * 86400,) * 2)
+        # A symlinked directory inside results is not followed.
+        (self.mount / "results" / "evil").symlink_to(self.outside)
+        self.recover(now=lambda: now)
+        self.assertEqual(sorted(f.name for f in results.iterdir()), ["r1.json", "r2.json", "r3.json"])
+        original = p.GIB
+        p.GIB = 1000  # cap 1 "GiB" = 1000 bytes: the oldest go first
+        self.addCleanup(setattr, p, "GIB", original)
+        self.recover(now=lambda: now, max_gib=1)
+        self.assertEqual(sorted(f.name for f in results.iterdir()), ["r2.json", "r3.json"])
+        self.assertEqual((self.outside / "precious").read_text(), "keep")
+
+    def test_record_log_is_bounded(self):
+        self.recover()
+        log = self.mount / "recovery" / "cancelled.jsonl"
+        log.write_bytes(b"x" * p.MIB)
+        (self.mount / "scratch" / "job-3").mkdir()
+        self.recover()
+        self.assertEqual(len(log.read_text().splitlines()), 1)
+        self.assertEqual((self.mount / "recovery" / "cancelled.jsonl.1").stat().st_size, p.MIB)
+
+
+class ImageTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.host = Path(temp.name)
+        original = p.GIB
+        p.GIB = 1024  # scale: one "GiB" is 1 KiB, so nothing large is allocated
+        self.addCleanup(setattr, p, "GIB", original)
+        self.made = []
+
+    def args(self, **overrides):
+        values = dict(image=str(self.host / ".helix-ci-scratch.img"), host_mount=str(self.host),
+                      size_gib=16, margin_gib=2, pending_image=None, pending_gib=0)
+        values.update(overrides)
+        return argparse.Namespace(**values)
+
+    def create(self, total_gib, free_gib, mounted=True, **overrides):
+        def statvfs(_):
+            return types.SimpleNamespace(f_blocks=total_gib * p.GIB, f_bavail=free_gib * p.GIB, f_frsize=1)
+        return p.create_image(self.args(**overrides), statvfs=statvfs, ismount=lambda _: mounted,
+                              mkfs=lambda path: self.made.append(Path(path).stat().st_size))
+
+    def test_reserve_matches_hamcomp(self):
+        hamcomp = (ROOT / "vendor/hamcomp/hamcomp/storage.py").read_text()
+        self.assertIn("return max(50 * GIB, (total_bytes + 9) // 10)", hamcomp)
+        p.GIB = 1024 ** 3
+        self.assertEqual(p.host_reserve(983_349_346_304), 98_334_934_631)  # helix_ssd_a, 2026-12-23
+        self.assertEqual(p.host_reserve(100 * p.GIB), 50 * p.GIB)
+
+    def test_creates_exactly_the_fixed_size_when_hamcomp_keeps_its_reserve(self):
+        # helix_ssd_a on 2026-12-23: 916 GiB, 129 GiB free, reserve 92 GiB.
+        self.assertEqual(self.create(916, 129), 0)
+        image = self.host / ".helix-ci-scratch.img"
+        self.assertEqual(image.stat().st_size, 16 * p.GIB)
+        self.assertEqual(self.made, [16 * p.GIB])
+        self.assertFalse((self.host / ".helix-ci-scratch.img.new").exists())
+
+    def test_blocked_if_hamcomp_would_lose_its_reserve(self):
+        # 916 GiB disk: reserve 91.6 + margin 2 = 93.6; 16 + 93.6 = 109.6 needed.
+        self.assertEqual(self.create(916, 109), 1)
+        self.assertEqual(self.create(916, 110), 0)
+        self.assertEqual(self.create(500, 1, mounted=True, image=str(self.host / "small.img")), 1)
+        self.assertEqual(sorted(f.name for f in self.host.iterdir()), [".helix-ci-scratch.img"])
+
+    def test_space_owed_to_an_uncreated_hamcomp_image(self):
+        pending = self.host / ".hamcomp-workspace.img"
+        self.assertEqual(self.create(916, 117, pending_image=str(pending), pending_gib=8), 1)
+        pending.write_text("")
+        self.assertEqual(self.create(916, 117, pending_image=str(pending), pending_gib=8), 0)
+
+    def test_never_on_the_root_disk(self):
+        self.assertEqual(self.create(916, 500, mounted=False), 1)
+        self.assertEqual(list(self.host.iterdir()), [])
+
+    def test_existing_image_is_never_touched(self):
+        image = self.host / ".helix-ci-scratch.img"
+        image.write_bytes(b"\0" * (16 * p.GIB))
+        self.assertEqual(self.create(916, 1), 0)
+        self.assertEqual(self.made, [])
+        image.write_bytes(b"\0" * (8 * p.GIB))
+        self.assertEqual(self.create(916, 500), 1)
+        self.assertEqual(image.stat().st_size, 8 * p.GIB)
+        image.unlink()
+        image.symlink_to(self.host / "elsewhere")
+        self.assertEqual(self.create(916, 500), 1)
+
+    def test_failed_format_leaves_nothing(self):
+        def boom(_):
+            raise subprocess.CalledProcessError(1, "mkfs.ext4")
+        with self.assertRaises(subprocess.CalledProcessError):
+            p.create_image(self.args(), statvfs=lambda _: types.SimpleNamespace(
+                f_blocks=916 * p.GIB, f_bavail=500 * p.GIB, f_frsize=1), ismount=lambda _: True, mkfs=boom)
+        self.assertEqual(list(self.host.iterdir()), [])
+
+
+class DropInTest(unittest.TestCase):
+    """The drop-in templates, rendered and checked by systemd itself."""
+
+    def setUp(self):
+        self.analyze = shutil.which("systemd-analyze")
+        self.assertIsNotNone(self.analyze, "systemd-analyze is required; this check is never skipped")
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.units = Path(temp.name) / "units"
+        self.units.mkdir()
+        self.true = shutil.which("true")
+        render = {"@mountPoint@": MOUNT, "@admitCommand@": f"+{self.true} admit --unit %n"}
+        for name, target, file in DROP_INS:
+            text = (ROOT / "services/helix-ci-platform" / name).read_text()
+            for key, value in render.items():
+                text = text.replace(key, value)
+            self.assertNotIn("@", text.replace("helix-ci-job@", "").replace("%n", ""))
+            (self.units / target).mkdir(exist_ok=True)
+            (self.units / target / file).write_text(text)
+        for unit in ("helix-ci-job@.service", "helix-ci-job-hamlife-suite@.service",
+                     "helix-ci-fetch.service", "helix-cistore-recover.service"):
+            (self.units / unit).write_text(f"[Service]\nType=oneshot\nExecStart={self.true}\n")
+        for unit in ("helix-ci.slice", "helix-resource-arbiter.service", "helix-cistore-resume.service"):
+            (self.units / unit).write_text(
+                f"[Service]\nExecStart={self.true}\n" if unit.endswith(".service") else "[Slice]\n")
+
+    def verify(self, unit):
+        env = dict(os.environ, SYSTEMD_UNIT_PATH=f"{self.units}:", SYSTEMD_LOG_LEVEL="notice")
+        result = subprocess.run([self.analyze, "--user", "--man=no", "verify", unit], env=env,
+                                capture_output=True, text=True, timeout=60)
+        return result.stdout + result.stderr
+
+    def test_no_directive_is_ignored(self):
+        for unit in ("helix-ci-job@x.service", "helix-ci-job-hamlife-suite@x.service", "helix-ci-fetch.service"):
+            with self.subTest(unit):
+                output = self.verify(unit)
+                self.assertNotRegex(output, r"5[01]-helix-ci-[a-z]+\.conf:\d+:", output)
+
+    def test_prefix_drop_ins_reach_every_ci_unit_and_nothing_else(self):
+        # A deliberately unknown key in each directory shows which drop-in
+        # directories systemd reads for a unit.
+        probes = {"helix-ci-.service.d": "ProbeAll", "helix-ci-job@.service.d": "ProbeJob",
+                  "helix-ci-job-.service.d": "ProbeRecipe"}
+        for target, key in probes.items():
+            (self.units / target / f"99-{key}.conf").write_text(f"[Service]\n{key}=1\n")
+
+        def keys(unit):
+            output = self.verify(unit)
+            return {key for key in probes.values() if f"'{key}'" in output}
+
+        self.assertEqual(keys("helix-ci-job@x.service"), {"ProbeAll", "ProbeJob"})
+        self.assertEqual(keys("helix-ci-job-hamlife-suite@x.service"), {"ProbeAll", "ProbeRecipe"})
+        self.assertEqual(keys("helix-ci-fetch.service"), {"ProbeAll"})
+        # Recovery is deliberately outside the prefix: it must run when CI cannot.
+        self.assertEqual(keys("helix-cistore-recover.service"), set())
+
+    def test_job_admission_does_not_shadow_the_platform_drop_in(self):
+        # systemd merges drop-ins by file name; distinct names keep both.
+        names = [file for _, _, file in DROP_INS]
+        self.assertEqual(len(set(names[0:2])), 2)
+        self.assertEqual(len(set(names[::2])), 2)
+        nix = (ROOT / "services/helix-ci-platform.nix").read_text()
+        for _, target, file in DROP_INS:
+            self.assertIn(f'"{target}/{file}"', nix)
+
+
+if __name__ == "__main__":
+    unittest.main()

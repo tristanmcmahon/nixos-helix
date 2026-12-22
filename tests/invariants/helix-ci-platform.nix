@@ -1,0 +1,201 @@
+context:
+let
+  inherit (context) config lib;
+  # The production configuration with the CI platform enabled and the given
+  # prerequisites forced.
+  withPlatform =
+    {
+      enable ? true,
+      resources ? true,
+      host ? "a",
+    }:
+    (import <nixpkgs/nixos> {
+      configuration =
+        { lib, ... }:
+        {
+          imports = [ ../../configuration.nix ];
+          helix = {
+            ci.platform = {
+              enable = lib.mkForce enable;
+              storage.host = lib.mkForce host;
+            };
+            resources.enable = lib.mkForce resources;
+          };
+        };
+    }).config;
+  enabled = withPlatform { };
+  refused =
+    cfg:
+    map (a: a.message) (
+      builtins.filter (a: !a.assertion && lib.hasPrefix "helix.ci.platform" a.message) cfg.assertions
+    );
+  names = needle: messages: builtins.any (lib.hasInfix needle) messages;
+
+  mountPoint = "/var/lib/helix-ci";
+  image = "/mnt/helix_ssd_a/.helix-ci-scratch.img";
+  arbiterStart = cfg: cfg.systemd.services.helix-resource-arbiter.serviceConfig.ExecStart;
+  ciServices =
+    cfg:
+    lib.filterAttrs (
+      name: _: lib.hasPrefix "helix-ci-" name || lib.hasPrefix "helix-cistore-" name
+    ) cfg.systemd.services;
+  ciMounts = cfg: builtins.filter (m: m.where == mountPoint) cfg.systemd.mounts;
+
+  dropIns = enabled.helix.ci.platform.dropIns;
+  platform = dropIns."helix-ci-.service.d/50-helix-ci-platform.conf";
+  job = dropIns."helix-ci-job@.service.d/51-helix-ci-admission.conf";
+  lines = text: lib.splitString "\n" text;
+  hasLine = text: line: builtins.elem line (lines text);
+  services = enabled.systemd.services;
+  creator = services.helix-cistore-image;
+  recover = services.helix-cistore-recover;
+  resume = services.helix-cistore-resume;
+  mount = builtins.head (ciMounts enabled);
+  sleepTargets = [
+    "suspend.target"
+    "hibernate.target"
+    "hybrid-sleep.target"
+    "suspend-then-hibernate.target"
+  ];
+  everyCiText = lib.concatStrings (
+    builtins.attrValues dropIns
+    ++ lib.mapAttrsToList (_: s: builtins.toJSON s.serviceConfig) (ciServices enabled)
+  );
+in
+# ---- Production: off, and nothing about the arbiter or hamComp changes.
+assert !config.helix.ci.platform.enable;
+assert config.helix.resources.preemptibleSlices == [ ];
+assert !(config.systemd.slices ? helix-ci);
+assert ciServices config == { };
+assert ciMounts config == [ ];
+# Byte-compatible: the shipped arbiter command line is exactly what it was.
+assert lib.hasSuffix "/bin/helix-resources daemon --owner tristan --worker --compile" (
+  arbiterStart config
+);
+assert !(lib.hasInfix "--preempt-slice" (arbiterStart config));
+assert builtins.isString config.systemd.services.hamcomp-compile.serviceConfig.ExecCondition;
+
+# ---- Enabled: every prerequisite holds and nothing in this module refuses.
+assert refused enabled == [ ];
+assert names "gaming arbiter" (
+  refused (withPlatform {
+    resources = false;
+  })
+);
+assert names "data SSD" (
+  refused (withPlatform {
+    host = "z";
+  })
+);
+
+# Gaming always wins: the arbiter stops the whole slice, without waiting.
+assert enabled.helix.resources.preemptibleSlices == [ "helix-ci.slice" ];
+assert lib.hasSuffix " --worker --compile --preempt-slice helix-ci.slice" (arbiterStart enabled);
+
+# External enforcement (owner decision D3): 4 cores, idle priority, no swap.
+assert
+  enabled.systemd.slices.helix-ci.sliceConfig == {
+    MemoryMax = "7G";
+    MemorySwapMax = "0";
+    ManagedOOMMemoryPressure = "kill";
+    CPUQuota = "400%";
+    CPUWeight = "idle";
+    AllowedCPUs = "4-7,12-15";
+    TasksMax = 512;
+  };
+
+# Drop-ins: installed as a package, under distinct file names (systemd merges
+# drop-ins by name, so a shared name would let one replace the other).
+assert
+  builtins.attrNames dropIns == [
+    "helix-ci-.service.d/50-helix-ci-platform.conf"
+    "helix-ci-job-.service.d/51-helix-ci-admission.conf"
+    "helix-ci-job@.service.d/51-helix-ci-admission.conf"
+  ];
+assert dropIns."helix-ci-job-.service.d/51-helix-ci-admission.conf" == job;
+assert builtins.any (
+  package: (package.name or "") == "helix-ci-platform-dropins"
+) enabled.systemd.packages;
+# Every CI service: suspend (M6), storage (M7), gaming, recovery order, slice, stop.
+assert hasLine platform "Conflicts=sleep.target";
+assert hasLine platform "Before=sleep.target";
+assert hasLine platform "RequiresMountsFor=${mountPoint}";
+assert hasLine platform "ConditionPathIsMountPoint=${mountPoint}";
+assert hasLine platform "ConditionPathExists=!/run/helix-resources/gaming";
+assert hasLine platform "After=helix-cistore-recover.service helix-cistore-resume.service";
+assert hasLine platform "Slice=helix-ci.slice";
+assert hasLine platform "TimeoutStopSec=5";
+assert hasLine platform "SendSIGKILL=yes";
+# Every job: root admission with the owner's policy.
+assert hasLine job "After=helix-resource-arbiter.service";
+assert hasLine job (
+  "ExecCondition=+${enabled.helix.ci.platform.command} admit --unit %n"
+  + " --arbiter ${enabled.helix.resources.command} --workers 1 --mem-available-mib 12800"
+  + " --psi-memory-full 1 --psi-cpu-some 40 --scratch-free-gib 2 --root-free-gib 16"
+);
+# No sleep inhibitor and no wake timer anywhere in the platform.
+assert !(lib.hasInfix "systemd-inhibit" everyCiText);
+assert !(lib.hasInfix "--what=" everyCiText);
+assert !(lib.hasInfix "WakeSystem" everyCiText);
+assert
+  builtins.filter (name: lib.hasPrefix "helix-ci" name) (builtins.attrNames enabled.systemd.timers)
+  == [ ];
+
+# Storage (M7): one fixed image on helix_ssd_a, mounted only as a dependency.
+assert builtins.length (ciMounts enabled) == 1;
+assert mount.what == image;
+assert mount.type == "ext4";
+assert mount.options == "loop,noatime,nosuid,nodev,noexec";
+assert mount.requires == [ "helix-cistore-image.service" ];
+assert mount.unitConfig.ConditionPathExists == image;
+assert mount.unitConfig.RequiresMountsFor == "/mnt/helix_ssd_a";
+assert (mount.wantedBy or [ ]) == [ ];
+# Never fstab, never nofail, never an automount: an autofs stub would satisfy
+# ConditionPathIsMountPoint with the image absent.
+assert !(enabled.fileSystems ? ${mountPoint});
+assert builtins.filter (a: a.where == mountPoint) enabled.systemd.automounts == [ ];
+assert !(lib.hasInfix "nofail" mount.options);
+# Nothing (tmpfiles included) creates paths under the mount point; on an
+# unmounted image they would land on the root disk.
+assert !(builtins.any (lib.hasInfix mountPoint) enabled.systemd.tmpfiles.rules);
+# Created once, at the owner's fixed size, keeping hamComp's reserve.
+assert
+  creator.serviceConfig.ExecStart
+  == "${enabled.helix.ci.platform.command} create-image --host-mount /mnt/helix_ssd_a --size-gib 16 --margin-gib 2 --pending-image /mnt/helix_ssd_a/.hamcomp-workspace.img --pending-gib ${toString enabled.helix.hamcomp.workspace.initialGiB}";
+assert creator.unitConfig.ConditionPathIsMountPoint == "/mnt/helix_ssd_a";
+assert builtins.elem "helix-hamcomp-workspace-image.service" creator.after;
+assert creator.serviceConfig.ReadWritePaths == [ "/mnt/helix_ssd_a" ];
+
+# Recovery: at boot (kept active, so a failure is visible and refuses
+# admission) and after every resume; outside the helix-ci- prefix so it runs
+# when CI cannot.
+assert recover.wantedBy == [ "multi-user.target" ];
+assert recover.serviceConfig.RemainAfterExit;
+assert lib.hasSuffix " recover --cause boot" recover.serviceConfig.ExecStart;
+assert resume.wantedBy == sleepTargets;
+assert builtins.all (target: builtins.elem target resume.after) sleepTargets;
+assert !resume.serviceConfig.RemainAfterExit;
+assert lib.hasSuffix " recover --cause resume" resume.serviceConfig.ExecStart;
+assert builtins.all
+  (
+    s:
+    s.unitConfig.ConditionPathIsMountPoint == mountPoint
+    && s.unitConfig.RequiresMountsFor == mountPoint
+    && s.serviceConfig.ReadWritePaths == [ mountPoint ]
+    && s.serviceConfig.MemorySwapMax == "0"
+  )
+  [
+    recover
+    resume
+  ];
+assert
+  builtins.filter (name: lib.hasPrefix "helix-ci-" name) (builtins.attrNames (ciServices enabled))
+  == [ ];
+
+# Mutual exclusion with hamComp's compile, in both directions.
+assert
+  services.hamcomp-compile.serviceConfig.ExecCondition == [
+    "+${enabled.helix.resources.command} admit"
+    "+${enabled.helix.ci.platform.command} compile-gate"
+  ];
+true

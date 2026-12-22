@@ -154,6 +154,116 @@ class ResourceTest(unittest.TestCase):
         (proc / "cgroup").write_text("0::/elsewhere/system.slice/hamcomp-compile.service\n")
         self.assertTrue(r.detected_game(os.getuid(), self.root))
 
+    def trace(self, controller_kwargs, states):
+        """Every systemctl call and state query of one gaming tick then one idle tick."""
+        log = []
+        states = dict(states)
+
+        def state(unit):
+            log.append(("state", unit))
+            return states.get(unit, "inactive")
+
+        def ctl(*args):
+            log.append(("ctl",) + args)
+            for unit in args[1:]:
+                if not unit.startswith("--"):
+                    states[unit] = "inactive" if args[0] == "stop" else "active"
+
+        c = r.Controller(self.root, controller_kwargs.pop("worker"), ctl, state, **controller_kwargs)
+        c.gaming()
+        log.append(("status", r.status(self.root)))
+        c.gaming()
+        c.idle()
+        log.append(("status", r.status(self.root)))
+        return log
+
+    def test_worker_and_compile_are_byte_compatible(self):
+        # The exact call sequence of the shipped flags (--worker --compile) before
+        # preemptible slices existed, recorded from the previous controller.
+        busy = {r.OLLAMA: "active", r.WORKER: "active", r.COMPILE: "active", "helix-ci.slice": "active"}
+        expected = [
+            ("state", r.OLLAMA),
+            ("state", r.COMPILE), ("ctl", "stop", "--no-block", r.COMPILE),
+            ("state", r.WORKER), ("state", r.OLLAMA), ("ctl", "stop", r.WORKER, r.OLLAMA),
+            ("state", r.OLLAMA), ("state", r.WORKER),
+            ("status", "gaming"),
+            ("state", r.COMPILE),
+            ("state", r.WORKER), ("state", r.OLLAMA),
+            ("state", r.OLLAMA), ("state", r.WORKER),
+            ("ctl", "start", r.OLLAMA), ("state", r.OLLAMA),
+            ("status", "idle"),
+        ]
+        self.assertEqual(self.trace({"worker": True, "compile_unit": True}, busy), expected)
+        # No slice named: an active helix-ci.slice is never queried or touched.
+        self.assertEqual(self.trace({"worker": True, "compile_unit": True, "preempt_slices": ()}, busy), expected)
+
+    def test_flags_parse_as_before(self):
+        parser_calls = []
+        original = r.daemon
+        r.daemon = lambda *args: parser_calls.append(args)
+        self.addCleanup(setattr, r, "daemon", original)
+        import sys
+        argv = sys.argv
+        self.addCleanup(setattr, sys, "argv", argv)
+        sys.argv = ["helix-resources", "daemon", "--owner", "tristan", "--worker", "--compile"]
+        r.main()
+        sys.argv = ["helix-resources", "daemon", "--owner", "tristan", "--worker", "--compile",
+                    "--preempt-slice", "helix-ci.slice", "--preempt-slice", "other.slice"]
+        r.main()
+        self.assertEqual(parser_calls, [(r.ROOT, "tristan", True, True, ()),
+                                        (r.ROOT, "tristan", True, True, ("helix-ci.slice", "other.slice"))])
+        for bad in ("helix-ci.service", "-x.slice", "../a.slice", "a b.slice", ".slice"):
+            sys.argv = ["helix-resources", "daemon", "--owner", "tristan", "--preempt-slice", bad]
+            with self.assertRaises(SystemExit):
+                r.main()
+
+    def test_gaming_stops_preemptible_slices_first_without_waiting(self):
+        busy = {r.OLLAMA: "active", r.WORKER: "active", r.COMPILE: "active", "helix-ci.slice": "active"}
+        log = self.trace({"worker": True, "compile_unit": True, "preempt_slices": ("helix-ci.slice",)}, busy)
+        stops = [entry for entry in log if entry[:2] == ("ctl", "stop")]
+        self.assertEqual(stops, [("ctl", "stop", "--no-block", "helix-ci.slice"),
+                                 ("ctl", "stop", "--no-block", r.COMPILE),
+                                 ("ctl", "stop", r.WORKER, r.OLLAMA)])
+        self.assertIn(("status", "gaming"), log)
+        # Asked once; the second gaming tick sees it stopped. Restore never starts CI.
+        self.assertEqual(sum(1 for e in log if e[-1] == "helix-ci.slice" and e[0] == "ctl"), 1)
+
+    def test_gaming_is_published_while_the_slice_is_still_stopping(self):
+        # --no-block: the slice may still be deactivating when gaming is published.
+        self.states["helix-ci.slice"] = "active"
+        self.c.preempt_slices = ("helix-ci.slice",)
+        calls = []
+        ctl = self.c.ctl
+        self.c.ctl = lambda *args: (calls.append(args), None if "--no-block" in args else ctl(*args))
+        self.c.gaming()
+        self.assertEqual(calls[0], ("stop", "--no-block", "helix-ci.slice"))
+        self.assertEqual(self.states["helix-ci.slice"], "active")
+        self.assertEqual(r.status(self.root), "gaming")
+        calls.clear()
+        self.states["helix-ci.slice"] = "deactivating"
+        self.c.gaming()                       # a stop already in progress is not re-queued
+        self.assertNotIn(("stop", "--no-block", "helix-ci.slice"), calls)
+
+    def test_missing_slice_is_harmless(self):
+        # `systemctl show` reports a slice that is not loaded as inactive.
+        self.states.update({"helix-ci.slice": "inactive", "absent.slice": "inactive"})
+        self.c.preempt_slices = ("helix-ci.slice", "absent.slice")
+        self.c.gaming()
+        self.assertEqual(self.actions, [("stop", r.WORKER), ("stop", r.OLLAMA)])
+        self.assertEqual(r.status(self.root), "gaming")
+
+    def test_ci_uids_are_never_a_game(self):
+        # CI runs as DynamicUser or system uids, never the owner's: detection
+        # only looks at the owner's processes, wherever they run.
+        proc = self.root / "4242"
+        proc.mkdir()
+        (proc / "comm").write_text("retroarch")
+        (proc / "environ").write_bytes(b"SteamAppId=12345\0")
+        (proc / "cgroup").write_text("0::/helix.slice/helix-ci.slice/helix-ci-job@a.service\n")
+        self.assertFalse(r.detected_game(os.getuid() + 1, self.root))
+        # The owner's own process is still detected, even inside the CI slice.
+        self.assertTrue(r.detected_game(os.getuid(), self.root))
+
     def test_no_ready_if_stop_fails(self):
         self.c.ctl = lambda *_: None
         with self.assertRaises(RuntimeError):

@@ -6,6 +6,7 @@ import argparse
 import fcntl
 from pathlib import Path
 import pwd
+import re
 import subprocess
 import sys
 import time
@@ -17,6 +18,11 @@ WORKER = "hamcomp-discovery.service"
 # waiting, the moment gaming is detected; its processes (including the headless
 # smoke of a game it built) are never mistaken for the owner's game.
 COMPILE = "hamcomp-compile.service"
+# Preemptible slices (--preempt-slice, from helix.resources.preemptibleSlices):
+# everything in them is stopped, without waiting, the moment gaming is
+# detected, before the Ollama drain. Helix CI runs in helix-ci.slice.
+SLICE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\.slice")
+RUNNING = {"active", "activating", "reloading"}
 BUSY = {"gamescope", "retroarch", "pcsx2-qt", "rpcs3", "shadps4",
         "dolphin-emu", "gzdoom", "uzdoom", "ppsspp", "PPSSPPSDL"}
 
@@ -106,10 +112,12 @@ def detected_game(uid: int, proc: Path = Path("/proc")) -> bool:
 
 
 class Controller:
-    def __init__(self, root: Path, worker: bool, ctl=systemctl, state=active, compile_unit: bool = False):
+    def __init__(self, root: Path, worker: bool, ctl=systemctl, state=active, compile_unit: bool = False,
+                 preempt_slices: tuple[str, ...] = ()):
         self.root = root
         self.worker = worker
         self.compile_unit = compile_unit
+        self.preempt_slices = tuple(preempt_slices)
         self.ctl = ctl
         self.state = state
         self.hold = root / "gaming"
@@ -122,6 +130,13 @@ class Controller:
                 self.resume.touch()
             publish(self.root, "draining")
             self.hold.touch()
+        # Preemptible slices (Helix CI) are stopped first and never waited for:
+        # gaming is published without waiting on them, and the inhibitor above
+        # already blocks their restart. A slice that is not loaded reads
+        # inactive, so a missing slice is never stopped.
+        for name in self.preempt_slices:
+            if self.state(name) in RUNNING:
+                self.ctl("stop", "--no-block", name)
         # The compile only uses idle CPU, so the GPU handoff does not wait for it:
         # the stop is queued (its SIGTERM is immediate) and the unit cleans up its
         # half-built stage within its own stop timeout.
@@ -149,9 +164,10 @@ class Controller:
         publish(self.root, "idle")
 
 
-def daemon(root: Path, owner: str, worker: bool, compile_unit: bool = False) -> None:
+def daemon(root: Path, owner: str, worker: bool, compile_unit: bool = False,
+           preempt_slices: tuple[str, ...] = ()) -> None:
     uid = pwd.getpwnam(owner).pw_uid
-    controller = Controller(root, worker, compile_unit=compile_unit)
+    controller = Controller(root, worker, compile_unit=compile_unit, preempt_slices=preempt_slices)
     with (root / "lease").open("rb") as lock:
         while True:
             exclusive = False
@@ -206,6 +222,12 @@ def admit(root: Path, state=active) -> bool:
         return False
 
 
+def slice_name(value: str) -> str:
+    if not SLICE_NAME.fullmatch(value):
+        raise argparse.ArgumentTypeError(f"not a slice unit name: {value!r}")
+    return value
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="mode", required=True)
@@ -213,13 +235,15 @@ def main() -> int:
     serve.add_argument("--owner", required=True)
     serve.add_argument("--worker", action="store_true")
     serve.add_argument("--compile", action="store_true", help="stop hamcomp-compile.service when gaming")
+    serve.add_argument("--preempt-slice", action="append", default=[], type=slice_name, metavar="NAME",
+                       help="stop this slice (without waiting) when gaming; repeatable")
     sub.add_parser("status")
     sub.add_parser("admit")
     game = sub.add_parser("game")
     game.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if args.mode == "daemon":
-        daemon(ROOT, args.owner, args.worker, args.compile)
+        daemon(ROOT, args.owner, args.worker, args.compile, tuple(args.preempt_slice))
     elif args.mode == "status":
         print(status(ROOT))
     elif args.mode == "admit":
