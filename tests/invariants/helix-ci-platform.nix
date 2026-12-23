@@ -199,7 +199,10 @@ assert (mount.wantedBy or [ ]) == [ ];
 # basic.target, so the mount must not take the default Before=local-fs.target.
 assert mount.unitConfig.DefaultDependencies == false;
 assert mount.conflicts == [ "umount.target" ] && mount.before == [ "umount.target" ];
-assert !(builtins.elem "local-fs.target" ((mount.before or [ ]) ++ (mount.wantedBy or [ ]) ++ (mount.requiredBy or [ ])));
+assert
+  !(builtins.elem "local-fs.target" (
+    (mount.before or [ ]) ++ (mount.wantedBy or [ ]) ++ (mount.requiredBy or [ ])
+  ));
 # Never fstab, never nofail, never an automount: an autofs stub would satisfy
 # ConditionPathIsMountPoint with the image absent.
 assert !(enabled.fileSystems ? ${mountPoint});
