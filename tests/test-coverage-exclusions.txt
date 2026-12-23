@@ -1,0 +1,10 @@
+# Tests that scripts/checks/static.sh does not run, each with where it does run and why (scripts/check-test-coverage.py).
+# Format: path | where (a file that must name the path, or - when it is not a test) | reason
+tests/bare-rebuild-guard.sh | scripts/checks/system-build.sh | needs the built system closure: runs in check.sh --full (release gate)
+scripts/test-modern-bash.sh | scripts/checks/system-build.sh | needs the built system closure: runs in check.sh --full (release gate)
+scripts/test-golden-boot-entry.sh | .github/workflows/migration-2611.yml | the 26.11 migration fixture: runs in its own path-filtered workflow
+tests/autonomy/test_classifier.py | .github/workflows/autonomy-fixtures.yml | runs by discover in the path-filtered autonomy workflow (needs Nix CI)
+tests/autonomy/test_closure_manifest.py | .github/workflows/autonomy-fixtures.yml | runs by discover in the path-filtered autonomy workflow (needs Nix CI)
+tests/autonomy/test_effect_manifest.py | .github/workflows/autonomy-fixtures.yml | runs by discover in the path-filtered autonomy workflow (needs Nix CI)
+tests/autonomy/test_source_manifest.py | .github/workflows/autonomy-fixtures.yml | runs by discover in the path-filtered autonomy workflow (needs Nix CI)
+ci/test-runner.py | - | not a test: the trusted unittest runner baked into the Helix CI guest image
