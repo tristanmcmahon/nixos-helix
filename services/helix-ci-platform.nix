@@ -303,7 +303,13 @@ in
             LimitFSIZE = "1M";
             CapabilityBoundingSet = "";
             NoNewPrivileges = true;
-            ProtectSystem = "strict";
+            # "full", not "strict": admission checks that the scratch image is
+            # mounted read-write by reading this unit's own mountinfo, and
+            # "strict" remounts /var/lib/helix-ci read-only in the unit's
+            # namespace, so it would refuse every job (caught by the hardened
+            # pre-deploy run, 2026-12-23). Nothing here may change how
+            # /var/lib/helix-ci is mounted for this unit.
+            ProtectSystem = "full";
             ProtectHome = true;
             ProtectProc = "invisible";
             PrivateTmp = "disconnected";

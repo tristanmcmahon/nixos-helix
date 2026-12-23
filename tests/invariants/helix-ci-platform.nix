@@ -179,6 +179,14 @@ assert
   && admitUnit.unitConfig.StopWhenUnneeded
   && !(sc ? ExecCondition)
   && !(sc ? RootDirectory)
+  # Admission reads its own mountinfo for the scratch mount: nothing may
+  # remount /var/lib/helix-ci for it ("strict", ReadOnlyPaths, binds).
+  && sc.ProtectSystem == "full"
+  && !(sc ? ReadOnlyPaths)
+  && !(sc ? ReadWritePaths)
+  && !(sc ? BindPaths)
+  && !(sc ? BindReadOnlyPaths)
+  && !(sc ? TemporaryFileSystem)
   && !(admitUnit.confinement.enable or false)
   &&
     sc.ExecStart == (
