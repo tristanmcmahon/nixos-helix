@@ -366,6 +366,11 @@ class JobFiles:
 # --- running a unit --------------------------------------------------------------
 
 
+# The longest a job waits behind its admission before it is given up on: the
+# admit unit's TimeoutStartSec (60 s) plus a margin.
+ADMIT_WAIT_MAX = 90
+
+
 def watch(systemd, unit, files, limit_sec, gaming_path, poll=0.5, clock=time.monotonic, sleep=time.sleep):
     """Start the unit and follow it to the end; return what the host saw."""
     files.verify_binds()
@@ -405,10 +410,17 @@ def watch(systemd, unit, files, limit_sec, gaming_path, poll=0.5, clock=time.mon
             seen["input_at"] = round(clock() - started, 3)
         active = state.get("ActiveState") in ("active", "activating", "reloading", "deactivating")
         active_seen = active_seen or active
+        admitting = False
         if admit_unit and not active and not active_seen:
             gate = systemd.show(admit_unit, ["ActiveState", "Result"])
             if gate.get("ActiveState") == "failed":
                 seen["admission_refused"] = True
+            # Admission may wait out a pressure spike (--settle-sec, within
+            # the admit unit's TimeoutStartSec); the job is queued behind it
+            # and still inactive, so it is not given up on meanwhile. Once
+            # admitted (active) the job's start follows; a poll can fall
+            # between the two. ADMIT_WAIT_MAX bounds both.
+            admitting = gate.get("ActiveState") in ("activating", "active")
         if active and (serial.count(b"HELIX-CI-BOOT ") > 1 or b"HELIX-CI-SECOND-BOOT" in serial):
             seen["reset_stopped"] = True
             systemd.stop(unit)
@@ -418,7 +430,8 @@ def watch(systemd, unit, files, limit_sec, gaming_path, poll=0.5, clock=time.mon
         elif active and clock() - started > limit_sec + 60:
             seen["deadline_stopped"] = True
             systemd.stop(unit)
-        if not active and (active_seen or seen["admission_refused"] or clock() - started > 30):
+        waited = clock() - started
+        if not active and (active_seen or seen["admission_refused"] or (waited > 30 and not admitting) or waited > ADMIT_WAIT_MAX):
             seen.update(
                 unit_result=state.get("Result"),
                 exit_status=int(state["ExecMainStatus"]) if state.get("ExecMainStatus", "").isdigit() else None,
@@ -571,6 +584,7 @@ def run_posture(systemd, config, job_id, request):
             "property_problems": probe_problems + job_problems, "probe_vs_job_differences": differing,
             "problem_properties": problem_names(probe_problems + job_problems),
             "probe_report": report, "unit_result": seen.get("unit_result"), "main_started": seen.get("main_started"),
+            "admission_refused": seen.get("admission_refused"),
         }  # fmt: skip
     finally:
         files.remove()

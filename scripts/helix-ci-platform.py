@@ -60,7 +60,16 @@ RECOVERY = "recovery"
 
 
 class Refused(Exception):
-    """Admission refused; the message names the reason."""
+    """Admission refused; the message names the reason.
+
+    `transient`: the reason is a pressure average (PSI avg10) that decays on
+    its own within seconds, such as the spike a finished job's VM leaves.
+    Admission may wait for it to settle (--settle-sec); nothing else waits.
+    """
+
+    def __init__(self, message: str, transient: bool = False):
+        super().__init__(message)
+        self.transient = transient
 
 
 def run(*argv: str, timeout: float = 30) -> subprocess.CompletedProcess:
@@ -295,9 +304,9 @@ class Admission:
             raise Refused(f"MemAvailable {available // MIB} MiB is under {a.mem_available_mib} MiB")
         memory = self.read("/proc/pressure/memory")
         if psi_avg10(memory, "full") >= a.psi_memory_full:
-            raise Refused("memory pressure (full avg10) is high")
+            raise Refused("memory pressure (full avg10) is high", transient=True)
         if psi_avg10(self.read("/proc/pressure/cpu"), "some") >= a.psi_cpu_some:
-            raise Refused("CPU pressure (some avg10) is high")
+            raise Refused("CPU pressure (some avg10) is high", transient=True)
         # nix-daemon (system builds, image builds) is capped by its own
         # MemoryHigh/MemoryMax. Above its high mark it is already being
         # throttled for memory: a job would compete with it, so wait.
@@ -313,14 +322,30 @@ def refusal_line(text: str) -> str:
     return f"<5>{text}" if os.environ.get("JOURNAL_STREAM") else text
 
 
-def admit(args) -> int:
+def admit(args, admission=None, clock=time.monotonic, sleep=time.sleep) -> int:
     try:
         job = admitted_job(args.job or "")
     except ValueError as exc:
         print(refusal_line(f"helix-ci admission refused: {exc}"), file=sys.stderr)
         return 1
+    admission = admission or Admission(args)
+    deadline = clock() + max(0.0, args.settle_sec)
+    waiting = None
     try:
-        Admission(args).check(job)
+        while True:
+            try:
+                # Every attempt re-runs the whole check: whatever else changed
+                # while waiting (gaming, another job admitted) still refuses.
+                admission.check(job)
+                break
+            except Refused as refusal:
+                if not refusal.transient or clock() + args.settle_poll > deadline:
+                    raise
+                if waiting != str(refusal):
+                    waiting = str(refusal)
+                    print(refusal_line(f"helix-ci admission waiting (up to {args.settle_sec:g}s): {refusal}"),
+                          file=sys.stderr)
+                sleep(args.settle_poll)
     except Refused as refusal:
         print(refusal_line(f"helix-ci admission refused: {refusal}"), file=sys.stderr)
         return 1
@@ -583,6 +608,9 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--scratch-free-gib", type=int, default=2)
     a.add_argument("--root-free-gib", type=int, default=16)
     a.add_argument("--cgroup-root", default="/sys/fs/cgroup")
+    a.add_argument("--settle-sec", type=float, default=0.0,
+                   help="wait up to this long for a pressure refusal to clear (0: refuse at once)")
+    a.add_argument("--settle-poll", type=float, default=2.0)
 
     sub.add_parser("compile-gate")
 

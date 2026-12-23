@@ -81,6 +81,12 @@ let
     "--psi-cpu-some 40"
     "--scratch-free-gib 2"
     "--root-free-gib 16"
+    # The pressure averages (avg10) decay over seconds: a job's VM leaves a
+    # spike behind it that would refuse the next job started straight after.
+    # Admission waits up to 40 s for a pressure refusal to clear (re-running
+    # every check), inside the admit unit's 60 s TimeoutStartSec; any other
+    # refusal is immediate.
+    "--settle-sec 40"
   ];
 
   # The drop-in text lives in services/helix-ci-platform/*.conf, where

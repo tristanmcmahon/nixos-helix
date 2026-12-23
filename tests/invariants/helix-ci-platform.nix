@@ -215,7 +215,7 @@ assert
     sc.ExecStart == (
       "${enabled.helix.ci.platform.command} admit --job %i"
       + " --arbiter ${enabled.helix.resources.command} --workers 1 --mem-available-mib 12800"
-      + " --psi-memory-full 1 --psi-cpu-some 40 --scratch-free-gib 2 --root-free-gib 16"
+      + " --psi-memory-full 1 --psi-cpu-some 40 --scratch-free-gib 2 --root-free-gib 16 --settle-sec 40"
     );
 # The admission unit is a `helix-ci-` unit, so the platform drop-in (slice,
 # gaming, storage, sleep) reaches it; it is not a `helix-ci-job` unit, so the
