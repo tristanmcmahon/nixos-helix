@@ -150,9 +150,10 @@ whose own sandbox mounts its workspace at `/work` (hamLife's verify sandbox)
 would otherwise see `$HOME`'s parent. Before `lock_down`, the supervisor also
 links each executable on the recipe's `PATH` into `/usr/bin` as root: PATH
 order wins, the guest's own entries are kept, and only `/nix/store` targets are
-linked. Code that looks tools up only in fixed system locations
-(`/run/current-system/sw/bin`, `/usr/bin`, `/bin`, never `PATH`) finds the
-recipe's toolchain there, as it does on a hosted runner. Both came from
+linked. Code that looks tools up in `/usr/bin` rather than on `PATH` finds the
+recipe's toolchain there, as on a hosted runner. Only `/usr/bin` is filled:
+`/run/current-system/sw/bin` holds the guest's minimal system packages and
+`/bin` only `sh`. Both came from
 activation check 4 (2026-12-23).
 
 - `suite-a` runs the image's trusted runner: a collection-only count,

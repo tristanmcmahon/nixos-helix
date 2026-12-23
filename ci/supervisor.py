@@ -607,11 +607,9 @@ def expose_toolchain(path, usr_bin=USR_BIN, limit=USR_BIN_MAX):
     """
     linked = []
     for directory in path.split(os.pathsep):
-        if not directory.startswith("/nix/store/") or not os.path.isdir(directory):
+        if not os.path.realpath(directory).startswith("/nix/store/") or not os.path.isdir(directory):
             continue
         for name in sorted(os.listdir(directory)):
-            if len(linked) >= limit:
-                raise RuntimeError(f"recipe toolchain exposes over {limit} tools")
             target = os.path.realpath(os.path.join(directory, name))
             dest = os.path.join(usr_bin, name)
             if (
@@ -623,6 +621,8 @@ def expose_toolchain(path, usr_bin=USR_BIN, limit=USR_BIN_MAX):
                 or not os.access(target, os.X_OK)
             ):
                 continue
+            if len(linked) >= limit:
+                raise RuntimeError(f"recipe toolchain exposes over {limit} tools")
             os.symlink(target, dest)
             linked.append(name)
     return linked
