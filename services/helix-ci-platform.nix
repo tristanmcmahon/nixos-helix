@@ -81,6 +81,13 @@ let
     "--psi-cpu-some 40"
     "--scratch-free-gib 2"
     "--root-free-gib 16"
+    # The pressure averages (avg10) decay over seconds: a job's VM leaves a
+    # spike behind it that would refuse the next job started straight after.
+    # Admission waits up to 40 s for a pressure refusal to clear (re-running
+    # every check), inside the admit unit's 75 s TimeoutStartSec (40 s, plus
+    # one more attempt whose arbiter query may take its full 30 s); any other
+    # refusal is immediate.
+    "--settle-sec 40"
   ];
 
   # The drop-in text lives in services/helix-ci-platform/*.conf, where
@@ -298,7 +305,7 @@ in
             Type = "oneshot";
             RemainAfterExit = true;
             ExecStart = admitCommand;
-            TimeoutStartSec = 60;
+            TimeoutStartSec = 75;
             # The H2 ceilings every CI unit carries. Root without
             # capabilities is enough: everything admission reads is owned by
             # root or world-readable (the image, the arbiter's lease, /proc,

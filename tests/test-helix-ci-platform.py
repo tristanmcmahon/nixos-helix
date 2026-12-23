@@ -60,7 +60,8 @@ def root_lstat(overrides=None):
 def admit_args(**overrides):
     values = dict(mount=MOUNT, image=IMAGE, arbiter="/bin/false", workers=1, mem_available_mib=12800,
                   psi_memory_full=1.0, psi_cpu_some=40.0, scratch_free_gib=2, root_free_gib=16,
-                  cgroup_root="/nonexistent-cgroup-root", job="helix-ci-job:a")
+                  cgroup_root="/nonexistent-cgroup-root", job="helix-ci-job:a",
+                  settle_sec=0.0, settle_poll=2.0)
     values.update(overrides)
     return argparse.Namespace(**values)
 
@@ -282,6 +283,95 @@ class AdmissionTest(unittest.TestCase):
         p.Admission = Broken
         self.addCleanup(setattr, p, "Admission", original)
         self.assertEqual(p.admit(args), 1)
+
+    def test_only_pressure_refusals_are_transient(self):
+        busy = "some avg10=0.00 avg60=0.00 avg300=0.00 total=1\nfull avg10=5.00 avg60=0.00 avg300=0.00 total=1\n"
+        self.host.files["/proc/pressure/memory"] = busy
+        with self.assertRaises(p.Refused) as caught:
+            self.host.admission().check("helix-ci-job@a.service")
+        self.assertTrue(caught.exception.transient)
+        self.host.files["/proc/pressure/memory"] = PSI_QUIET
+        self.host.files["/proc/pressure/cpu"] = "some avg10=90.00 avg60=0.00 avg300=0.00 total=1\n"
+        with self.assertRaises(p.Refused) as caught:
+            self.host.admission().check("helix-ci-job@a.service")
+        self.assertTrue(caught.exception.transient)
+        self.host.files["/proc/pressure/cpu"] = PSI_QUIET
+        self.host.jobs = ["helix-ci-job@b.service"]
+        with self.assertRaises(p.Refused) as caught:
+            self.host.admission().check("helix-ci-job@a.service")
+        self.assertFalse(caught.exception.transient)
+        self.host.jobs = ["helix-ci-job@a.service"]
+        self.host.files["/proc/meminfo"] = "MemAvailable:     1024 kB\n"
+        with self.assertRaises(p.Refused) as caught:
+            self.host.admission().check("helix-ci-job@a.service")
+        self.assertIn("MemAvailable", str(caught.exception))
+        self.assertFalse(caught.exception.transient)
+
+    def settle(self, outcomes, settle_sec=40.0, check_takes=0.0):
+        """Run admit() over a scripted sequence of check outcomes on a fake clock."""
+        now = [0.0]
+        calls = []
+
+        class Scripted:
+            def check(self, unit=None):
+                calls.append(unit)
+                now[0] += check_takes
+                outcome = outcomes[min(len(calls), len(outcomes)) - 1]
+                if outcome is not None:
+                    raise outcome
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        args = admit_args(settle_sec=settle_sec)
+        with mock.patch("sys.stderr") as err:
+            rc = p.admit(args, admission=Scripted(), clock=lambda: now[0], sleep=sleep)
+        text = "".join(c.args[0] for c in err.write.call_args_list)
+        return rc, calls, now[0], text
+
+    def test_pressure_is_waited_out(self):
+        spike = p.Refused("memory pressure (full avg10) is high", transient=True)
+        rc, calls, waited, text = self.settle([spike, spike, spike, None])
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(waited, 6.0)
+        self.assertEqual(text.count("admission waiting"), 1, text)
+        self.assertNotIn("refused", text)
+
+    def test_pressure_that_persists_is_refused_within_the_bound(self):
+        spike = p.Refused("memory pressure (full avg10) is high", transient=True)
+        rc, calls, waited, text = self.settle([spike])
+        self.assertEqual(rc, 1)
+        self.assertLessEqual(waited, 40.0)
+        self.assertEqual(len(calls), 21)
+        self.assertIn("helix-ci admission refused: memory pressure", text)
+
+    def test_other_refusals_never_wait(self):
+        rc, calls, waited, text = self.settle([p.Refused("gaming")])
+        self.assertEqual((rc, len(calls), waited), (1, 1, 0.0))
+        self.assertNotIn("waiting", text)
+
+    def test_a_lasting_refusal_while_waiting_ends_the_wait(self):
+        # Every attempt re-runs the whole check: gaming starting mid-wait refuses.
+        spike = p.Refused("CPU pressure (some avg10) is high", transient=True)
+        rc, calls, waited, text = self.settle([spike, p.Refused("gaming"), None])
+        self.assertEqual((rc, len(calls), waited), (1, 2, 2.0))
+        self.assertIn("helix-ci admission refused: gaming", text)
+
+    def test_a_slow_check_is_not_retried_past_the_deadline(self):
+        # Each attempt takes 15 s: retrying is only allowed while another
+        # attempt (2 s sleep + 15 s) still ends by 40 s.
+        spike = p.Refused("memory pressure (full avg10) is high", transient=True)
+        rc, calls, ended, text = self.settle([spike], check_takes=15.0)
+        self.assertEqual(rc, 1)
+        self.assertLessEqual(ended, 40.0)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("helix-ci admission refused", text)
+
+    def test_no_settle_refuses_at_once(self):
+        spike = p.Refused("memory pressure (full avg10) is high", transient=True)
+        rc, calls, waited, _ = self.settle([spike, None], settle_sec=0.0)
+        self.assertEqual((rc, len(calls), waited), (1, 1, 0.0))
 
     def test_parsers(self):
         self.assertEqual(p.meminfo_kib(MEMINFO, "MemAvailable"), 22666032)

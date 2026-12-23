@@ -205,6 +205,11 @@ assert
   # Admission reads its own mountinfo for the scratch mount: nothing may
   # remount /var/lib/helix-ci for it ("strict", ReadOnlyPaths, binds).
   && sc.ProtectSystem == "full"
+  # --settle-sec 40 (pinned in ExecStart below) must finish well inside the
+  # start timeout, so a refusal is logged before systemd kills the unit: 40 s
+  # plus a last attempt whose arbiter query can take 30 s. The dispatcher's
+  # ADMIT_WAIT_MAX (105 s) is above it.
+  && sc.TimeoutStartSec == 75
   && !(sc ? ReadOnlyPaths)
   && !(sc ? ReadWritePaths)
   && !(sc ? BindPaths)
@@ -215,7 +220,7 @@ assert
     sc.ExecStart == (
       "${enabled.helix.ci.platform.command} admit --job %i"
       + " --arbiter ${enabled.helix.resources.command} --workers 1 --mem-available-mib 12800"
-      + " --psi-memory-full 1 --psi-cpu-some 40 --scratch-free-gib 2 --root-free-gib 16"
+      + " --psi-memory-full 1 --psi-cpu-some 40 --scratch-free-gib 2 --root-free-gib 16 --settle-sec 40"
     );
 # The admission unit is a `helix-ci-` unit, so the platform drop-in (slice,
 # gaming, storage, sleep) reaches it; it is not a `helix-ci-job` unit, so the
