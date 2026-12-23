@@ -144,6 +144,18 @@ initial values, calibrated in Phase 5). A step can also execute a pinned
 file through `{runner}`, which is written from its pinned blob into a
 root-owned directory, never from the checkout; no recipe needs that now.
 
+Every step runs as uid `ci` with `HOME=/home/ci`, a bind of `/work/home`, so it
+stays under the work tmpfs's size cap. It is outside `/work` because a test
+whose own sandbox mounts its workspace at `/work` (hamLife's verify sandbox)
+would otherwise see `$HOME`'s parent. Before `lock_down`, the supervisor also
+links each executable on the recipe's `PATH` into `/usr/bin` as root: PATH
+order wins, the guest's own entries are kept, and only `/nix/store` targets are
+linked. Code that looks tools up in `/usr/bin` rather than on `PATH` finds the
+recipe's toolchain there, as on a hosted runner. Only `/usr/bin` is filled:
+`/run/current-system/sw/bin` holds the guest's minimal system packages and
+`/bin` only `sh`. Both came from
+activation check 4 (2026-12-23).
+
 - `suite-a` runs the image's trusted runner: a collection-only count,
   then a serial run with `CI=1` that reports runs and skips on its pipe. It
   does not run the repository's parallel `scripts/run-suite.sh`, which
