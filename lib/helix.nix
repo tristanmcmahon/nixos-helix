@@ -72,7 +72,7 @@ in
   # once and reports its own, more precise, error, so this can delay a failure
   # alert by the wait but never create or hide one. Retrying a failed run
   # instead would not be bounded: a start limit only counts starts, so a slow
-  # failure (hamology's SSH to a NAS that is down) would loop forever and
+  # failure (a NAS-side job's SSH to a NAS that is down) would loop forever and
   # never alert.
   waitForInfernalnexusCommand = "-${waitForInfernalnexus}/bin/helix-wait-for-nas ${toString infernalnexus.smbPort}";
 

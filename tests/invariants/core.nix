@@ -149,7 +149,7 @@ assert
   let
     backup = config.services.restic.backups.helix;
   in
-  # Helix's backups share hamology's NAS backup directory, and a missing
+  # Helix's backups share the NAS's own backup directory, and a missing
   # repository is never silently recreated.
   system.pkgs.lib.hasPrefix "/mnt/infernalnexus/nas1/data/backups/" backup.repository
   && !backup.initialize

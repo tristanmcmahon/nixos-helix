@@ -6,7 +6,7 @@ R4: MET | desktop/plasma.nix:environment.etc."xdg/kwinrc".text | test_kwinrc_tex
 R5: MET | desktop/plasma.nix:environment | test_packages_unchanged
 R6: NOT MET | statix/deadnix/nixfmt cannot be run here (no shell); the change follows the formatting and single-environment-set rules, but it is unverified
 R7: NOT MET | existing tests could not be run here (no shell); no existing file was modified
-R8: NOT MET | owner post-merge steps (rebuild, check at the machine under hamLife #79) need live hardware and are not part of this issue
+R8: NOT MET | owner post-merge steps (rebuild, check at the machine) need live hardware and are not part of this issue
 R9: NOT MET | owner-side note about raising ElectricBorderDelay; needs the live machine and is not part of this issue
 """
 import pathlib
@@ -36,7 +36,7 @@ class KwinrcTests(unittest.TestCase):
 
     def test_kwinrc_inside_environment_with_comment(self):
         env = environment_block()
-        self.assertRegex(env, r"# [^\n]*hamLife #134")
+        self.assertRegex(env, r"# [^\n]*Overview hot corner")
         self.assertIn("default", env.split('etc."xdg/kwinrc"')[0].lower())
 
     def test_kwinrc_text_exact_and_not_immutable(self):

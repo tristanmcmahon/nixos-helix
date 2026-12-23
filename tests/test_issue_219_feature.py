@@ -54,7 +54,7 @@ console.log(JSON.stringify(out));
 
 ALL_UP = {s: True for s in ["sonarr", "radarr", "prowlarr", "plex", "seerr",
                             "mylar", "sab", "deluge", "netdata", "pihole", "dsm"]}
-# Retired by owner direction 2026-12-22 (hamFence no longer reports them): a row for either would hold its group at unknown/degraded.
+# Retired by owner direction 2026-12-22 (the health feed no longer reports them): a row for either would hold its group at unknown/degraded.
 RETIRED = {"whisparr": "xxx.home.alienrobot.org", "books": "books.home.alienrobot.org"}
 
 

@@ -178,7 +178,7 @@ then resumes its normal DHCP-provided DNS behaviour. Do not hand-edit
 `/etc/resolv.conf` or mutate a NetworkManager connection profile for this policy.
 
 Runtime qualification completed on 2026-09-26. Helix resolved ordinary public
-names through `192.168.1.8`, resolved hamFence private names through Pi-hole,
+names through `192.168.1.8`, resolved private names through Pi-hole,
 and successfully reached the trusted `https://home.alienrobot.org/` ingress
 path using normal system DNS.
 

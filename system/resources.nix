@@ -34,6 +34,19 @@ in
       default = "${arbiter}/bin/helix-resources";
       description = "Store-backed admission and status command for Helix services.";
     };
+    preemptibleSlices = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "[A-Za-z0-9][A-Za-z0-9_-]*\\.slice");
+      default = [ ];
+      example = [ "helix-ci.slice" ];
+      description = ''
+        Slices the arbiter stops, without waiting, the moment gaming is
+        detected (before the Ollama drain), passed as --preempt-slice. Every
+        unit in them is stopped. Their units should also carry
+        ConditionPathExists=!/run/helix-resources/gaming so nothing restarts
+        them while the owner plays. Empty leaves the arbiter's command line
+        exactly as before.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -57,7 +70,7 @@ in
       tmpfiles.rules = [
         "d /run/helix-resources 0755 root root -"
         "f /run/helix-resources/lease 0640 root ${helix.group} -"
-        # Advisory mutex between local-inference clients (hamLife qualification and engineering, hamComp discovery). A separate file so
+        # Advisory mutex between local-inference clients (factory qualification and engineering, hamComp discovery). A separate file so
         # the gaming lease above is untouched. flock(2) needs only a readable descriptor, so it is read-only for everyone but root
         # (no one can truncate it); any reader can still hold it, which can only starve inference, never gaming or the arbiter.
         "f /run/helix-resources/inference 0644 root root -"
@@ -74,7 +87,7 @@ in
           serviceConfig = {
             ExecStart = "${arbiter}/bin/helix-resources daemon --owner ${helix.user}${lib.optionalString config.helix.hamcomp.discovery.enable " --worker"}${
               lib.optionalString (config.helix.hamcomp.compile.enable or false) " --compile"
-            }";
+            }${lib.concatMapStrings (name: " --preempt-slice ${name}") cfg.preemptibleSlices}";
             Restart = "always";
             RestartSec = 1;
           };

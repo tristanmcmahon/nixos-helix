@@ -4,8 +4,8 @@
   qt6,
 }:
 
-# hamBay is the owner's native showroom for the hamLife inbox. Helix only
-# packages it; hamBay and hamLife own every decision and the signing ceremony.
+# hamBay is the owner's native showroom for the owner inbox. Helix only
+# packages it; hamBay and the inbox's own repository own every decision and the signing ceremony.
 # The ceremony resolves ssh-keygen from /run/current-system/sw/bin, not from
 # this wrapper, so the system OpenSSH that the 1Password agent is used with
 # stays the only signer.
@@ -50,7 +50,7 @@ python3Packages.buildPythonApplication {
   pythonImportsCheck = [ "hambay" ];
 
   meta = {
-    description = "Native Qt showroom for the hamLife owner inbox";
+    description = "Native Qt showroom for the owner inbox";
     mainProgram = "hambay";
     platforms = lib.platforms.linux;
   };

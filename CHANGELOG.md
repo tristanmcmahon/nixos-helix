@@ -163,9 +163,9 @@ Release target: `v0.3.0-alpha.7`
 
 ### Changed
 
-- Helix backups live beside hamology's in the NAS's `data/backups`
+- Helix backups live beside the NAS's own service archives in its `data/backups`
   (`helix-restic`, `helix-reinstall`), and the nightly restic repository keeps
-  the two newest snapshots, like hamology's archives (reinstall sets are still
+  the two newest snapshots, like the NAS's own archives (reinstall sets are still
   kept until removed by hand). Move the existing backups once first
   (`docs/backup.md`).
 - The dev shell provides `ssh-keygen`, so `check.sh` runs the reinstall
@@ -295,9 +295,9 @@ This is a Helix-only change. Router and LAN-wide DHCP DNS remain unchanged.
 
 Runtime qualification completed on 2026-09-26:
 
-- Pi-hole on `infernalnexus` passed its hamology deployment/acceptance checks.
+- Pi-hole on `infernalnexus` passed its NAS-side deployment/acceptance checks.
 - Direct DNS queries from Helix to `192.168.1.8:53` succeeded.
-- hamFence private records for `home.alienrobot.org` and
+- Private DNS records for `home.alienrobot.org` and
   `sonarr.home.alienrobot.org` resolved correctly through Pi-hole.
 - ordinary Helix system DNS resolved `home.alienrobot.org`.
 - trusted HTTPS to `https://home.alienrobot.org/` passed through DSM ingress
@@ -335,16 +335,16 @@ Since Alpha 4, Helix has also gained:
 
 ### Pi-hole ownership boundary
 
-Pi-hole container lifecycle remains owned by `hamology`. Private DNS and
-ingress policy live in `hamFence`. This repository owns only Helix's client-side
+Pi-hole container lifecycle remains owned by the NAS-service repository. Private DNS and
+ingress policy live in the network-policy repository. This repository owns only Helix's client-side
 resolver selection.
 
 That separation is intentional:
 
 ```text
-hamology     -> deploys/runs Pi-hole
-hamFence     -> private DNS names + DSM ingress policy
-nixos-helix  -> chooses Pi-hole as Helix's system resolver
+NAS service    -> deploys/runs Pi-hole
+network policy -> private DNS names + DSM ingress policy
+nixos-helix    -> chooses Pi-hole as Helix's system resolver
 ```
 
 ### Validation

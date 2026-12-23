@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The shared inference lease is one file, created once, probed by the discovery gate and taken around every hamComp Ollama call.
-Static consistency check (the lock itself is exercised by hamLife's tests/test_inferlease.py); no nix evaluation needed."""
+Static consistency check (the lock itself is exercised by the factory repository's own tests); no nix evaluation needed."""
 import re
 import unittest
 from pathlib import Path

@@ -43,13 +43,13 @@ The current boundaries are:
   credential-free evaluation/CI.
 - `hamSteam` owns Steam-library policy and program behaviour.
   `nixos-helix` owns the Helix systemd user service/timer that runs it.
-- `hamology` owns application/container lifecycle on `infernalnexus`,
+- The NAS-service repository owns application/container lifecycle on `infernalnexus`,
   including the Pi-hole container.
-- `hamFence` owns NAS networking, TLS, ingress, private DNS records, firewall
+- The network-policy repository owns NAS networking, TLS, ingress, private DNS records, firewall
   and remote-access policy.
-- `hamKeyDist` owns SSH identities, authorized-key distribution and managed
+- The key-distribution repository owns SSH identities, authorized-key distribution and managed
   SSH aliases. `nixos-helix` owns Helix's SSH server and firewall settings.
-- `hamBay` and `hamLife` own the owner inbox, decisions and the signing
+- `hamBay` and the owner-inbox repository own the owner inbox, decisions and the signing
   ceremony. `nixos-helix` only packages hamBay from a vendored snapshot and
   provides the system `ssh-keygen` and 1Password agent the ceremony uses.
 
