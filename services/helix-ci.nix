@@ -415,7 +415,13 @@ let
       kind = "eq";
       value = "yes";
     };
+    # systemd 262 reports PrivateTmp as a boolean ("yes") and the full
+    # setting in PrivateTmpEx; check both.
     PrivateTmp = {
+      kind = "eq";
+      value = "yes";
+    };
+    PrivateTmpEx = {
       kind = "eq";
       value = "disconnected";
     };
