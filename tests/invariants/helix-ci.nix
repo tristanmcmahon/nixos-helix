@@ -28,7 +28,11 @@ let
   ci = enabled.helix.ci.package;
   platform = enabled.helix.ci.platform;
   services = enabled.systemd.services;
-  ciUnits = lib.filterAttrs (name: _: lib.hasPrefix "helix-ci-" name) services;
+  # Shadow mode's units (increment 4) have their own invariant,
+  # tests/invariants/helix-ci-shadow.nix: three of them need the network.
+  ciUnits = lib.filterAttrs (
+    name: _: lib.hasPrefix "helix-ci-" name && !(builtins.elem name enabled.helix.ci.shadow.units)
+  ) services;
   recipeNames = builtins.attrNames ci.recipes;
   jobNames = map ci.templates.job recipeNames;
   probeNames = map ci.templates.probe recipeNames;

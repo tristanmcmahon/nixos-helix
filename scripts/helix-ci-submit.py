@@ -18,8 +18,16 @@ runs git and never reads a file the job wrote (review B2, H6). It:
    the trusted dispatcher, never by a job) to results/<id>.json, prints it
    and removes scratch/<id>.
 
+With --github --repo-id ID (increment 4, shadow mode; the shadow service
+uses it), step 3 instead starts helix-ci-github-fetch@<id>, which downloads
+the commit from the enrolled repository into spool/download/ (its own
+directory), and root copies at most the input bound of those bytes, opened
+without following links, into spool/submitted.raw. From there the run is
+the same as a local one: the no-network verifier treats the bytes as hostile.
+
 Usage:
   helix-ci-submit job --recipe NAME --sha SHA < framed-input
+  helix-ci-submit job --recipe NAME --sha SHA --github --repo-id ID
   helix-ci-submit posture --recipe NAME
   helix-ci-submit guest-probe
   helix-ci-submit properties --recipe NAME [--instance ID]
@@ -45,10 +53,10 @@ JOB_ID = re.compile(r"[0-9a-f]{32}")
 MAX_INPUT = 16 + 512 * 1024 * 1024 + 4096
 
 
-def copy_stdin(descriptor, limit=MAX_INPUT):
+def copy_stdin(descriptor, limit=MAX_INPUT, source=0):
     total = 0
     while True:
-        chunk = os.read(0, 1 << 20)
+        chunk = os.read(source, 1 << 20)
         if not chunk:
             return total
         total += len(chunk)
@@ -63,6 +71,8 @@ def main(argv=None):
     parser.add_argument("--recipe")
     parser.add_argument("--sha")
     parser.add_argument("--instance")
+    parser.add_argument("--github", action="store_true")
+    parser.add_argument("--repo-id", type=int)
     args = parser.parse_args(argv)
     if os.geteuid() != 0:
         raise SystemExit("helix-ci-submit must run as root (sudo)")
@@ -76,7 +86,10 @@ def main(argv=None):
         raise SystemExit("helix-ci-submit: --sha must be a full commit id")
     if args.instance is not None and not JOB_ID.fullmatch(args.instance):
         raise SystemExit("helix-ci-submit: --instance must be 32 lowercase hex")
-    if args.mode == "job" and sys.stdin.isatty():
+    if args.github:
+        if args.mode != "job" or not args.repo_id or recipes[args.recipe].get("repoId") != args.repo_id:
+            raise SystemExit("helix-ci-submit: --github needs a job whose recipe is enrolled for --repo-id")
+    elif args.mode == "job" and sys.stdin.isatty():
         raise SystemExit("helix-ci-submit job reads the framed input from standard input")
 
     scratch, results = config["scratch"], config["results"]
@@ -106,17 +119,37 @@ def main(argv=None):
     os.chmod(job_root, 0o750)
     try:
         request = {"mode": args.mode, "recipe": args.recipe, "sha": args.sha, "instance": args.instance}
+        if args.github:
+            request["repo_id"] = args.repo_id
         descriptor = os.open(os.path.join(spool, "request.json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o444)
         with os.fdopen(descriptor, "w") as handle:
             json.dump(request, handle)
         systemctl = config["systemctl"]
         if args.mode == "job":
+            source = 0
+            if args.github:
+                github_uid = pwd.getpwnam("helix-ci-github").pw_uid
+                download = os.path.join(spool, "download")
+                os.mkdir(download, 0o700)
+                os.chown(download, github_uid, ci_gid)
+                print(f"helix-ci-submit: job {job_id}: downloading {args.sha} from repository {args.repo_id}", file=sys.stderr, flush=True)
+                subprocess.run([systemctl, "start", "--wait", "--job-mode=fail", f"helix-ci-github-fetch@{job_id}.service"], check=False)
+                try:
+                    source = os.open(os.path.join(download, "submitted.raw"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                    if not stat.S_ISREG(os.fstat(source).st_mode):
+                        raise FileNotFoundError("not a regular file")
+                except OSError:
+                    print(json.dumps({"id": job_id, "mode": args.mode, "conclusion": "neutral", "pass": False,
+                                      "reason": "the download wrote no input (see journalctl -u helix-ci-github-fetch@" + job_id + ")"}))  # fmt: skip
+                    return 1
             descriptor = os.open(os.path.join(spool, "submitted.raw"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o440)
             try:
-                size = copy_stdin(descriptor)
+                size = copy_stdin(descriptor, source=source)
                 os.fchown(descriptor, fetch_uid, ci_gid)
             finally:
                 os.close(descriptor)
+                if source:
+                    os.close(source)
             print(f"helix-ci-submit: job {job_id}: {size} bytes; verifying the input", file=sys.stderr, flush=True)
             subprocess.run([systemctl, "start", "--wait", "--job-mode=fail", f"helix-ci-fetch@{job_id}.service"], check=False)
         print(f"helix-ci-submit: {args.mode} {job_id}: dispatching", file=sys.stderr, flush=True)
