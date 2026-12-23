@@ -24,9 +24,9 @@ let
   };
   inherit (system) config;
   inherit (system.pkgs) lib;
-  names = builtins.filter (name: lib.hasPrefix "helix-ci" name) (
-    builtins.attrNames config.systemd.units
-  );
+  names = builtins.filter (
+    name: lib.hasPrefix "helix-ci" name || lib.hasPrefix "helix-token-broker" name
+  ) (builtins.attrNames config.systemd.units);
   dropIns = config.helix.ci.platform.dropIns;
   # `foo-.service.d` applies to every unit whose name starts `foo-`;
   # `foo@.service.d` to that template's instances; `foo.service.d` to itself.

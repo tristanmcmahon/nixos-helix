@@ -6,7 +6,6 @@
 context:
 let
   inherit (context) config lib;
-  infernalnexus = import ../../config/infernalnexus.nix;
   enabledSystem = import <nixpkgs/nixos> {
     configuration =
       { lib, ... }:
@@ -25,7 +24,7 @@ let
   services = enabled.systemd.services;
   sc = name: services.${name}.serviceConfig;
   networked = [
-    "helix-ci-broker"
+    "helix-token-broker"
     "helix-ci-poll"
     "helix-ci-github-fetch@"
   ];
@@ -47,9 +46,9 @@ assert
 # H5: exactly one unit loads a credential, and it is the App key.
 assert
   builtins.attrNames (lib.filterAttrs (_: unit: unit.serviceConfig ? LoadCredential) services) == [
-    "helix-ci-broker"
+    "helix-token-broker"
   ];
-assert (sc "helix-ci-broker").LoadCredential == [ "app-key:${shadow.keyFile}" ];
+assert (sc "helix-token-broker").LoadCredential == [ "app-key:${shadow.keyFile}" ];
 assert
   !(lib.any (
     line:
@@ -75,8 +74,8 @@ assert
   == lib.sort lib.lessThan (lib.mapAttrsToList (_: r: r.repoId) enabled.helix.ci.package.recipes);
 assert githubJson.authors == shadow.authorIds;
 # The broker socket: its peers' group only; the group holds exactly the peers.
-assert enabled.systemd.sockets.helix-ci-broker.socketConfig.SocketMode == "0660";
-assert enabled.systemd.sockets.helix-ci-broker.socketConfig.SocketGroup == "helix-ci-peers";
+assert enabled.systemd.sockets.helix-token-broker.socketConfig.SocketMode == "0660";
+assert enabled.systemd.sockets.helix-token-broker.socketConfig.SocketGroup == "helix-ci-peers";
 assert
   lib.sort lib.lessThan (
     builtins.attrNames (
@@ -95,7 +94,9 @@ assert
     "helix-ci-poll"
     "helix-ci-github"
   ]);
-# Network units: GitHub and the resolver only; every other ceiling as for CI.
+# Every network unit is a peer except the broker itself.
+# Network units: public IPv4 only, names through nscd's socket (no resolver
+# address, no IPv6, no private range); every other ceiling as for CI.
 assert builtins.all (
   name:
   let
@@ -103,14 +104,14 @@ assert builtins.all (
   in
   !(s.PrivateNetwork or false)
   && s.IPAddressDeny == pkg.networkDeny
-  && s.IPAddressAllow == [ infernalnexus.host ]
+  && !(s ? IPAddressAllow)
+  && builtins.elem "::/0" s.IPAddressDeny
   && builtins.elem "192.168.0.0/16" s.IPAddressDeny
   && builtins.elem "localhost" s.IPAddressDeny
   &&
     s.RestrictAddressFamilies == [
       "AF_UNIX"
       "AF_INET"
-      "AF_INET6"
     ]
   && s.CapabilityBoundingSet == ""
   && s.NoNewPrivileges
@@ -124,6 +125,9 @@ assert builtins.all (
   && s.MemorySwapMax == "0"
   && s.User != "root"
   && !(s ? DynamicUser)
+  # No root step in a network unit (review of #265, B1).
+  && !(s ? ExecStartPre)
+  && !(lib.hasPrefix "+" (toString s.ExecStart))
   && (if s.Type == "oneshot" then s ? TimeoutStartSec else s ? RuntimeMaxSec)
 ) networked;
 # The download sees only its own request and download directory.
@@ -134,7 +138,8 @@ assert
     "/var/lib/helix-ci/scratch/%i/spool/request.json"
   ];
 assert !((sc "helix-ci-github-fetch@") ? SupplementaryGroups);
-# The root shadow unit: no network, three capabilities, nothing else.
+# The root shadow unit: no network, four capabilities, nothing else;
+# CAP_FSETID keeps the spool's setgid bit (review B2).
 assert (sc "helix-ci-shadow").PrivateNetwork;
 assert (sc "helix-ci-shadow").IPAddressDeny == "any";
 assert (sc "helix-ci-shadow").RestrictAddressFamilies == [ "AF_UNIX" ];
@@ -142,14 +147,42 @@ assert
   (sc "helix-ci-shadow").CapabilityBoundingSet == [
     "CAP_CHOWN"
     "CAP_FOWNER"
+    "CAP_FSETID"
     "CAP_DAC_OVERRIDE"
   ];
 assert (sc "helix-ci-shadow").NoNewPrivileges;
-# Timers never wake the machine; nothing in shadow mode keeps it awake.
-assert builtins.all (name: enabled.systemd.timers.${name}.timerConfig.WakeSystem == false) [
-  "helix-ci-poll"
-  "helix-ci-shadow"
-];
-# Production: off until the owner's activation.
-assert !config.helix.ci.shadow.enable || config.helix.ci.enable;
+# The directories the poller writes are made by root, under a root-owned
+# github/, by a unit with no network that the poller requires (B1).
+assert (sc "helix-ci-github-dirs").PrivateNetwork;
+assert (sc "helix-ci-github-dirs").User == "root";
+assert
+  (sc "helix-ci-github-dirs").CapabilityBoundingSet == [
+    "CAP_CHOWN"
+    "CAP_FOWNER"
+  ];
+assert builtins.elem "helix-ci-github-dirs.service" services.helix-ci-poll.requires;
+assert
+  (sc "helix-ci-poll").ReadWritePaths == [
+    "/var/lib/helix-ci/github/queue"
+    "/var/lib/helix-ci/github/state"
+  ];
+# The broker is outside `helix-ci-*`, so no platform drop-in (gaming
+# condition, sleep conflict) can skip its socket-activated start (S7).
+assert !(lib.hasPrefix "helix-ci-" "helix-token-broker");
+# Timers never wake the machine and never re-fire at once after a skipped
+# start (calendar, not inactivity); nothing in shadow mode keeps it awake.
+assert builtins.all
+  (
+    name:
+    let
+      t = enabled.systemd.timers.${name}.timerConfig;
+    in
+    t.WakeSystem == false && t ? OnCalendar && !(t ? OnUnitInactiveSec)
+  )
+  [
+    "helix-ci-poll"
+    "helix-ci-shadow"
+  ];
+# Production: off until the owner's activation, which changes this line.
+assert !config.helix.ci.shadow.enable;
 true

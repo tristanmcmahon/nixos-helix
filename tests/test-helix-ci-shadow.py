@@ -227,7 +227,7 @@ class PollTest(unittest.TestCase):
         api = FakeApi({
             f"/repositories/{REPO}": repo or repository(),
             f"/repositories/{REPO}/commits/main": {"sha": self.main},
-            f"/repositories/{REPO}/pulls?state=open&per_page=100": pulls,
+            f"/repositories/{REPO}/pulls?state=open&per_page=100&page=1": pulls,
         })  # fmt: skip
         state = state if state is not None else {}
         written = github.poll(api, [{"repoId": REPO, "recipe": "suite-a"}], {AUTHOR}, state, str(self.done),
@@ -316,6 +316,29 @@ class DownloadTest(unittest.TestCase):
         self.sha = run("rev-parse", "HEAD").strip()
         self.remote = str(src)
 
+    def test_a_commit_off_the_default_branch_and_not_a_pull_head_is_refused(self):
+        env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", HOME=str(self.tmp))
+        git = lambda *a: subprocess.run(["git", *a], cwd=self.remote, env=env, check=True, capture_output=True, text=True).stdout
+        git("switch", "-q", "-c", "side")
+        (Path(self.remote) / "b.txt").write_text("side\n")
+        git("add", "b.txt")
+        git("-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "-m", "side")
+        side = git("rev-parse", "HEAD").strip()
+        git("switch", "-q", "main")
+        for n, heads in enumerate(((), {"f" * 40})):
+            work = self.tmp / f"w{n}"
+            work.mkdir()
+            with self.assertRaises(github.pack.Refused):
+                github.download("owner/repo", side, str(self.tmp / f"o{n}.raw"), "t", str(work), remote=self.remote, pull_heads=heads)
+        work = self.tmp / "w-ok"
+        work.mkdir()
+        facts = github.download("owner/repo", side, str(self.tmp / "ok.raw"), "t", str(work), remote=self.remote, pull_heads={side})
+        self.assertEqual(facts["sha"], side)
+        work = self.tmp / "w-old"
+        work.mkdir()
+        old = git("rev-parse", "main~1").strip()  # an older default-branch commit is reachable: eligible
+        self.assertEqual(github.download("owner/repo", old, str(self.tmp / "old.raw"), "t", str(work), remote=self.remote)["sha"], old)
+
     def test_a_commit_becomes_the_same_framed_bundle_as_a_local_pack(self):
         work = self.tmp / "work"
         work.mkdir()
@@ -342,9 +365,14 @@ class DownloadTest(unittest.TestCase):
         os.write(write_end, b"ghs_pipe")
         os.close(write_end)
         try:
-            # git runs a "!" helper as `sh -c '<helper> get'`.
-            out = subprocess.run(["sh", "-c", helper + " get"], env={"PATH": os.environ["PATH"],
-                                 "HELIX_CI_TOKEN_FD": str(read_end)}, pass_fds=(read_end,), capture_output=True, text=True)  # fmt: skip
+            # git runs a "!" helper as `sh -c '<helper> get'`, the request on stdin.
+            run = lambda request: subprocess.run(["sh", "-c", helper + " get"], env={"PATH": os.environ["PATH"],
+                                                 "HELIX_CI_TOKEN_FD": str(read_end)}, pass_fds=(read_end,),
+                                                 input=request, capture_output=True, text=True)  # fmt: skip
+            for other in ("protocol=https\nhost=evil.example\n\n", "protocol=http\nhost=github.com\n\n",
+                          "protocol=https\nhost=github.com.evil.example\n\n", ""):  # fmt: skip
+                self.assertEqual(run(other).stdout, "", other)  # nothing for any other host
+            out = run("protocol=https\nhost=github.com\npath=owner/repo.git\n\n")
         finally:
             os.close(read_end)
         self.assertEqual(out.stdout, "username=x-access-token\npassword=ghs_pipe\n")
@@ -367,6 +395,7 @@ class ShadowTest(unittest.TestCase):
         self.recipes = {"suite-a": {"repoId": REPO}, "unit-b": {"repoId": OTHER}}
         self.runs = []
         self.reply = {"id": "f" * 32, "conclusion": "success"}
+        self.now = 1000
 
     def queue_entry(self, recipe="suite-a", sha=SHA, queued=10, **overrides):
         entry = {"v": 1, "recipe": recipe, "repo_id": self.recipes[recipe]["repoId"], "sha": sha, "queued": queued,
@@ -379,7 +408,7 @@ class ShadowTest(unittest.TestCase):
             self.runs.append(argv)
             return subprocess.CompletedProcess(argv, 0, json.dumps(self.reply), "")
 
-        return shadow.tick(self.config, self.recipes, run=run, clock=lambda: 99)
+        return shadow.tick(self.config, self.recipes, run=run, clock=lambda: self.now)
 
     def test_the_oldest_valid_entry_runs_through_submit_github(self):
         self.queue_entry(sha="b" * 40, queued=20)
@@ -401,15 +430,52 @@ class ShadowTest(unittest.TestCase):
         self.assertEqual(self.runs, [])
         self.assertEqual(os.listdir(self.queue), [])
 
+    def test_a_linked_queue_directory_is_never_followed(self):
+        # Review of #265, B1: a queue replaced by a link to another directory
+        # must not be listed or have anything unlinked through it.
+        victim = self.tmp / "victim"
+        victim.mkdir()
+        (victim / "precious").write_text("x")
+        shutil.rmtree(self.queue)
+        os.symlink(victim, self.queue)
+        self.assertIsNone(self.tick())
+        self.assertEqual(os.listdir(victim), ["precious"])
+
+    def test_a_hardlinked_entry_is_refused(self):
+        self.queue_entry()
+        os.link(self.queue / f"suite-a-{SHA}.json", self.tmp / "other-link")
+        self.assertIsNone(self.tick())
+        self.assertEqual(self.runs, [])
+
+    def test_make_dirs_never_follows_a_link(self):
+        config = {"githubState": str(self.tmp / "github"), "queueDir": str(self.tmp / "github" / "queue"),
+                  "pollStateDir": str(self.tmp / "github" / "state"), "pollUser": "root"}  # fmt: skip
+        target = self.tmp / "etc"
+        target.mkdir()
+        os.symlink(target, self.tmp / "github")
+        with mock.patch.object(shadow.os, "fchown"), self.assertRaises((SystemExit, OSError)):
+            shadow.make_dirs(config)
+        os.unlink(self.tmp / "github")
+        (self.tmp / "github").mkdir()
+        os.symlink(target, self.tmp / "github" / "queue")
+        with mock.patch.object(shadow.os, "fchown"), mock.patch.object(shadow.os, "fchmod") as fchmod:
+            with self.assertRaises(OSError):
+                shadow.make_dirs(config)
+        self.assertEqual(len([c for c in fchmod.call_args_list]), 1)  # github/ only, never the link's target
+
     def test_an_oversized_entry_is_refused(self):
         self.queue_entry(source={"pad": "x" * shadow.MAX_ENTRY})
         self.assertIsNone(self.tick())
         self.assertEqual(self.runs, [])
 
-    def test_a_neutral_result_is_retried_then_given_up(self):
+    def test_a_neutral_result_is_retried_with_spacing_then_given_up(self):
         self.reply = {"id": "f" * 32, "conclusion": "neutral", "reason": "admission refused"}
         self.queue_entry()
-        lines = [self.tick() for _ in range(shadow.ATTEMPTS)]
+        lines = []
+        for _ in range(shadow.ATTEMPTS):
+            lines.append(self.tick())
+            self.assertIsNone(self.tick(), "a retry waits out its spacing")
+            self.now += shadow.BACKOFF_SEC * shadow.ATTEMPTS
         self.assertEqual([line["final"] for line in lines], [False] * (shadow.ATTEMPTS - 1) + [True])
         self.assertIsNone(self.tick())
         self.assertEqual(len(self.runs), shadow.ATTEMPTS)

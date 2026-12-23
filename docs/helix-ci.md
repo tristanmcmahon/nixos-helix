@@ -759,8 +759,8 @@ permission, and there is no reporter.
 
 ### How a shadow run works
 
-1. **`helix-ci-poll`** (timer, every 60 s; user `helix-ci-poll`; network to
-   GitHub and the LAN resolver only).
+1. **`helix-ci-poll`** (timer, every minute; user `helix-ci-poll`; public
+   IPv4 only).
    - For each recipe's repository, by numeric id, it reads the repository,
      its default-branch head and its open pull requests, with ETags.
    - A head is queued (`/var/lib/helix-ci/github/queue/<recipe>-<sha>.json`)
@@ -773,17 +773,17 @@ permission, and there is no reporter.
      (H8).
    - A head already done (`/var/lib/helix-ci/shadow/done/<recipe>-<sha>`) is
      never queued again. The queue is capped at 200 entries.
-2. **`helix-ci-shadow`** (timer, every 60 s; root; no network; three
-   capabilities: `CAP_CHOWN`, `CAP_FOWNER`, `CAP_DAC_OVERRIDE`).
+2. **`helix-ci-shadow`** (timer, every minute; root; no network; four
+   capabilities: `CAP_CHOWN`, `CAP_FOWNER`, `CAP_FSETID`, `CAP_DAC_OVERRIDE`).
    - It re-validates every queue entry as untrusted: a small regular file
-     whose name, recipe, repository id and commit agree, for a recipe
-     enrolled for that id. It removes anything else.
+     with one link, whose name, recipe, repository id and commit agree, for
+     a recipe enrolled for that id. It removes anything else.
    - It runs the oldest entry through `helix-ci-submit job --github`.
    - It appends one line to `shadow/index.jsonl` and marks the head done.
      A neutral result (admission refused, a failed download) is retried up
-     to three times.
+     to six times, with growing spacing.
 3. **`helix-ci-submit --github`** starts **`helix-ci-github-fetch@<id>`**
-   (user `helix-ci-github`; network to GitHub and the resolver only).
+   (user `helix-ci-github`; public IPv4 only).
    - The unit sees only its own `request.json` (read-only) and
      `spool/download/`, through `TemporaryFileSystem=` and binds.
    - It fetches the one commit with its full history into a fresh bare
@@ -798,15 +798,17 @@ permission, and there is no reporter.
 
 ### Tokens (H5)
 
-- **The broker holds the key.** `helix-ci-broker`, socket-activated on
-  `/run/helix-ci-broker.sock` (root:`helix-ci-peers` 0660), is the only unit
+- **The broker holds the key.** `helix-token-broker`, socket-activated on
+  `/run/helix-token-broker.sock` (root:`helix-ci-peers` 0660), is the only unit
   with `LoadCredential=`. It loads `/etc/helix-ci/app-key.pem`.
 - **Peers are known by uid.** A peer is identified by `SO_PEERCRED` alone.
   The request is the single word `token` and carries no permission or
   repository field.
 - **Each peer has fixed permissions:**
-  - `helix-ci-poll`: `metadata:read` and `pull_requests:read`;
-  - `helix-ci-github`: `contents:read` and `metadata:read`.
+  - `helix-ci-poll`: `contents:read` (the branch-head endpoint needs it),
+    `metadata:read` and `pull_requests:read`;
+  - `helix-ci-github`: the same three, so the download can re-check a
+    head's eligibility itself.
 - **Tokens are restricted.** A token covers the enrolled repository ids only.
   The broker refuses a grant wider than requested, or one covering other
   repositories.
@@ -820,19 +822,51 @@ permission, and there is no reporter.
 
 ### Network
 
-The three network units deny loopback, link-local, multicast and every
-private range, and allow only the resolver (`infernalnexus`,
-`192.168.1.8`). That leaves them the public internet. `IPAddressAllow=` is
-by address only, so the resolver host is reachable on any port. The root
-shadow unit, the verifier, the dispatcher and the VM have no network at all.
+The three network units reach public IPv4 only:
+- **Denied:** loopback, link-local, multicast, every private, shared, test and
+  reserved range, and all of IPv6. GitHub has no IPv6.
+- **Name resolution** goes through nscd's Unix socket, so **no resolver
+  address is allowed**. Without nscd, glibc's own DNS queries are denied and
+  the units fail closed.
+- **Other units have no network at all:** the root shadow unit, the directory
+  unit, the verifier, the dispatcher and the VM.
+
+### Hardening after the security review of #265
+
+- **B1: the poller can't redirect root.** `github/` is root's. The poller owns
+  only `queue/` and `state/`, which `helix-ci-github-dirs` (root, no network)
+  makes and which it cannot rename or replace with a link. The shadow
+  service opens the queue `O_DIRECTORY|O_NOFOLLOW` and lists, opens and
+  unlinks only through that descriptor. Hardlinked entries are refused.
+- **B2: the spool keeps its setgid bit.** The shadow unit has `CAP_FSETID`,
+  so the bit survives when root, outside group `helix-ci`, sets it.
+- **B3: the poller can read the branch head.** The poller has `contents:read`,
+  which GitHub requires for the branch-head endpoint.
+- **S1: the download re-checks eligibility.** The SHA must be an eligible
+  pull-request head on this run, or reachable from the default branch, which
+  is fetched alongside. A compromised poller can't queue a fork's commit.
+- **S2: the token goes to github.com only.** The credential helper is keyed
+  to `https://github.com` and answers only `protocol=https` with
+  `host=github.com`. Redirects are off, and the file protocol is off for real
+  fetches.
+- **S4: queue work is bounded.** At most 1000 queue names are read per tick,
+  and the poller's files are 1 MiB at most.
+- **S5: failed attempts are spaced out.** A neutral result is retried at most
+  six times, at growing intervals (5 minutes times the attempt count).
+- **S7: the broker isn't treated as a CI workload.** It is named outside
+  `helix-ci-*`, so the platform's gaming condition can't skip its
+  socket-activated start and fail the socket. The timers are calendar-based,
+  so a skipped start never re-fires at once.
 
 ### Activation (owner)
 
 1. Confirm the App is installed on the enrolled repositories (hamLife and
-   hamLights) with read-only `contents`, `metadata` and `pull_requests`.
-2. Set `helix.ci.shadow.enable = true;` (a protected PR) and switch.
+   hamLights) with read-only `contents`, `metadata` and `pull_requests`,
+   and that `nscd` is running (`systemctl is-active nscd`).
+2. Set `helix.ci.shadow.enable = true;` and change the production line of
+   `tests/invariants/helix-ci-shadow.nix` (a protected PR), then switch.
 3. Check, within about two minutes:
-   - `journalctl -u helix-ci-broker` shows `minted a token for helix-ci-poll`;
+   - `journalctl -u helix-token-broker` shows `minted a token for helix-ci-poll`;
    - `journalctl -u helix-ci-poll` shows `queued N`;
    - `journalctl -u helix-ci-shadow` shows a record line.
 4. While a download runs, check `ps -eo args` as yourself: no token appears.

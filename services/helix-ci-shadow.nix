@@ -14,9 +14,11 @@
 # any write permission.
 #
 # Units:
-#   helix-ci-broker.socket/.service  the only holder of the App key
+#   helix-token-broker.socket/.service  the only holder of the App key
 #                                    (LoadCredential=); mints read-only
 #                                    installation tokens for its peers by uid
+#   helix-ci-github-dirs.service     root: makes github/ and the poller's
+#                                    queue/ and state/ in it
 #   helix-ci-poll.service/.timer     lists eligible heads by repository id;
 #                                    queues them (network: GitHub, DNS)
 #   helix-ci-github-fetch@<id>       downloads one commit into the job's
@@ -29,12 +31,14 @@ let
   cfg = config.helix.ci.shadow;
   ci = config.helix.ci.package;
   python = pkgs.python312;
-  infernalnexus = import ../config/infernalnexus.nix;
   stateRoot = "/var/lib/helix-ci";
+  # Root-owned (review of #265, B1): the poller owns only queue/ and state/,
+  # which it can fill but never rename or replace with a link.
   githubState = "${stateRoot}/github";
   queueDir = "${githubState}/queue";
+  pollStateDir = "${githubState}/state";
   shadowDir = "${stateRoot}/shadow";
-  brokerSocket = "/run/helix-ci-broker.sock";
+  brokerSocket = "/run/helix-token-broker.sock";
   scripts = pkgs.runCommand "helix-ci-shadow-scripts" { } ''
     mkdir -p "$out"
     for name in helix-ci-broker helix-ci-github helix-ci-shadow helix-ci-pack; do
@@ -45,15 +49,19 @@ let
     inherit (recipe) repoId;
     recipe = name;
   }) ci.recipes;
-  # Shadow mode: read only, three permissions, per peer user.
+  # Shadow mode: read only, three permissions, per peer user. The poller
+  # reads the default-branch head (contents); the download re-checks a
+  # head's eligibility itself (pull_requests) before fetching (review S1).
   peers = {
     helix-ci-poll = {
+      contents = "read";
       metadata = "read";
       pull_requests = "read";
     };
     helix-ci-github = {
       contents = "read";
       metadata = "read";
+      pull_requests = "read";
     };
   };
   brokerData = {
@@ -65,14 +73,20 @@ let
   githubData = {
     inherit brokerSocket enrolment queueDir;
     authors = cfg.authorIds;
-    pollState = githubState;
+    pollState = pollStateDir;
     doneDir = "${shadowDir}/done";
   };
   brokerConfig = pkgs.writeText "helix-ci-broker.json" (builtins.toJSON brokerData);
   githubConfig = pkgs.writeText "helix-ci-github.json" (builtins.toJSON githubData);
   shadowConfig = pkgs.writeText "helix-ci-shadow.json" (
     builtins.toJSON {
-      inherit queueDir shadowDir;
+      inherit
+        queueDir
+        shadowDir
+        githubState
+        pollStateDir
+        ;
+      pollUser = "helix-ci-poll";
       recipes = "${ci.images.job}/recipes.json";
       submit = "${lib.head ci.commands}/bin/helix-ci-submit";
       inherit submitTimeoutSec;
@@ -80,18 +94,23 @@ let
   );
   submitTimeoutSec = lib.foldl' lib.max 0 (builtins.attrValues ci.runtimeSeconds) + 1500;
 
-  # Network units: GitHub over HTTPS and the LAN resolver only. Loopback,
-  # link-local, multicast and every private range are denied, except the
-  # resolver's own address (IPAddressAllow= takes precedence).
+  # Network units: public IPv4 only (GitHub has no IPv6). Names resolve
+  # through nscd's Unix socket, so no resolver address is allowed (review
+  # S3): without nscd, glibc's own DNS queries are denied and the unit fails
+  # closed. Loopback, link-local, multicast, every private, shared, test and
+  # reserved range, and all of IPv6 are denied.
   networkDeny = [
     "localhost"
     "link-local"
     "multicast"
+    "0.0.0.0/8"
     "10.0.0.0/8"
+    "100.64.0.0/10"
     "172.16.0.0/12"
     "192.168.0.0/16"
-    "100.64.0.0/10"
-    "fc00::/7"
+    "198.18.0.0/15"
+    "240.0.0.0/4"
+    "::/0"
   ];
   sandbox = {
     MemorySwapMax = "0";
@@ -132,10 +151,8 @@ let
     RestrictAddressFamilies = [
       "AF_UNIX"
       "AF_INET"
-      "AF_INET6"
     ];
     IPAddressDeny = networkDeny;
-    IPAddressAllow = [ infernalnexus.host ];
   };
 in
 {
@@ -166,7 +183,8 @@ in
       readOnly = true;
       internal = true;
       default = [
-        "helix-ci-broker"
+        "helix-token-broker"
+        "helix-ci-github-dirs"
         "helix-ci-poll"
         "helix-ci-github-fetch@"
         "helix-ci-shadow"
@@ -230,7 +248,12 @@ in
     };
 
     systemd = {
-      sockets.helix-ci-broker = {
+      # The broker is named outside `helix-ci-*` on purpose (review S7): the
+      # platform's drop-ins (gaming condition, sleep conflict, the CI slice)
+      # are for CI workloads, and a socket-activated service whose start is
+      # skipped while a connection waits would trip the socket's trigger
+      # limit and leave it failed. It holds no workload and stays idle.
+      sockets.helix-token-broker = {
         description = "Helix CI token broker socket (peers by uid)";
         wantedBy = [ "sockets.target" ];
         socketConfig = {
@@ -243,9 +266,9 @@ in
       };
 
       services = {
-        helix-ci-broker = {
+        helix-token-broker = {
           description = "Helix CI token broker (the only App key holder; read-only tokens)";
-          requires = [ "helix-ci-broker.socket" ];
+          requires = [ "helix-token-broker.socket" ];
           serviceConfig = networked // {
             Type = "simple";
             User = "helix-ci-broker";
@@ -258,17 +281,44 @@ in
           };
         };
 
+        # Root makes github/ (root 0755) and the poller's two directories in
+        # it; nothing of the poller's is ever followed (review B1).
+        helix-ci-github-dirs = {
+          description = "Helix CI shadow: the poller's queue and state directories";
+          serviceConfig = sandbox // {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            User = "root";
+            CapabilityBoundingSet = [
+              "CAP_CHOWN"
+              "CAP_FOWNER"
+            ];
+            PrivateNetwork = true;
+            RestrictAddressFamilies = [ "AF_UNIX" ];
+            IPAddressDeny = "any";
+            MemoryMax = "32M";
+            TimeoutStartSec = 30;
+            LimitFSIZE = "1M";
+            ReadWritePaths = [ stateRoot ];
+            ExecStart = "${python}/bin/python3 -I -B ${scripts}/helix-ci-shadow.py --config ${shadowConfig} --make-dirs";
+          };
+        };
+
         helix-ci-poll = {
           description = "Helix CI: poll enrolled repositories for eligible heads (shadow)";
+          requires = [ "helix-ci-github-dirs.service" ];
+          after = [ "helix-ci-github-dirs.service" ];
           serviceConfig = networked // {
             Type = "oneshot";
             User = "helix-ci-poll";
             Group = "helix-ci-poll";
             MemoryMax = "256M";
             TimeoutStartSec = 120;
-            LimitFSIZE = "16M";
-            ExecStartPre = "+${pkgs.coreutils}/bin/install -d -m 0755 -o helix-ci-poll -g helix-ci-poll ${githubState} ${queueDir}";
-            ReadWritePaths = [ githubState ];
+            LimitFSIZE = "1M";
+            ReadWritePaths = [
+              queueDir
+              pollStateDir
+            ];
             ExecStart = "${python}/bin/python3 -I -B ${scripts}/helix-ci-github.py --config ${githubConfig} poll";
           };
         };
@@ -301,9 +351,12 @@ in
             User = "root";
             # helix-ci-submit makes the job's directories and hands them to the
             # CI users; nothing else.
+            # CAP_FSETID keeps the spool's setgid bit when root, outside group
+            # helix-ci, sets it (review B2).
             CapabilityBoundingSet = [
               "CAP_CHOWN"
               "CAP_FOWNER"
+              "CAP_FSETID"
               "CAP_DAC_OVERRIDE"
             ];
             PrivateNetwork = true;
@@ -311,7 +364,7 @@ in
             IPAddressDeny = "any";
             MemoryMax = "256M";
             TimeoutStartSec = submitTimeoutSec + 120;
-            LimitFSIZE = "512M";
+            LimitFSIZE = "1G";
             ReadWritePaths = [ stateRoot ];
             ExecStart = "${python}/bin/python3 -I -B ${scripts}/helix-ci-shadow.py --config ${shadowConfig}";
           };
@@ -322,9 +375,11 @@ in
         helix-ci-poll = {
           description = "Helix CI shadow: poll GitHub every minute";
           wantedBy = [ "timers.target" ];
+          # OnCalendar=, not OnUnitInactiveSec=: a start skipped by a platform
+          # condition (gaming) must not re-fire at once (review S7).
           timerConfig = {
-            OnBootSec = "5min";
-            OnUnitInactiveSec = "60s";
+            OnCalendar = "minutely";
+            AccuracySec = "10s";
             WakeSystem = false;
           };
         };
@@ -332,8 +387,8 @@ in
           description = "Helix CI shadow: run queued heads one at a time";
           wantedBy = [ "timers.target" ];
           timerConfig = {
-            OnBootSec = "6min";
-            OnUnitInactiveSec = "60s";
+            OnCalendar = "*:*:30";
+            AccuracySec = "10s";
             WakeSystem = false;
           };
         };

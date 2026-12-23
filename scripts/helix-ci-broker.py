@@ -119,6 +119,11 @@ class Broker:
         )
         with self.opener(request, timeout=20) as response:
             reply = json.loads(response.read(64 * 1024))
+        if not isinstance(reply, dict) or not isinstance(reply.get("permissions", {}), dict):
+            raise RuntimeError("GitHub's reply is not the expected object")
+        repos = reply.get("repositories")
+        if repos is not None and not (isinstance(repos, list) and all(isinstance(r, dict) for r in repos)):
+            raise RuntimeError("GitHub's repository list is malformed")
         granted = reply.get("permissions") or {}
         # GitHub may grant less than asked (an installation without a
         # permission), never more; anything beyond the request is refused.
