@@ -1,7 +1,7 @@
 # Helix CI recipe registry (Operation Captive Power, increment 1).
 #
 # Each recipe is reviewed Nix data:
-#   repo, repoId            the repository it may run for (pinned numeric id)
+#   repoId                  the repository it may run for (pinned numeric id)
 #   reviewedWorkflowsTrees  `.github/workflows` tree ids whose hosted CI it reproduces
 #   reviewedRunnerBlobs     path -> git blob id for every candidate file that
 #                           decides how tests are found, run or counted
@@ -76,8 +76,7 @@ let
         "usercustomize.py"
       ];
   definitions = {
-    hamlife-suite = {
-      repo = "tristanmcmahon/hamLife";
+    suite-a = {
       repoId = 1495388375;
       reviewedWorkflowsTrees = [ "40ec534f29e2a3e6a88d7b8774806e14595b154f" ];
       # The suite runs under the image's runner, not the repository's own
@@ -99,7 +98,7 @@ let
         pkgs.bubblewrap
         pkgs.openssh
       ];
-      # hamLife's own tests drive bubblewrap, which needs unprivileged user
+      # This repository's own tests drive bubblewrap, which needs unprivileged user
       # namespaces. That widens the guest kernel surface reachable from uid
       # `ci` (review M3); it is accepted for this recipe only and recorded.
       userNamespaces = true;
@@ -153,12 +152,11 @@ let
         }
       ];
     };
-    hamlights-unit = {
-      repo = "tristanmcmahon/hamLights";
+    unit-b = {
       repoId = 1495421279;
-      # hamLights main `.github/workflows` (test.yml: unittest + compileall).
+      # The repository's main `.github/workflows` (unittest + compileall).
       reviewedWorkflowsTrees = [ "549126af7776723a0c686bc6d9e25bb35e7d3ac0" ];
-      # The runner is the image's own. hamLights has no tests/__init__.py, so
+      # The runner is the image's own. The repository has no tests/__init__.py, so
       # one appearing would run code in every test process: it must stay absent.
       reviewedRunnerBlobs = { };
       mustBeAbsent = absentDiscoveryFiles ++ [ "tests/__init__.py" ];
@@ -208,7 +206,6 @@ let
       data = {
         inherit name;
         inherit (recipe)
-          repo
           repoId
           reviewedWorkflowsTrees
           reviewedRunnerBlobs

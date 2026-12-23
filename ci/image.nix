@@ -1,6 +1,9 @@
 # Build the Helix CI guest image (Operation Captive Power, increment 1).
 #
 #   nix-build ci/image.nix          -> result/{vmlinux,initrd,root.erofs,cmdline,recipes.json,audit.txt}
+#   nix-build ci/image.nix --argstr variant probe
+#                                   -> the guest-root probe variant (ci/probe-guest.nix),
+#                                      booted only by the activation checklist
 #
 # Build only: nothing here boots a VM, installs a unit or touches GitHub. The
 # image derivation depends on the closure audit (ci/audit.py), so an image
@@ -13,11 +16,19 @@
 # `cmdline` plus helix_ci.recipe=, helix_ci.nonce=, helix_ci.sha= and
 # helix_ci.tree=. The console (hvc0) carries boot and step output; the serial
 # port (ttyS0) carries only the supervisor's HELIX-CI-* markers.
+{
+  variant ? "job",
+}:
+assert builtins.elem variant [
+  "job"
+  "probe"
+];
 let
   nixpkgsPath = import ../nixpkgs.nix;
+  probe = variant == "probe";
   guest = import (nixpkgsPath + "/nixos/lib/eval-config.nix") {
     system = null;
-    modules = [ ./guest.nix ];
+    modules = [ (if probe then ./probe-guest.nix else ./guest.nix) ];
   };
   inherit (guest) config pkgs;
   toplevel = config.system.build.toplevel;
@@ -55,12 +66,14 @@ let
         ];
         # The audit reads the guest closure; it must not become part of it.
         allowSubstitutes = false;
+        # Only the probe variant may carry the msr driver (to try EFER.SVME).
+        HELIX_CI_AUDIT_EXTRA_MODULES = if probe then "msr" else "";
       }
       ''
         zstd -dc < ${toplevel}/initrd > initrd.cpio
         python3 -I ${./audit.py} ${closure}/store-paths ${toplevel} initrd.cpio > "$out"
       '';
-  image = pkgs.runCommand "helix-ci-image" { } ''
+  image = pkgs.runCommand (if probe then "helix-ci-probe-image" else "helix-ci-image") { } ''
     mkdir -p "$out"
     ln -s ${vmlinux} "$out/vmlinux"
     ln -s ${toplevel}/initrd "$out/initrd"

@@ -214,6 +214,13 @@ def audit_network(toplevel, findings):
 
 
 def main(argv):
+    # The guest-root probe variant (ci/probe-guest.nix) also carries msr; the
+    # job image passes nothing here.
+    extra = os.environ.get("HELIX_CI_AUDIT_EXTRA_MODULES", "").split()
+    if any(name not in ("msr",) for name in extra):
+        print("helix-ci image audit: only msr may be added to the module allow-list", file=sys.stderr)
+        return 1
+    ALLOWED_MODULES.update(extra)
     store_paths_file, toplevel = argv[1:3]
     initrd = argv[3] if len(argv) > 3 else None
     with open(store_paths_file) as handle:

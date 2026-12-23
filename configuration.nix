@@ -59,6 +59,7 @@ in
     ./services/hamcomp-workspace.nix
     ./services/hamcomp-compile.nix
     ./services/helix-ci-platform.nix
+    ./services/helix-ci.nix
     ./services/openssh.nix
 
     # Feature profiles. Each declares a helix.<feature>.enable option; the

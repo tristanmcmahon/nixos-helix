@@ -4,7 +4,7 @@
 context:
 let
   inherit (context) lib;
-  image = import ../../ci/image.nix;
+  image = import ../../ci/image.nix { };
   guest = image.config;
   inherit (guest.helix.ciGuest) uid recipes;
   isOid = value: builtins.isString value && builtins.match "[0-9a-f]{40}" value != null;
@@ -45,23 +45,21 @@ let
     # Some step must report a count, or the floor could never be met honestly.
     && builtins.any (step: step.count != null) recipe.steps;
 in
-# The recipe registry is exactly hamLife and hamLights, with pinned ids.
+# The recipe registry is exactly the two reviewed recipes, with pinned ids.
 assert
   builtins.attrNames recipes == [
-    "hamlife-suite"
-    "hamlights-unit"
+    "suite-a"
+    "unit-b"
   ];
-assert recipes.hamlife-suite.repo == "tristanmcmahon/hamLife";
-assert recipes.hamlife-suite.repoId == 1495388375;
-assert recipes.hamlights-unit.repo == "tristanmcmahon/hamLights";
-assert recipes.hamlights-unit.repoId == 1495421279;
+assert recipes.suite-a.repoId == 1495388375;
+assert recipes.unit-b.repoId == 1495421279;
 assert builtins.all recipeIsComplete (builtins.attrValues recipes);
 # B3: the runner is the image's own; what it imports from the checkout at
 # start-up is pinned, absent or refused when it shadows the stdlib (H-B).
-assert isOid recipes.hamlife-suite.reviewedRunnerBlobs."tests/__init__.py";
-assert builtins.elem "tests/__init__.py" recipes.hamlights-unit.mustBeAbsent;
-assert builtins.elem "." recipes.hamlife-suite.stdlibShadowFree;
-assert builtins.elem "tests" recipes.hamlights-unit.stdlibShadowFree;
+assert isOid recipes.suite-a.reviewedRunnerBlobs."tests/__init__.py";
+assert builtins.elem "tests/__init__.py" recipes.unit-b.mustBeAbsent;
+assert builtins.elem "." recipes.suite-a.stdlibShadowFree;
+assert builtins.elem "tests" recipes.unit-b.stdlibShadowFree;
 assert builtins.all (
   recipe:
   builtins.all (
@@ -71,7 +69,7 @@ assert builtins.all (
   ) recipe.steps
 ) (builtins.attrValues recipes);
 # M3: user namespaces only where a recipe's own tests need them.
-assert !recipes.hamlights-unit.userNamespaces;
+assert !recipes.unit-b.userNamespaces;
 # No networking: no interfaces, DHCP, wireless, network daemons or remote login.
 assert guest.networking.interfaces == { };
 assert !guest.networking.useDHCP;
