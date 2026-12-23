@@ -367,8 +367,8 @@ class JobFiles:
 
 
 # The longest a job waits behind its admission before it is given up on: the
-# admit unit's TimeoutStartSec (60 s) plus a margin.
-ADMIT_WAIT_MAX = 90
+# admit unit's TimeoutStartSec (75 s) plus a margin.
+ADMIT_WAIT_MAX = 105
 
 
 def watch(systemd, unit, files, limit_sec, gaming_path, poll=0.5, clock=time.monotonic, sleep=time.sleep):
@@ -450,7 +450,9 @@ def watch(systemd, unit, files, limit_sec, gaming_path, poll=0.5, clock=time.mon
                 # Given up on without the job ever seen active (review of
                 # #262): cancel its queued start, so it can never start
                 # unobserved after its files are removed. StopWhenUnneeded
-                # then releases the admit unit.
+                # then releases the admit unit. Polkit grants stop on job
+                # units only: for a posture probe the stop is refused (and
+                # ignored), as before this change.
                 systemd.stop(unit)
             return seen
 

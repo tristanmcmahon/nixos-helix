@@ -346,7 +346,8 @@ def admit(args, admission=None, clock=time.monotonic, sleep=time.sleep) -> int:
                 # Another attempt must also finish by the deadline (review of
                 # #262): one attempt can be slow (the arbiter query has a 30 s
                 # timeout), and running past the unit's TimeoutStartSec= would
-                # kill it before the refusal is logged.
+                # kill it before the refusal is logged. A sudden slow attempt
+                # is covered by the timeout itself: 75 s = 40 s + 30 s + margin.
                 took = clock() - began
                 if not refusal.transient or clock() + args.settle_poll + took > deadline:
                     raise

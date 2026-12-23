@@ -578,12 +578,12 @@ Pressure is waited out, not refused at once. The pressure thresholds (memory
 job's VM leaves a spike behind it: on 2026-12-23 every job started straight
 after another was refused for memory pressure while the host was otherwise
 idle. Admission runs with `--settle-sec 40`: on a pressure refusal it re-runs
-the whole check every 2 s for up to 40 s (inside the admit unit's 60 s
+the whole check every 2 s for up to 40 s (inside the admit unit's 75 s
 `TimeoutStartSec=`), logging "admission waiting" once; every other refusal
 (gaming, the arbiter, worker limit, storage, `MemAvailable`, nix-daemon above
 its `MemoryHigh`) is immediate, and one appearing during the wait ends it. The
 dispatcher keeps following a job whose admit unit is still activating, for at
-most 90 s.
+most 105 s.
 
 It admits only if all of these hold, and any state it cannot read refuses:
 

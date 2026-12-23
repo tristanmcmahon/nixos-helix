@@ -759,6 +759,11 @@ class AdmissionWaitTest(unittest.TestCase):
         # Its queued start is cancelled: it can never start unobserved.
         self.assertEqual(systemd.stopped, ["helix-ci-job-unit-b@x.service"])
 
+    def test_the_wait_bound_exceeds_the_admit_timeout(self):
+        # services/helix-ci-platform.nix: helix-ci-admit@ TimeoutStartSec = 75
+        # (pinned by tests/invariants/helix-ci-platform.nix).
+        self.assertGreater(dispatch.ADMIT_WAIT_MAX, 75 + 10)
+
     def test_without_an_admission_the_30s_fallback_stays(self):
         _, systemd, waited = self.watch(lambda t: "inactive")
         self.assertLessEqual(waited, 32)

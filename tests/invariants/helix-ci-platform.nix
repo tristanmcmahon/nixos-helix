@@ -206,8 +206,10 @@ assert
   # remount /var/lib/helix-ci for it ("strict", ReadOnlyPaths, binds).
   && sc.ProtectSystem == "full"
   # --settle-sec 40 (pinned in ExecStart below) must finish well inside the
-  # start timeout, so a refusal is logged before systemd kills the unit.
-  && sc.TimeoutStartSec == 60
+  # start timeout, so a refusal is logged before systemd kills the unit: 40 s
+  # plus a last attempt whose arbiter query can take 30 s. The dispatcher's
+  # ADMIT_WAIT_MAX (105 s) is above it.
+  && sc.TimeoutStartSec == 75
   && !(sc ? ReadOnlyPaths)
   && !(sc ? ReadWritePaths)
   && !(sc ? BindPaths)
