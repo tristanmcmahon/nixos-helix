@@ -55,7 +55,7 @@ Ventoy stick or create another secret archive.
 The only supported reinstall backup command writes timestamped archive sets to
 the existing Infernalnexus CIFS share at
 `/mnt/infernalnexus/nas1/data/backups/helix-reinstall`, beside the nightly
-restic repository and the hamology archives:
+restic repository and the NAS's own service archives:
 
 ```bash
 cd /home/tristan/Projects/nixos-helix

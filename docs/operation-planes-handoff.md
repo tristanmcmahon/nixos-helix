@@ -12,7 +12,7 @@ Nothing here is a claim of acceptance: the permanent panel is **not** physically
   has given visual acceptance. Merges need the owner's explicit word ("merge").
 - **Do not restart or disturb the working desktop** unless the owner asks. The live panel is in preview (section 4).
   Never overwrite `~/.config/plasma-org.kde.plasma.desktop-appletsrc` or `plasmashellrc` while plasmashell runs.
-- hamLife stays **read-only**: no new hamLife polling, daemon or widget. hamFence remains the service-health authority,
+- The estate tracker stays **read-only**: no new tracker polling, daemon or widget. The service-health feed remains the authority,
   hamStatus its presentation.
 - No new daemon, no new telemetry subsystem, no exposed ports. Reuse the loopback Netdata child (`127.0.0.1:19999`).
 - Keep application sessions intact (terminals, Firefox, Steam). Panel changes never kill apps; a plasmashell restart
@@ -54,13 +54,13 @@ panel and **hamShell are independent of Plane selection**. Switching = explicit 
 minimise/reveal *uniquely identified* managed windows; preserve sessions and prior minimised/border state; never move
 unrelated or fullscreen game windows; never change desktop/activity; recoverable. Sequence: qualify #201, generalise and
 test against fixtures, preview Gaze locally, verify reversible switching and session continuity, qualify login/recovery,
-merge one accepted change, reconcile via hamLife. No automatic activation.
+merge one accepted change, reconcile via the estate tracker. No automatic activation.
 
 **Owner's later shortcut instruction (relayed from the owner's ChatGPT session):** Meta+Numpad 1 = Prime, 2 = Gaze,
 3 = Games, 0 = Plane mode, Meta+Space = hamShell. This replaces the older `Meta+Pause` / `Meta+ScrollLock`; the
 "Move Plane shortcuts to Meta plus numeric keypad" commits implement it and are therefore **authorised**, not a defect.
-Also: "Obtain my visual acceptance before permanent promotion." "Complete the engagement through hamLife's preserve,
-integrate, verify and retire methodology. Refresh the estate assessment at closure. hamLife itself remains read-only."
+Also: "Obtain my visual acceptance before permanent promotion." "Complete the engagement through the estate tracker's preserve,
+integrate, verify and retire methodology. Refresh the estate assessment at closure. The tracker itself remains read-only."
 
 ## 2. Branches, commits, PRs, worktrees
 
@@ -80,8 +80,8 @@ sentinels and automatic rollback; plasmoid rewritten onto Netdata v2 context que
 commit that adds this document, `scripts/panel-geometry.sh`, rendered-geometry verification, exact rollback and the plasmoid
 `fullRepresentation`/`Component` changes.
 
-hamLife (separate repo, `~/Projects/hamLife`): PR #5 (engagement 004) is open and unmerged, CI green. Merged earlier: #1-#4.
-The estate assessment refresh at the end of Planes is still owed (`hamlife reconcile`).
+The estate tracker (a separate private repository): its engagement pull request is open and unmerged, CI green.
+The estate assessment refresh at the end of Planes is still owed (the tracker's reconcile command).
 
 ## 3. What exists in the code (candidate state, not deployed)
 
@@ -234,7 +234,7 @@ already failed once can reuse a cached failed instance; iterate with fresh probe
 
 **Ghostty in Plane mode: root cause found and the FIX IS NOW COMMITTED on #204's branch (`desktop/named-planes` `1fa8643`, with `scripts/test-ghostty-identity.cjs`, 9 checks, in CI; the existing 28 Plane checks are unchanged). It is NOT live-qualified, and #202's `recall.js` does not have it (the two branches must be reconciled when #204 is rebased onto #202).** The controller already sets
 `noBorder = true` on every managed window in Plane mode and restores each window's prior state on exit (`savedBorders`/
-`restoreBorders()`); that is why Firefox, Heroic, Steam and hamTunes are borderless while Ghostty keeps its title bar. The log says
+`restoreBorders()`); that is why Firefox, Heroic, Steam and the music player are borderless while Ghostty keeps its title bar. The log says
 `skip ghostty: 2 matches`: there are two Ghostty windows (the visible one and a minimised one at ~1195,679 1674x887), and `matches()`
 only accepts a single window within 0.51 px of the canonical rectangle. Ghostty snaps to character cells (live: x=1920 y=49 1920x807
 against a 1921x856 target), so it can NEVER match, and is skipped as ambiguous. Fix (as implemented): identify the canonical terminal by containment, not
@@ -276,8 +276,8 @@ live theme are session state); the owner's visual acceptance of everything.
   and the panel's (y=49) differ by ~5 px: fixed by Firefox's own density, or by changing the approved panel height (not done).
 - **Still open:** promote or discard the Helix Tasks widget;
   make the controller and theme declarative (login autostart already exists in the repo for the controller; deployment is the owner's
-  rebuild); Gaze and Games; reconcile `desktop/named-planes` onto `desktop/panel-consolidation`; refresh the hamLife assessment at
-  closure (hamLife PRs #5 and #7 are merged).
+  rebuild); Gaze and Games; reconcile `desktop/named-planes` onto `desktop/panel-consolidation`; refresh the estate assessment at
+  closure (the tracker's engagement pull requests are merged).
 
 
 ### UPDATE 6: launcher helix icon: ABANDONED for now (owner: "never mind, I'll fix it later"); stock Kickoff icon restored
@@ -383,5 +383,5 @@ Nothing from this attempt is committed or live. What was learned, for whoever re
    restore prior minimised state on normal Gaze exit; document or exemplify `gaze.json`/`games.json` without private data;
    represent the household-monitoring focus only from existing sources, no new telemetry); run `node scripts/test-named-planes.cjs`;
    preview Gaze locally and verify reversible switching and session continuity; qualify login/recovery; one accepted change.
-8. Closure: refresh the hamLife estate assessment (`hamlife reconcile`), record the outcome in a hamLife engagement document,
-   and confirm hamLife PR #5 status. hamLife stays read-only.
+8. Closure: refresh the estate assessment (the tracker's reconcile command), record the outcome in an engagement document there,
+   and confirm the engagement pull request's status. The tracker stays read-only.

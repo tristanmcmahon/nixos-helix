@@ -119,6 +119,6 @@ Nixpkgs bump PR #150 unmerged for Beta 1.
 
 Never advance or prune `helix-golden` automatically; no cleanup
 of generation 75 or staged protections during release. Do not
-trigger hamology's NAS-internal backups from Helix. Retain the
+trigger the NAS-internal backups from Helix. Retain the
 existing Restic retention policy. Keep release evidence and
 claims at the scope actually tested.

@@ -19,7 +19,7 @@ let
 in
 {
   config = lib.mkIf cfg.enable {
-    # tfpga and Helix share one authoritative ROM collection. It is exposed
+    # The MiSTer FPGA setup and Helix share one authoritative ROM collection. It is exposed
     # only while this module is enabled and is deliberately read-only here.
     system.fsPackages = [ pkgs.cifs-utils ];
 

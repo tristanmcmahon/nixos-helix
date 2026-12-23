@@ -87,8 +87,8 @@ file. The durable, repo-checked-in artifacts from it are listed below.
 4. **Phase 3/5** — qualified and promoted current `main` (`93b78aa`) to
    generation 78 via `helix-deploy-isolated --execute`. One unrelated
    hiccup on the first attempt: `hamology-backup.timer` fired mid-switch
-   and failed because hamology's installed unattended helper had drifted
-   from its checkout — fixed on the hamology side
+   and failed because the NAS tooling's installed unattended helper had drifted
+   from its checkout — fixed on the NAS-tooling side
    (`hamology-backup --install-unattended`), not a Helix regression, and
    the deploy script's rollback handled it exactly as designed. Second
    attempt succeeded cleanly. Full runtime acceptance matrix passed with
@@ -174,7 +174,7 @@ a clean build is necessary, not sufficient.
   `/home/tristan/Projects/nixos-helix-hamstatus`, or the checked-out PR
   worktree at `/home/tristan/Projects/nixos-helix-pr149-review` — all
   independent, unrelated, in-progress work. Also open right now, also not
-  to be touched without being asked: PR #149 (draft, hamology-related NAS
+  to be touched without being asked: PR #149 (draft, NAS
   backup retirement) and PR #148 (draft, a separate blocked experiment
   about Noita/MangoHud and an unresolved GPU/Xid regression attribution —
   a different investigation from this campaign, don't conflate the two).
@@ -186,7 +186,7 @@ a clean build is necessary, not sufficient.
   620.70.06` unchanged in their own summary tables).
 - Out of scope for this whole campaign, not just "not done yet":
   autonomous/unattended deployment, automated hardware-qualification
-  infrastructure, Hamology architectural changes, flakes/Home Manager
+  infrastructure, NAS-service architectural changes, flakes/Home Manager
   conversion. Don't start designing any of that.
 
 ## Quick orientation for picking this back up

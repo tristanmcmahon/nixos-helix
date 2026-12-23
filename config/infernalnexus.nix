@@ -1,10 +1,10 @@
 let
   host = "192.168.1.8";
   nas1 = "/mnt/infernalnexus/nas1";
-  # hamology keeps Infernalnexus's service-state archives in
+  # The NAS's own service tooling keeps its service-state archives in
   # /volume1/nas1/data/backups; over the nas1 share that is this directory.
   # Every Helix backup lives beside them, each in its own subdirectory, so
-  # hamology's retention (which only touches hamology-state-* archives) and
+  # that tooling's retention (which only touches its own state archives) and
   # Helix's never meet.
   backupRoot = "${nas1}/data/backups";
 in
@@ -20,7 +20,7 @@ in
   idleTimeout = "10min";
 
   backups = {
-    # Nightly backups keep the two newest copies, Helix's and hamology's alike.
+    # Nightly backups keep the two newest copies, Helix's and the NAS's own alike.
     keep = 2;
     restic = "${backupRoot}/helix-restic";
     reinstall = "${backupRoot}/helix-reinstall";

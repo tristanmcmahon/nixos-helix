@@ -13,7 +13,7 @@
 # It never moves a session that is
 #   - already under claude.slice,
 #   - inside a run-*.scope (a deliberate, tighter systemd-run containment), or
-#   - inside a .service under app.slice (the hamLife pilot, Zed), which keeps
+#   - inside a .service under app.slice (an agent pilot, Zed), which keeps
 #     that service's own stop and limits.
 claude_session_movable() {
   local cgroup=$1 unit under_app_slice='' movable=''

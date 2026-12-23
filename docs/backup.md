@@ -10,7 +10,7 @@ cannot recreate:
 
 Snapshots go to `/mnt/infernalnexus/nas1/data/backups/helix-restic`, encrypted
 and deduplicated. That is the NAS's `/volume1/nas1/data/backups`, which also
-contains separately owned hamology archives. `config/infernalnexus.nix` names
+contains separately owned NAS service archives. `config/infernalnexus.nix` names
 the Restic destination and retention. Only the two newest Helix Restic
 snapshots are kept. That is
 normally the last two nights, so a file is recoverable for about two nights
@@ -96,15 +96,15 @@ ls /tmp/restore-drill/home/tristan/Documents && sudo rm -rf /tmp/restore-drill
 password. To recover a whole machine, restore into the new installation's
 paths with `--target /`, then run `./scripts/rebuild.sh switch`.
 
-## NAS-internal backups belong to hamology
+## NAS-internal backups belong to the NAS
 
-The previous `services/hamology-backup.nix` and its Helix systemd timer are
+The previous Helix-owned NAS backup service and its systemd timer are
 retired by this change: Helix sleeping overnight is expected, and systemd's
 `Persistent=true` missed-run catch-up previously stopped the NAS media stack
 when Helix woke. The NAS independently owns its fixed 02:00 local-time
 capture and five-minute recovery watchdog via version-controlled systemd
 units installed by `hamology-backup --install-nas-schedule`. There are no
-manual DSM Task Scheduler entries. See `hamology/docs/operations.md` for the
+manual DSM Task Scheduler entries. See the NAS-service repository's operations guide for the
 installer, `--audit-nas-schedule` command, legacy capture fence, start window
 and recovery safeguards.
 
@@ -127,5 +127,5 @@ systemctl list-timers --all | grep -F hamology-backup || true
 systemctl status restic-backups-helix.timer --no-pager
 ```
 
-Do not delete historical hamology backups or change the separate Restic
+Do not delete historical NAS service backups or change the separate Restic
 retention policy as part of this scheduling fix.

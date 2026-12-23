@@ -5,7 +5,7 @@
      "app": "firefox.webapp-REPLACE-OBSERVATORY", "resourceName": "REPLACE"},
     {"_surface": "Infernalnexus Netdata parent https://netdata.home.alienrobot.org", "cell": 1,
      "app": "firefox.webapp-REPLACE-NETDATA", "resourceName": "REPLACE"},
-    {"_surface": "hamFence service health https://home.alienrobot.org", "cell": 2,
-     "app": "firefox.webapp-REPLACE-HAMFENCE", "resourceName": "REPLACE", "optional": true}
+    {"_surface": "Service health https://home.alienrobot.org", "cell": 2,
+     "app": "firefox.webapp-REPLACE-SERVICE-HEALTH", "resourceName": "REPLACE", "optional": true}
   ]
 }
