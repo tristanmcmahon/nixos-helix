@@ -78,7 +78,10 @@ let
   definitions = {
     suite-a = {
       repoId = 1495388375;
-      reviewedWorkflowsTrees = [ "40ec534f29e2a3e6a88d7b8774806e14595b154f" ];
+      reviewedWorkflowsTrees = [
+        "40ec534f29e2a3e6a88d7b8774806e14595b154f"
+        "9e16c5471518fab72ef6d75001ad5d2ee62477c6" # Captive Power D7 + L-a: added beside the reviewed tree; the old one is removed once the workflow PR merges
+      ];
       # The suite runs under the image's runner, not the repository's own
       # parallel script, so skips are counted and nothing in scripts/ executes
       # as the runner. tests/__init__.py runs in the runner's process, so it
@@ -155,7 +158,10 @@ let
     unit-b = {
       repoId = 1495421279;
       # The repository's main `.github/workflows` (unittest + compileall).
-      reviewedWorkflowsTrees = [ "549126af7776723a0c686bc6d9e25bb35e7d3ac0" ];
+      reviewedWorkflowsTrees = [
+        "549126af7776723a0c686bc6d9e25bb35e7d3ac0"
+        "a51d862d2a3ba8386035b6c7115e418f0c52d8bd" # Captive Power D7 + L-a: added beside the reviewed tree; the old one is removed once the workflow PR merges
+      ];
       # The runner is the image's own. The repository has no tests/__init__.py, so
       # one appearing would run code in every test process: it must stay absent.
       reviewedRunnerBlobs = { };
