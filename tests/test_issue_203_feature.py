@@ -1,4 +1,19 @@
-"""Offline safety tests for named Planes (Prime, Gaze, Games) in the KWin
+"""CONTRACT ACCOUNTING
+R1: NOT MET | packages/gridplayer.nix is outside the allowed files; the 0.5.4 pin is unchanged. The 0.7.0 source hash and tag metadata also need network access, which was not available.
+R2: NOT MET | profiles/workstation/media.nix is outside the allowed files; no change is needed there while the package keeps its name. Its content is checked unchanged in tests/test_issue_254_feature.py:MediaProfileGuard
+R3: NOT MET | docs/custom-packages.md and docs/media.md are outside the allowed files; not edited.
+R4: NOT MET | scripts/checks/applications.sh, tests/invariants/desktop.nix and docs/hardware-validation.md are outside the allowed files; not edited.
+R5: NOT MET | the v0.7.0 tag's pyproject, dependency constraints and library loading could not be inspected (no network); no derivation change was made.
+R6: NOT MET | needs a Nix build and the upstream hash; neither was possible here.
+R7: NOT MET | no tests or Nix checks were run (no shell); the 0.5.4 pin stays as rollback because the package is untouched.
+R8: NOT MET | needs an attended KWin/Wayland session, NAS automount and PipeWire. STORAGE check: no code here reads or writes media or mounts, so there is no refusal path to drive.
+R9: NOT MET | needs NVIDIA hardware and attended measurement; nothing was inferred or recorded.
+R10: MET | tests/test_issue_254_feature.py:MediaProfileGuard | test_haruna_vlc_mpv_still_declared_and_no_mime_defaults
+R11: NOT MET | the candidate does not exist, so there is no CI-green reviewed candidate or evidence to present to the owner.
+R12: NOT MET | the suggested scope files (gridplayer.nix, docs) are outside the allowed files.
+R13: MET | tests/test_issue_254_feature.py:MediaProfileGuard | test_no_new_service_in_media_profile (this is intake only; no deployment, merge or release was made)
+
+Offline safety tests for named Planes (Prime, Gaze, Games) in the KWin
 recall controller (nixos-helix#203).
 
 Ported from #216's tests onto the #208 controller that Helix runs: the same
