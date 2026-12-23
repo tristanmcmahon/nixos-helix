@@ -42,8 +42,7 @@
     "paths": [
       "pyproject.toml",
       "README.md",
-      "hambay",
-      "tests"
+      "hambay"
     ]
   },
   "hamyak": {
