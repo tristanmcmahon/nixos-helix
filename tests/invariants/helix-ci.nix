@@ -102,6 +102,8 @@ let
     && sc.LimitCORE == 0
     && sc.LimitFSIZE == "64M"
     && sc.LogLevelMax == "notice"
+    # No journald sockets bound into the chroot (systemd 257+ implies them).
+    && sc.BindLogSockets == false
     # Placement, admission, sleep and gaming come from the platform alone.
     && !(sc ? Slice)
     && !(sc ? ExecCondition)
@@ -281,6 +283,7 @@ assert builtins.all (
   && rules.DevicePolicy.value == "closed"
   && rules.DeviceAllow.value == "/dev/kvm rw"
   && rules.PrivateNetwork.value == "yes"
+  && rules.BindLogSockets.value == "no"
   && rules.PrivateTmp.value == "yes"
   && rules.PrivateTmpEx.value == "disconnected"
   && rules.ProtectProc.value == "invisible"
