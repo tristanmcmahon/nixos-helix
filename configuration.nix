@@ -116,6 +116,17 @@ in
       };
     };
 
+    # Helix CI (Operation Captive Power, owner decision D3): the host platform
+    # (services/helix-ci-platform.nix: slices, admission, gaming preemption,
+    # suspend safety, the fixed scratch image and recovery) and the jailed
+    # launcher (services/helix-ci.nix). Nothing runs by itself: every job is an
+    # owner command. Keep enabled only after helix-ci-activation-check prints
+    # PASS (docs/helix-ci.md); set both false and switch to roll back.
+    ci = {
+      platform.enable = true;
+      enable = true;
+    };
+
     # Helix is the first client of the Pi-hole on infernalnexus. This is a
     # workstation-local DNS policy only; it does not alter router or LAN DNS.
     networking.pihole = {

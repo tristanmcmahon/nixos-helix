@@ -15,6 +15,9 @@ let
         {
           imports = [ ../../configuration.nix ];
           helix = {
+            # The platform on its own: the launcher (enabled in production)
+            # has its own invariant, tests/invariants/helix-ci.nix.
+            ci.enable = lib.mkForce false;
             ci.platform = {
               enable = lib.mkForce enable;
               storage.host = lib.mkForce host;
@@ -24,6 +27,9 @@ let
         };
     }).config;
   enabled = withPlatform { };
+  # The platform forced off: the arbiter and hamComp must then be exactly as
+  # before the platform existed.
+  disabled = withPlatform { enable = false; };
   refused =
     cfg:
     map (a: a.message) (
@@ -63,18 +69,41 @@ let
     ++ lib.mapAttrsToList (_: s: builtins.toJSON s.serviceConfig) (ciServices enabled)
   );
 in
-# ---- Production: off, and nothing about the arbiter or hamComp changes.
-assert !config.helix.ci.platform.enable;
-assert config.helix.resources.preemptibleSlices == [ ];
-assert !(config.systemd.slices ? helix-ci);
-assert ciServices config == { };
-assert ciMounts config == [ ];
-# Byte-compatible: the shipped arbiter command line is exactly what it was.
+# ---- Production: on (the owner's activation), and exactly the enabled
+# evaluation checked below.
+assert config.helix.ci.platform.enable;
+assert config.helix.resources.preemptibleSlices == enabled.helix.resources.preemptibleSlices;
+assert arbiterStart config == arbiterStart enabled;
+assert config.systemd.slices.helix-ci.sliceConfig == enabled.systemd.slices.helix-ci.sliceConfig;
+assert
+  map (m: {
+    inherit (m)
+      what
+      where
+      type
+      options
+      ;
+  }) (ciMounts config) == map (m: {
+    inherit (m)
+      what
+      where
+      type
+      options
+      ;
+  }) (ciMounts enabled);
+assert config.helix.ci.platform.dropIns == enabled.helix.ci.platform.dropIns;
+# ---- Off: nothing about the arbiter or hamComp changes.
+assert disabled.helix.resources.preemptibleSlices == [ ];
+assert !(disabled.systemd.slices ? helix-ci);
+assert ciServices disabled == { };
+assert ciMounts disabled == [ ];
+# Byte-compatible: with the platform off, the arbiter command line is exactly
+# what it was.
 assert lib.hasSuffix "/bin/helix-resources daemon --owner ${owner} --worker --compile" (
-  arbiterStart config
+  arbiterStart disabled
 );
-assert !(lib.hasInfix "--preempt-slice" (arbiterStart config));
-assert builtins.isString config.systemd.services.hamcomp-compile.serviceConfig.ExecCondition;
+assert !(lib.hasInfix "--preempt-slice" (arbiterStart disabled));
+assert builtins.isString disabled.systemd.services.hamcomp-compile.serviceConfig.ExecCondition;
 
 # ---- Enabled: every prerequisite holds and nothing in this module refuses.
 assert refused enabled == [ ];

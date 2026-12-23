@@ -53,10 +53,7 @@ let
   scratch = "${stateRoot}/scratch";
   results = "${stateRoot}/results";
   jobDir = "${scratch}/%i/job";
-  images = {
-    job = import ../ci/image.nix { };
-    probe = import ../ci/image.nix { variant = "probe"; };
-  };
+  images = import ../ci/images.nix;
   recipes = images.job.config.helix.ciGuest.recipes;
   recipesJson = "${images.job}/recipes.json";
 
