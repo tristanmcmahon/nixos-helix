@@ -6,7 +6,8 @@ own what a job does. This helper owns only when a job may run and what is left
 after one stops:
 
 - `admit` is the ExecStart of `helix-ci-admit@<instance>`, an unconfined root
-  oneshot that every job unit Requires and is ordered after: arbiter idle, no
+  oneshot (`helix-ci-admit@<job prefix>:<instance>`, one per job unit) that
+  every job unit Requires and is ordered after: arbiter idle, no
   hamComp compile, one worker, the scratch image mounted, and memory, pressure
   and disk headroom. Any doubt refuses (exit 1: the admit unit fails, so the
   job's start fails on its dependency). While admitted the unit stays active
@@ -94,9 +95,28 @@ def running_jobs() -> list[str]:
     return running_units(JOB_PATTERN)
 
 
-def instance_of(unit: str) -> str:
-    """`helix-ci-job-suite-a@abc.service` -> `abc`."""
-    return unit.partition("@")[2].removesuffix(".service")
+JOB_PREFIX = re.compile(r"helix-ci-job(?:-[a-z0-9-]+)?")
+
+
+def admitted_job(job: str) -> str:
+    """The job unit an admission instance names: `<prefix>:<instance>` (the
+    admit unit is `helix-ci-admit@%p:%i`, one per job unit, so two job
+    templates on one instance never share an admission)."""
+    prefix, sep, instance = job.partition(":")
+    if not (sep and JOB_PREFIX.fullmatch(prefix) and INSTANCE.fullmatch(instance) and ":" not in instance):
+        raise ValueError(f"not a job admission name: {job!r}")
+    return f"{prefix}@{instance}.service"
+
+
+def slot_of(unit: str) -> str:
+    """The job unit a slot-holding unit stands for: a job unit itself, or the
+    job an admission unit admits. Anything unparsable is its own slot."""
+    if unit.startswith("helix-ci-admit@"):
+        try:
+            return admitted_job(unit.partition("@")[2].removesuffix(".service"))
+        except ValueError:
+            return unit
+    return unit
 
 
 def held_slots() -> list[str]:
@@ -237,7 +257,7 @@ class Admission:
         return vfs.f_bavail * vfs.f_frsize
 
     def check(self, unit: str | None = None) -> None:
-        """`unit` is the job instance being admitted (not a unit name)."""
+        """`unit` is the job unit being admitted (`<prefix>@<instance>.service`)."""
         a = self.args
         # Gaming always wins; the arbiter's own admission also requires it to be
         # active, idle and the game lease free.
@@ -251,13 +271,13 @@ class Admission:
             raise Refused(f"{RECOVER} is not active; scratch was not recovered this boot")
         if self.state(RESUME) == "failed":
             raise Refused(f"{RESUME} failed; scratch was not recovered after the last resume")
-        # Slots are counted per instance: a job and its own admission unit are
-        # one worker, and the instance being admitted never counts against
-        # itself.
+        # Slots are counted per job unit: a job and its own admission unit are
+        # one worker, and the job being admitted never counts against itself.
+        # A sibling template on the same instance is another worker.
         others = {}
         for name in self.jobs():
-            if instance_of(name) != unit:
-                others.setdefault(instance_of(name), name)
+            if slot_of(name) != unit:
+                others.setdefault(slot_of(name), name)
         if len(others) >= a.workers:
             raise Refused(f"worker limit {a.workers} reached: {' '.join(sorted(others.values()))}")
         problem = storage_problem(a.mount, a.image, self.read("/proc/self/mountinfo"), self.backing)
@@ -294,16 +314,19 @@ def refusal_line(text: str) -> str:
 
 
 def admit(args) -> int:
-    if not INSTANCE.fullmatch(args.instance or ""):
-        print(refusal_line(f"helix-ci admission refused: not a job instance name: {args.instance!r}"), file=sys.stderr)
+    try:
+        job = admitted_job(args.job or "")
+    except ValueError as exc:
+        print(refusal_line(f"helix-ci admission refused: {exc}"), file=sys.stderr)
         return 1
     try:
-        Admission(args).check(args.instance)
+        Admission(args).check(job)
     except Refused as refusal:
         print(refusal_line(f"helix-ci admission refused: {refusal}"), file=sys.stderr)
         return 1
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        # Unknown state never admits. Exit 1 skips the start; it is not a failure.
+        # Unknown state never admits. Exit 1 fails the admit unit, and with it
+        # the job's start.
         print(refusal_line(f"helix-ci admission refused (could not read host state): {exc}"), file=sys.stderr)
         return 1
     return 0
@@ -550,8 +573,8 @@ def parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="mode", required=True)
 
     a = sub.add_parser("admit")
-    a.add_argument("--instance", required=True,
-                   help="the job instance being admitted (%%i); it does not count against the limit")
+    a.add_argument("--job", required=True,
+                   help="the job being admitted, `<prefix>:<instance>` (the admit unit's %%i); it does not count against the limit")
     a.add_argument("--arbiter", required=True)
     a.add_argument("--workers", type=int, default=1)
     a.add_argument("--mem-available-mib", type=int, default=12800)

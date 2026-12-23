@@ -500,7 +500,8 @@ class Dispatcher(unittest.TestCase):
         # Seen on the first poll, not after the 30 s no-start fallback.
         self.assertEqual(fake.admit_shows, 1)
         self.assertEqual(len(fake.reset), 1)
-        self.assertTrue(fake.reset[0].startswith("helix-ci-admit@"))
+        # One admission per job unit: `<template prefix>:<instance>`.
+        self.assertRegex(fake.reset[0], r"^helix-ci-admit@helix-ci-job-unit-b:[^:@]+\.service$")
 
     def test_admitted_job_never_resets_its_admission(self):
         record, fake = self.run_job()
@@ -647,6 +648,14 @@ class Properties(unittest.TestCase):
         with mock.patch.object(dispatch.subprocess, "run", fake_run):
             dispatch.Systemd("/bin/systemctl", "/run/platform").start(f"helix-ci-job-unit-b@{'a' * 32}.service")
         self.assertEqual(calls, [["/run/platform", "start", "a" * 32, "--template", "helix-ci-job-unit-b@"]])
+
+    def test_admission_wiring_expands_prefix_and_instance(self):
+        rules = {"Requires": {"kind": "includes", "value": ["helix-ci-admit@%p:%i.service"]}}
+        shown = {"Requires": "sysinit.target helix-ci-admit@helix-ci-job-unit-b:ID.service -.mount"}
+        self.assertEqual(dispatch.property_mismatches(shown, rules, "ID", "helix-ci-job-unit-b"), [])
+        # A sibling template's admission, or another instance's, does not count.
+        self.assertTrue(dispatch.property_mismatches(shown, rules, "ID", "helix-ci-job-probe-unit-b"))
+        self.assertTrue(dispatch.property_mismatches(shown, rules, "OTHER", "helix-ci-job-unit-b"))
 
     def test_problem_names(self):
         problems = dispatch.property_mismatches({"MemoryMax": "8"}, {"MemoryMax": {"kind": "eq", "value": "1"}})

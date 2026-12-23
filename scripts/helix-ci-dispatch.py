@@ -131,19 +131,20 @@ def parse_timespan(text):
     return total
 
 
-def instantiate(value, instance):
+def instantiate(value, instance, prefix=""):
+    """Expand %i (instance) and %p (the template's prefix) as systemd would."""
     if isinstance(value, str):
-        return value.replace("%i", instance)
+        return value.replace("%i", instance).replace("%p", prefix)
     if isinstance(value, list):
-        return [instantiate(item, instance) for item in value]
+        return [instantiate(item, instance, prefix) for item in value]
     return value
 
 
-def property_mismatches(shown, expected, instance=""):
+def property_mismatches(shown, expected, instance="", prefix=""):
     """Every expected property that systemd does not report exactly (M5)."""
     problems = []
     for name, rule in sorted(expected.items()):
-        kind, want = rule["kind"], instantiate(rule["value"], instance)
+        kind, want = rule["kind"], instantiate(rule["value"], instance, prefix)
         have = shown.get(name)
         if have is None:
             problems.append(f"{name}: not reported")
@@ -375,7 +376,8 @@ def watch(systemd, unit, files, limit_sec, gaming_path, poll=0.5, clock=time.mon
     # The job's admission unit: a refusal fails it, and the job's start then
     # fails on the dependency, so the job unit itself never activates.
     template = getattr(systemd, "admit_template", None)
-    admit_unit = f"{template}{unit.partition('@')[2]}" if template else None
+    prefix, _, instance = unit.partition("@")
+    admit_unit = f"{template}{prefix}:{instance}" if template else None
     # Whether the main process (the VMM or probe) was ever seen started. A
     # skipped start (a refused admission, or a unit condition such as gaming)
     # leaves Result=success, so this is the only sign of it here. None: not
@@ -448,7 +450,7 @@ def check_properties(systemd, config, kind, recipe, instance):
     unit = f"{template}{instance}.service"
     expected = config["expected"][template]
     shown = systemd.show(unit, sorted(expected))
-    return unit, property_mismatches(shown, expected, instance)
+    return unit, property_mismatches(shown, expected, instance, template.rstrip("@"))
 
 
 def problem_names(problems):

@@ -10,8 +10,9 @@
 #   cannot start unless the scratch image is mounted at /var/lib/helix-ci or
 #   while the owner is gaming;
 # - every job (`helix-ci-job@` and any per-recipe `helix-ci-job-<recipe>@`)
-#   also Requires, and is ordered after, `helix-ci-admit@<instance>`: an
-#   unconfined root oneshot that runs the admission check. It is not an
+#   also Requires, and is ordered after, its own `helix-ci-admit@<prefix>:<instance>`:
+#   an unconfined root oneshot that runs the admission check, with the
+#   platform's conditions cleared (a skipped dependency counts as started). It is not an
 #   ExecCondition of the job: systemd 262 spawns even a `+` ExecCondition
 #   inside the job's mount namespace and confinement chroot, where the helper
 #   does not exist, and treats the spawn failure as a silent skip.
@@ -72,7 +73,7 @@ let
   # kills inside helix-ci.slice under pressure) are the backstop.
   admitTemplate = "helix-ci-admit@";
   admitCommand = lib.concatStringsSep " " [
-    "${tool}/bin/helix-ci-platform admit --instance %i"
+    "${tool}/bin/helix-ci-platform admit --job %i"
     "--arbiter ${config.helix.resources.command}"
     "--workers ${toString workers}"
     "--mem-available-mib 12800"
@@ -90,6 +91,7 @@ let
   # CI units (fetch, dispatch, broker, report) are covered without a list.
   platformDropIn = render ./helix-ci-platform/platform.conf;
   jobDropIn = render ./helix-ci-platform/job.conf;
+  admitDropIn = render ./helix-ci-platform/admit.conf;
   dropIns = {
     # Names start `zz-` so they sort after the launcher's own drop-ins
     # (including NixOS's overrides.conf): systemd applies drop-ins in file-name
@@ -101,6 +103,9 @@ let
     "helix-ci-job@.service.d/zz-helix-ci-b-job.conf" = jobDropIn;
     # Per-recipe templates (`helix-ci-job-<recipe>@`), if the launcher uses them.
     "helix-ci-job-.service.d/zz-helix-ci-b-job.conf" = jobDropIn;
+    # The admission unit: `c-` sorts after the platform file, so its condition
+    # reset clears the platform's conditions for this unit only.
+    "helix-ci-admit@.service.d/zz-helix-ci-c-admit.conf" = admitDropIn;
   };
   dropInPackage = pkgs.runCommand "helix-ci-platform-dropins" { } (
     lib.concatStrings (
@@ -172,7 +177,7 @@ in
       type = lib.types.str;
       readOnly = true;
       default = admitTemplate;
-      description = "The admission unit template every job instance Requires (`<template><instance>.service`).";
+      description = "The admission unit template every job unit Requires (`<template><job prefix>:<instance>.service`).";
     };
     dropIns = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
@@ -275,14 +280,16 @@ in
           };
         };
 
-        # Admission for one job instance: the job unit Requires it and is
+        # Admission for one job unit (instance `<job prefix>:<instance>`): the job unit Requires it and is
         # ordered after it. Root and deliberately unconfined (it reads host
         # state: /proc, cgroups, systemd, the arbiter's lease), so it never
         # shares the job's sandbox. Exit 1 fails this unit, and with it the
-        # job's start. Admitted, it stays active and holds the instance's
+        # job's start. Admitted, it stays active and holds the job's
         # worker slot until the job no longer needs it (StopWhenUnneeded). Its
-        # name starts `helix-ci-`, so the platform drop-in applies: the CI
-        # slice, the gaming and storage conditions, sleep conflict.
+        # name starts `helix-ci-`, so the platform drop-in applies (the CI
+        # slice, the scratch mount dependency, sleep conflict), except its
+        # conditions, which the admit drop-in clears: a skipped admit unit
+        # would count as started and let the job through.
         "${admitTemplate}" = {
           description = "Helix CI: admission for job %i";
           after = [ "helix-resource-arbiter.service" ];

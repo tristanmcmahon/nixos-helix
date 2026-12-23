@@ -157,11 +157,9 @@ assert builtins.all (unit: !(unit.serviceConfig ? ExecCondition)) (
 );
 assert builtins.all
   (text: !(builtins.any (lib.hasPrefix "ExecCondition") (lib.splitString "\n" text)))
-  (
-    lib.mapAttrsToList (_: text: text) (
-      lib.filterAttrs (path: _: lib.hasPrefix "helix-ci-job" path) platform.dropIns
-    )
-  );
+  # Every platform drop-in: `helix-ci-.service.d` reaches the confined
+  # fetch and dispatch units too.
+  (builtins.attrValues platform.dropIns);
 assert builtins.all (name: builtins.match "helix-ci-job(-[a-z0-9-]+)?@" name != null) vmmTemplates;
 assert builtins.all (reachedBy "helix-ci-job-.service.d") vmmTemplates;
 assert builtins.all (reachedBy "helix-ci-.service.d") (builtins.attrNames ciUnits);
@@ -251,11 +249,22 @@ assert lib.hasInfix ''subject.user == "helix-ci"'' enabled.security.polkit.extra
 assert lib.hasInfix ''/^helix-ci-job-[a-z0-9-]+@[0-9a-f]{32}\.service$/''
   enabled.security.polkit.extraConfig;
 assert lib.hasInfix ''(verb == "start" || verb == "stop")'' enabled.security.polkit.extraConfig;
-# The only other grant: reset-failed on an admission unit, nothing more.
-assert lib.hasInfix
-  ''/^helix-ci-admit@[0-9a-f]{32}\.service$/.test(unit) && verb == "reset-failed")''
-  enabled.security.polkit.extraConfig;
-assert builtins.length (lib.splitString "reset-failed" enabled.security.polkit.extraConfig) == 2;
+# The only other grant: reset-failed on one job's admission unit. Structural,
+# not substrings (review of #260): exactly one rule for the helix-ci user,
+# with exactly two grants and three verb tests.
+assert
+  let
+    parts = lib.splitString ''subject.user == "helix-ci"'' enabled.security.polkit.extraConfig;
+    rule = builtins.head (lib.splitString "});" (builtins.elemAt parts 1));
+    count = needle: builtins.length (lib.splitString needle rule) - 1;
+  in
+  builtins.length parts == 2
+  && count "polkit.Result.YES" == 2
+  && count "verb ==" == 3
+  && count ''verb == "start"'' == 1
+  && count ''verb == "stop"'' == 1
+  && count ''verb == "reset-failed"'' == 1
+  && lib.hasInfix ''/^helix-ci-admit@helix-ci-job-[a-z0-9-]+:[0-9a-f]{32}\.service$/'' rule;
 # M5: the run-time check expects exactly the declared values, including the
 # sandbox's shape (system calls, namespaces, binds, hidden paths, ExecStart).
 assert builtins.all (

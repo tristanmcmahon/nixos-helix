@@ -139,6 +139,7 @@ assert
 assert
   builtins.attrNames dropIns == [
     "helix-ci-.service.d/zz-helix-ci-a-platform.conf"
+    "helix-ci-admit@.service.d/zz-helix-ci-c-admit.conf"
     "helix-ci-job-.service.d/zz-helix-ci-b-job.conf"
     "helix-ci-job@.service.d/zz-helix-ci-b-job.conf"
   ];
@@ -165,8 +166,19 @@ assert hasLine platform "SendSIGKILL=yes";
 # systemd spawns that inside the job's confinement chroot, where the helper
 # does not exist, and silently skips the start.
 assert hasLine job "After=helix-resource-arbiter.service";
-assert hasLine job "Requires=helix-ci-admit@%i.service";
-assert hasLine job "After=helix-ci-admit@%i.service";
+# One admission per job unit (prefix and instance), never shared by two
+# templates on one instance.
+assert hasLine job "Requires=helix-ci-admit@%p:%i.service";
+assert hasLine job "After=helix-ci-admit@%p:%i.service";
+# The admit unit is never skipped: its drop-in clears the platform's
+# conditions (a skipped Requires= dependency counts as started), and sorts
+# after the platform drop-in so the reset applies.
+assert hasLine dropIns."helix-ci-admit@.service.d/zz-helix-ci-c-admit.conf" "ConditionPathExists=";
+assert
+  builtins.filter (l: lib.hasPrefix "Condition" l || lib.hasPrefix "Assert" l) (
+    lines dropIns."helix-ci-admit@.service.d/zz-helix-ci-c-admit.conf"
+  ) == [ "ConditionPathExists=" ];
+assert "zz-helix-ci-a-platform.conf" < "zz-helix-ci-c-admit.conf";
 assert !(builtins.any (lib.hasPrefix "ExecCondition") (lines job));
 assert enabled.helix.ci.platform.admitTemplate == "helix-ci-admit@";
 assert
@@ -179,6 +191,17 @@ assert
   && admitUnit.unitConfig.StopWhenUnneeded
   && !(sc ? ExecCondition)
   && !(sc ? RootDirectory)
+  && !(builtins.any (lib.hasPrefix "Condition") (builtins.attrNames admitUnit.unitConfig))
+  && !(builtins.any (lib.hasPrefix "Assert") (builtins.attrNames admitUnit.unitConfig))
+  # Root, so pin what keeps it small: no capabilities, no new privileges, no
+  # network (review of #260).
+  && sc.CapabilityBoundingSet == ""
+  && sc.NoNewPrivileges
+  && sc.PrivateNetwork
+  && sc.IPAddressDeny == "any"
+  && sc.RestrictAddressFamilies == [ "AF_UNIX" ]
+  && !(sc ? User)
+  && !(sc ? AmbientCapabilities)
   # Admission reads its own mountinfo for the scratch mount: nothing may
   # remount /var/lib/helix-ci for it ("strict", ReadOnlyPaths, binds).
   && sc.ProtectSystem == "full"
@@ -190,7 +213,7 @@ assert
   && !(admitUnit.confinement.enable or false)
   &&
     sc.ExecStart == (
-      "${enabled.helix.ci.platform.command} admit --instance %i"
+      "${enabled.helix.ci.platform.command} admit --job %i"
       + " --arbiter ${enabled.helix.resources.command} --workers 1 --mem-available-mib 12800"
       + " --psi-memory-full 1 --psi-cpu-some 40 --scratch-free-gib 2 --root-free-gib 16"
     );

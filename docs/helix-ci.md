@@ -510,7 +510,7 @@ drop-ins, so it applies to whatever units they declare:
 | Drop-in | Applies to | Sets |
 |---|---|---|
 | `helix-ci-.service.d/zz-helix-ci-a-platform.conf` | every `helix-ci-*.service`, template instances included (systemd reads dash-prefix drop-in directories) | `Slice=helix-ci.slice`; `Conflicts=` and `Before=sleep.target`; `RequiresMountsFor=` and `ConditionPathIsMountPoint=/var/lib/helix-ci`; `ConditionPathExists=!/run/helix-resources/gaming`; ordered after recovery; `TimeoutStopSec=5` then SIGKILL |
-| `helix-ci-job@.service.d/zz-helix-ci-b-job.conf` (and `helix-ci-job-.service.d/`, for per-recipe templates) | every job instance | `Requires=` and `After=helix-ci-admit@%i.service` (admission, below); `Slice=helix-ci-job.slice` (the per-job memory ceiling); `MemorySwapMax=0` |
+| `helix-ci-job@.service.d/zz-helix-ci-b-job.conf` (and `helix-ci-job-.service.d/`, for per-recipe templates) | every job instance | `Requires=` and `After=helix-ci-admit@%p:%i.service` (admission, below); `Slice=helix-ci-job.slice` (the per-job memory ceiling); `MemorySwapMax=0` |
 
 The names start `zz-` so they sort after the launcher's own drop-ins, NixOS's
 `overrides.conf` included: systemd applies drop-ins in file-name order across
@@ -546,15 +546,20 @@ inhibitor. Recover cleanly after suspension."
 ### Admission
 
 `helix-ci-platform admit` runs as root before every job start, in its own unit,
-`helix-ci-admit@<instance>.service`: a oneshot that every job unit `Requires=`
-and is ordered after. A refusal (exit 1) fails the admit unit, so the job's
+`helix-ci-admit@<job prefix>:<instance>.service`: a oneshot that every job unit
+`Requires=` and is ordered after. There is one per job unit, so two templates
+on one instance never share an admission. A refusal (exit 1) fails the admit unit, so the job's
 start fails on its dependency and the job unit never activates; the reason is
-in `journalctl -u helix-ci-admit@<instance>`, and the dispatcher reports it at
-once. Admitted, the unit stays active (`RemainAfterExit=`) and holds the
+in `journalctl -u 'helix-ci-admit@<job prefix>:<instance>'`, and the dispatcher
+reports it at once. Admitted, the unit stays active (`RemainAfterExit=`) and holds the
 instance's worker slot until the job no longer needs it (`StopWhenUnneeded=`).
-The admit unit is a `helix-ci-` unit, so the platform drop-in (slice, gaming,
-storage, sleep) applies to it; it is not a `helix-ci-job` unit, so the job
-drop-in does not. It runs as root with no capabilities, no network and no
+The admit unit is a `helix-ci-` unit, so the platform drop-in (slice, the
+scratch mount dependency, sleep) applies to it, but its own drop-in
+(`helix-ci-admit@.service.d/zz-helix-ci-c-admit.conf`) clears the platform's
+conditions: systemd counts a skipped `Requires=` dependency as started, so a
+condition miss on the admit unit would let the job through unadmitted.
+Admission checks gaming and storage itself and refuses. It is not a
+`helix-ci-job` unit, so the job drop-in does not apply. It runs as root with no capabilities, no network and no
 confinement chroot.
 
 Admission is deliberately **not** an `ExecCondition=` of the job unit. On
