@@ -280,6 +280,7 @@ class FakeVMM:
         self.stopped = False
         self.shown = shown or {}
         self.polls = 0
+        self.main_start = "0"
 
     def show(self, unit, props=None):
         if props and "ActiveState" in props:
@@ -287,10 +288,17 @@ class FakeVMM:
             if self.state == "active" and self.polls >= 2 and not self.behaviour.get("hang"):
                 self.state = "failed" if self.result != "success" else "inactive"
             return {"ActiveState": self.state, "Result": self.result, "ExecMainStatus": str(self.status),
-                    "CPUUsageNSec": str(self.behaviour.get("cpu_nsec", 60 * 10**9)), "MemoryPeak": "1000"}  # fmt: skip
+                    "CPUUsageNSec": str(self.behaviour.get("cpu_nsec", 60 * 10**9)), "MemoryPeak": "1000",
+                    "ExecMainStartTimestampMonotonic": self.main_start}  # fmt: skip
         return dict(self.shown)
 
     def start(self, unit):
+        if self.behaviour.get("not_admitted"):
+            # ExecCondition refused: activating, then inactive with
+            # Result=success, and the main process never ran.
+            self.state = "active"
+            return
+        self.main_start = "123456789"
         files = self.files_ref[0]
         nonce, sha, tree = os.pread(files.fds["args"], 200, 0).decode().split()
         markers = self.behaviour.get("serial", [f"HELIX-CI-BOOT {nonce}", f"HELIX-CI-INPUT {nonce} {sha} {tree}"])
@@ -461,6 +469,16 @@ class Dispatcher(unittest.TestCase):
         self.write_facts()
         record, _ = self.run_job()
         self.assertEqual(record["conclusion"], "neutral")
+
+    def test_admission_refusal_is_named(self):
+        record, _ = self.run_job({"not_admitted": True})
+        self.assertEqual(record["conclusion"], "neutral")
+        self.assertIn("not admitted", record["reason"])
+        self.assertIs(record["main_started"], False)
+
+    def test_started_job_is_marked_started(self):
+        record, _ = self.run_job()
+        self.assertIs(record["main_started"], True)
 
     def test_property_mismatch_refuses_without_starting(self):
         record, fake = self.run_job(shown={"MemoryMax": "8589934592", "RuntimeMaxUSec": "5min 30s"})

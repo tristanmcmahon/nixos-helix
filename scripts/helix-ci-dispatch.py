@@ -365,11 +365,21 @@ def watch(systemd, unit, files, limit_sec, gaming_path, poll=0.5, clock=time.mon
     started = clock()
     systemd.start(unit)
     seen = {"cancelled": False, "reset_stopped": False, "boot_at": None, "input_at": None, "deadline_stopped": False}
+    # Whether the main process (the VMM or probe) was ever seen started. An
+    # ExecCondition admission refusal skips the start and still ends with
+    # Result=success, so this is the only sign of it here. None: not reported.
+    main_started = None
     usage = peak = None
     active_seen = False
     while True:
         sleep(poll)
-        state = systemd.show(unit, ["ActiveState", "SubState", "Result", "ExecMainStatus", "CPUUsageNSec", "MemoryPeak"])
+        state = systemd.show(
+            unit,
+            ["ActiveState", "SubState", "Result", "ExecMainStatus", "CPUUsageNSec", "MemoryPeak", "ExecMainStartTimestampMonotonic"],
+        )
+        started_at = state.get("ExecMainStartTimestampMonotonic", "")
+        if started_at.isdigit():
+            main_started = bool(main_started) or started_at != "0"
         if state.get("CPUUsageNSec", "").isdigit():
             usage = int(state["CPUUsageNSec"]) // 1000
         if state.get("MemoryPeak", "").isdigit():
@@ -397,6 +407,7 @@ def watch(systemd, unit, files, limit_sec, gaming_path, poll=0.5, clock=time.mon
                 cpu_usage_usec=usage,
                 memory_peak=peak,
                 seconds=round(clock() - started, 3),
+                main_started=main_started,
             )
             if seen["deadline_stopped"]:
                 seen["unit_result"] = "timeout"
@@ -484,6 +495,7 @@ def run_job(systemd, config, job_id, request, recipes):
                 "reset_stopped": seen.get("reset_stopped"),
                 "unit_result": seen.get("unit_result"),
                 "exit_status": seen.get("exit_status"),
+                "main_started": seen.get("main_started"),
                 "cpu_usage_usec": seen.get("cpu_usage_usec"),
                 "serial": read_at(files.fds["serial.log"], 0, verdict.MAX_SERIAL),
                 "result_head": read_at(files.fds["result.raw"], 0, HEAD_BYTES),
@@ -504,6 +516,7 @@ def run_job(systemd, config, job_id, request, recipes):
         record.update(
             boot_seconds=seen.get("boot_at"), input_seconds=seen.get("input_at"), total_seconds=seen.get("seconds"),
             memory_peak=seen.get("memory_peak"), cpu_usage_usec=seen.get("cpu_usage_usec"),
+            main_started=seen.get("main_started"),
             log_head=verdict.sanitise(head, 4096), log_tail=verdict.sanitise(head + tail if not tail else tail),
         )  # fmt: skip
         return record
@@ -534,7 +547,7 @@ def run_posture(systemd, config, job_id, request):
             "v": 1, "id": job_id, "mode": "posture", "recipe": name, "pass": passed,
             "property_problems": probe_problems + job_problems, "probe_vs_job_differences": differing,
             "problem_properties": problem_names(probe_problems + job_problems),
-            "probe_report": report, "unit_result": seen.get("unit_result"),
+            "probe_report": report, "unit_result": seen.get("unit_result"), "main_started": seen.get("main_started"),
         }  # fmt: skip
     finally:
         files.remove()
@@ -562,6 +575,9 @@ def run_guest_probe(systemd, config, job_id):
         console, _ = head_and_tail(files.fds["console.log"], 64 * 1024)
         checks = {
             "properties": {"ok": not problems, "detail": problems},
+            # False only when systemd reported that the VMM never started:
+            # the admission ExecCondition refused (reason in the unit's journal).
+            "admitted and started": {"ok": seen.get("main_started") is True, "detail": seen.get("main_started")},
             "one boot with this nonce": {"ok": boots == [f"HELIX-CI-BOOT {nonce}"], "detail": len(boots)},
             "guest-root probe passed": {"ok": bool(report and report.get("pass") is True), "detail": report},
             "reset ended the VMM": {
