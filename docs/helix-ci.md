@@ -4,9 +4,10 @@ Helix CI is planned to run routine CI for two of the owner's private
 repositories in disposable Cloud Hypervisor microVMs on Helix, side by side
 with hosted Actions. Every
 VM has no network device, a read-only Nix-built root and a RAM-backed work
-area. This page covers **increment 1**, the guest image and the recipe
-registry (**build only**), **increment 2**, the jailed one-shot launcher
-(`services/helix-ci.nix`), and **increment 3**, the host platform
+area. This page covers **increment 0**, host hardening, which is part of the
+system configuration; **increment 1**, the guest image and the recipe
+registry (**build only**); **increment 2**, the jailed one-shot launcher
+(`services/helix-ci.nix`); and **increment 3**, the host platform
 (`services/helix-ci-platform.nix`). Both units are imported but **disabled by
 default** (`helix.ci.enable` and `helix.ci.platform.enable`): nothing is
 installed or booted until the owner enables them, and every increment 2 run
@@ -15,10 +16,79 @@ is an explicit owner command. Nothing talks to GitHub yet.
 The design and the independent security review are kept outside this
 repository. Increment 1 folds in the review findings listed below.
 
+## Host hardening (increment 0)
+
+`system/virtualisation.nix` narrows the host's virtualisation surface before
+any CI guest exists (owner decision D2; review findings B1 and M2):
+
+- **`kvm_amd nested=0`.** With nested SVM on, a guest that reaches its own
+  ring 0 can set `EFER.SVME` and run `VMRUN`, which the host kernel then
+  emulates; that code has had guest-to-host escapes. Nothing on Helix uses
+  nested virtualisation. The option is read when `kvm_amd` loads, so it takes
+  effect after a reboot.
+- **`/dev/kvm`, `/dev/vhost-net` and `/dev/vhost-vsock` are 0660 `root:kvm`.**
+  The NixOS systemd build makes them 0666, so every local uid could create VMs
+  and vhost workers. A `99-local.rules` rule overrides the mode.
+- **The node modes are set in both places that set them.**
+  - A `99-local.rules` udev rule sorts after systemd's default rule, and the
+    later `MODE=` wins.
+  - systemd's tmpfiles `static-nodes-permissions.conf` sets 0666 with `z`
+    lines. `z` is an adjust item: every file's lines run, in file order, so
+    an earlier 0660 line would simply be overwritten. The file is therefore
+    shadowed by name (`environment.etc."tmpfiles.d/static-nodes-permissions.conf"`).
+    The replacement is upstream's text with only the three lines changed,
+    and the build fails if upstream stops carrying them as expected.
+- **Ordinary virtualisation is kept.** An audit before the change found no
+  process, unit, package or project using the devices.
+  - The owner joins `kvm`, for local VMs. This does not restrict code that
+    runs as the owner.
+  - Nix builds with the daemon's `kvm` system feature (nixos-test VM tests)
+    run in a user namespace that drops supplementary groups (`setgroups` is
+    `deny`). A probe build on Helix showed this. Group membership therefore
+    cannot reach them, and QEMU would silently fall back to TCG. The sandbox
+    keeps the build user's primary group, `nixbld`, so `/dev/kvm` carries the
+    POSIX ACL entry `group:nixbld:rw`. udev sets it, and a tmpfiles `a+` line
+    restores it.
+  - Helix CI job units get `kvm` through `SupplementaryGroups=kvm`.
+  - Every other uid loses access.
+- `tests/invariants/virtualisation.nix` pins:
+  - the module option, and that `kvm_amd` stays out of the initrd;
+  - the three udev rules and the ACL, with no other local rule that could
+    loosen the nodes;
+  - the tmpfiles lines;
+  - that the owner is the only `kvm` member.
+- `tests/kvm-device-policy.nix` (`check.sh --full`) checks the generated
+  configuration, every package and every `environment.etc."tmpfiles.d/*"`
+  file included:
+  - it replays the udev rules;
+  - it runs the **real** `systemd-tmpfiles --root=<scratch> --create` over
+    every line that can touch the three nodes, with owners stripped and the
+    nodes starting at 0666.
+
+  It requires an effective 0660 `root:kvm` and the ACL. It runs in `--full`,
+  not the quick check, because it needs the built udev rules and every
+  tmpfiles package of the system (a large substitution on a fresh machine).
+
+After activation and a reboot, check:
+
+```bash
+./scripts/kvm-access-check.sh   # after a fresh login; no sudo
+```
+
+It checks that `nested` is 0, that the three nodes are `660 root:kvm`, and
+that the session holds `kvm`. It then builds `tests/kvm-access-probe.nix`: a
+sandboxed build that needs the `kvm` feature and must open `/dev/kvm`
+read-write, as a nixos-test VM does. The probe runs only once `/dev/kvm` is
+`660 root:kvm`; on a world-writable node it would pass for the wrong reason.
+
 ## Files
 
 | File | Purpose |
 |---|---|
+| `system/virtualisation.nix` | Host hardening: no nested SVM, KVM and vhost devices 0660 `root:kvm` (increment 0). |
+| `tests/invariants/virtualisation.nix` | Host hardening invariants. |
+| `tests/check-kvm-device-policy.py`, `tests/kvm-device-policy.nix` | Replay of the built udev and tmpfiles rules (`check.sh --full`). |
+| `scripts/kvm-access-check.sh`, `tests/kvm-access-probe.nix` | Post-deployment check, including a sandboxed kvm-feature build that must open `/dev/kvm`. |
 | `ci/guest.nix` | NixOS guest module: no networking, no logins, no setuid wrappers, user `ci`, the supervisor unit. |
 | `ci/image.nix` | Builds the guest. `nix-build ci/image.nix` gives `vmlinux`, `initrd`, `root.erofs`, `cmdline`, `recipes.json`, `ci-uid` and `audit.txt`. |
 | `ci/recipes.nix` | The recipe registry: `suite-a` and `unit-b`, each bound to a repository by numeric id. |
