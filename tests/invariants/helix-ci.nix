@@ -20,7 +20,11 @@ let
         };
       };
   };
-  enabled = enabledSystem.config;
+  # Production enables both (the owner's activation); its own evaluation is
+  # then the one checked, so no second system (and guest image) evaluation
+  # is needed. Should production turn them off, the forced one is used.
+  enabled =
+    if config.helix.ci.enable && config.helix.ci.platform.enable then config else enabledSystem.config;
   ci = enabled.helix.ci.package;
   platform = enabled.helix.ci.platform;
   services = enabled.systemd.services;
@@ -122,9 +126,9 @@ let
       ];
   withoutEnvironment = unit: builtins.removeAttrs unit.serviceConfig [ "Environment" ];
 in
-# Off in production until the owner activates it.
-assert !config.helix.ci.enable;
-assert !(lib.any (lib.hasPrefix "helix-ci-") (builtins.attrNames config.systemd.services));
+# On in production (the owner's activation); the production evaluation is
+# the one checked below.
+assert config.helix.ci.enable && config.helix.ci.platform.enable;
 # Both increments enabled together evaluate, with no failed assertion.
 assert lib.assertMsg (failed == [ ]) (builtins.concatStringsSep "; " failed);
 # One helix-ci.slice and one helix-ci-job.slice, the platform's; the job

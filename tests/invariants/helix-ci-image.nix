@@ -4,7 +4,7 @@
 context:
 let
   inherit (context) lib;
-  image = import ../../ci/image.nix { };
+  image = (import ../../ci/images.nix).job;
   guest = image.config;
   inherit (guest.helix.ciGuest) uid recipes;
   isOid = value: builtins.isString value && builtins.match "[0-9a-f]{40}" value != null;

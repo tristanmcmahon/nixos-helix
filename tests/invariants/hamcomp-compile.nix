@@ -54,12 +54,15 @@ assert !(builtins.hasAttr "hamcomp-compile" config.systemd.timers);
 assert config.helix.resources.enable && config.helix.hamcomp.workspace.enable;
 assert config.helix.hamcomp.compile.commandAvailable;
 assert refused config == [ ];
-assert lib.hasSuffix " --compile"
+# The arbiter stops compiles on gaming; with the Helix CI platform on, the
+# CI slice is preempted too (--preempt-slice follows --compile).
+assert lib.hasInfix " --compile"
   config.systemd.services.helix-resource-arbiter.serviceConfig.ExecStart;
 # Only under the gaming arbiter: a root admission check and the inhibitor path
 # gate every start; enabling without the arbiter does not evaluate.
-assert lib.hasPrefix "+" unit.ExecCondition;
-assert lib.hasSuffix "/bin/helix-resources admit" unit.ExecCondition;
+# The Helix CI platform, when on, appends its compile gate after this one.
+assert lib.hasPrefix "+" (builtins.head (lib.toList unit.ExecCondition));
+assert lib.hasSuffix "/bin/helix-resources admit" (builtins.head (lib.toList unit.ExecCondition));
 assert service.unitConfig.ConditionPathExists == "!/run/helix-resources/gaming";
 # Fail closed: each missing prerequisite alone makes evaluation refuse, and with
 # all of them present nothing in this module refuses (so the checks are not vacuous).
@@ -79,7 +82,7 @@ assert
   == lib.hasInfix ''"compile-pending"'' (builtins.readFile ../../vendor/hamcomp/hamcomp/cli.py);
 # Strict pause: with the unit enabled the arbiter stops it when a game starts;
 # disabled, the arbiter leaves it alone and nothing is installed.
-assert lib.hasSuffix " --compile"
+assert lib.hasInfix " --compile"
   enabled.systemd.services.helix-resource-arbiter.serviceConfig.ExecStart;
 assert
   !(lib.hasInfix "--compile" disabled.systemd.services.helix-resource-arbiter.serviceConfig.ExecStart);
