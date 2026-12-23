@@ -295,6 +295,32 @@ class PollTest(unittest.TestCase):
         self.assertEqual((api.calls, api.not_modified), (2, 1))
 
 
+    def test_cached_bodies_keep_only_what_eligibility_reads_and_stay_small(self):
+        # review of #265: state.json cached whole PR objects (10-25 KB each) and would exceed LimitFSIZE=1M at 40-100 open PRs
+        def fat(n):
+            p = pull(n, sha="%040x" % n)
+            p.update(body="x" * 20000, title="t" * 300, labels=[{"name": "l"}] * 20, _links={"self": {"href": "h" * 200}})
+            p["head"]["repo"].update(description="d" * 2000, owner={"login": "o", "id": AUTHOR, "avatar_url": "a" * 200})
+            return p
+        pulls = [fat(n) for n in range(1, 101)]
+        replies = iter([pulls, None])
+
+        def opener(request, timeout):
+            body = next(replies)
+            if body is None:
+                raise urllib.error.HTTPError(request.full_url, 304, "Not Modified", {}, None)
+            return Response(body, {"ETag": 'W/"p"'})
+        api = github.Api(lambda: "t", opener=opener)
+        fresh = api.get("/pulls")
+        cached = api.get("/pulls")
+        self.assertEqual(fresh, cached)                                    # fresh and cached replies are the same reduced objects
+        size = len(json.dumps({"etags": api.etags}))
+        self.assertLess(size, 100 * 1024, size)                            # 100 PRs: well under the poller's 1 MiB file limit
+        want = {github.eligible_pull(p, REPO, "main", {AUTHOR}) for p in pulls}
+        self.assertEqual({github.eligible_pull(p, REPO, "main", {AUTHOR}) for p in cached}, want)   # eligibility unchanged
+        self.assertNotIn("body", cached[0])
+
+
 # ----------------------------------------------------------------- download
 
 

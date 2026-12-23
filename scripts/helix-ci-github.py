@@ -67,8 +67,23 @@ class Ineligible(Exception):
 # ------------------------------------------------------------------ the API
 
 
+# The only fields the eligibility rules read (check_repository, eligible_pull, eligible_heads). Every reply is reduced to them, both
+# when it is returned and when it is cached for its ETag. state.json then stays a few hundred bytes per pull request instead of
+# whole GitHub objects (10-25 KB each), which would exceed the poller's LimitFSIZE=1M at about 40-100 open PRs (review of #265).
+KEEP = frozenset({"id", "full_name", "private", "default_branch", "sha", "number", "state", "ref", "head", "base", "repo", "user"})
+
+
+def slim(value):
+    """``value`` with every dict reduced to the KEEP keys, recursively."""
+    if isinstance(value, dict):
+        return {k: slim(v) for k, v in value.items() if k in KEEP}
+    if isinstance(value, list):
+        return [slim(v) for v in value]
+    return value
+
+
 class Api:
-    """GET with ETags; a 304 returns the cached body. Bounded responses."""
+    """GET with ETags; a 304 returns the cached body. Bounded responses, reduced to the fields the rules read (``slim``)."""
 
     def __init__(self, token_source, etags=None, opener=None):
         self.token_source = token_source
@@ -89,7 +104,7 @@ class Api:
         self.calls += 1
         try:
             with self.opener(urllib.request.Request(API + path, headers=headers), timeout=20) as response:
-                body = json.loads(response.read(MAX_RESPONSE))
+                body = slim(json.loads(response.read(MAX_RESPONSE)))
                 etag = response.headers.get("ETag")
         except urllib.error.HTTPError as error:
             error.close()

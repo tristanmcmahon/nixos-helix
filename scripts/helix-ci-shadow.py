@@ -114,10 +114,10 @@ def make_dirs(config, chown=os.chown):
         os.mkdir(root, 0o755)
     except FileExistsError:
         pass
-    info = os.lstat(root)
-    if not stat.S_ISDIR(info.st_mode):
-        raise SystemExit(f"helix-ci-shadow: {root} is not a directory")
-    fd = open_dir(root)
+    try:
+        fd = open_dir(root)        # O_DIRECTORY | O_NOFOLLOW: refuses a symlink or a non-directory itself, with no lstat race
+    except OSError as exc:
+        raise SystemExit(f"helix-ci-shadow: {root} is not a directory: {exc.strerror}") from None
     try:
         os.fchown(fd, 0, 0)
         os.fchmod(fd, 0o755)
@@ -165,8 +165,8 @@ def tick(config, recipes, run=subprocess.run, clock=time.time):
             os.mkdir(name, 0o755, dir_fd=shadow_fd)
         except FileExistsError:
             pass
-    done_fd = os.open("done", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=shadow_fd)
-    attempts_fd = os.open("attempts", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=shadow_fd)
+    done_fd = os.open("done", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=shadow_fd)
+    attempts_fd = os.open("attempts", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=shadow_fd)
     try:
         queue_fd = open_dir(config["queueDir"])
     except OSError:

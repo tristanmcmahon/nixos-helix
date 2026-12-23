@@ -857,6 +857,15 @@ The three network units reach public IPv4 only:
   `helix-ci-*`, so the platform's gaming condition can't skip its
   socket-activated start and fail the socket. The timers are calendar-based,
   so a skipped start never re-fires at once.
+- **Round 2: the poller's state stays small.** Every GitHub reply is reduced
+  to the fields the eligibility rules read before it is returned or cached for
+  its ETag (`KEEP` in `helix-ci-github.py`). `state.json` therefore stays a few
+  hundred bytes per pull request. It used to cache whole objects of 10–25 KB
+  each, which would break the poller's 1 MiB `LimitFSIZE` at about 40–100 open
+  PRs. Fresh and cached replies are the same reduced objects, so eligibility
+  does not depend on whether GitHub answered `304`. The shadow queue's
+  directory descriptors are also opened `O_CLOEXEC`, and `make_dirs` opens the
+  root with `O_DIRECTORY | O_NOFOLLOW` instead of a racy `lstat`.
 
 ### Activation (owner)
 
