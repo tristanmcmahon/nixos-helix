@@ -301,7 +301,15 @@ in
           options = "loop,noatime,nosuid,nodev,noexec";
           requires = [ "helix-cistore-image.service" ];
           after = [ "helix-cistore-image.service" ];
+          # No default dependencies: a local mount is otherwise ordered
+          # Before=local-fs.target, and the image service it follows is
+          # After=basic.target, which is after local-fs.target. At boot systemd
+          # broke that cycle by deleting the local-fs.target job. Nothing at
+          # boot needs this mount; it keeps only the shutdown ordering.
+          conflicts = [ "umount.target" ];
+          before = [ "umount.target" ];
           unitConfig = {
+            DefaultDependencies = false;
             RequiresMountsFor = hostMount;
             ConditionPathExists = image;
           };
