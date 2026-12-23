@@ -20,6 +20,7 @@ import tempfile
 import time
 import types
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("platform", ROOT / "scripts/helix-ci-platform.py")
@@ -111,6 +112,12 @@ class AdmissionTest(unittest.TestCase):
         with self.assertRaises(p.Refused) as caught:
             self.host.admission(**overrides).check(overrides.get("unit", "helix-ci-job@a.service"))
         self.assertIn(needle, str(caught.exception))
+
+    def test_refusal_is_notice_under_journald(self):
+        with mock.patch.dict(p.os.environ, {"JOURNAL_STREAM": "8:1"}):
+            self.assertEqual(p.refusal_line("x"), "<5>x")
+        with mock.patch.dict(p.os.environ, {}, clear=True):
+            self.assertEqual(p.refusal_line("x"), "x")
 
     def test_admits_on_a_quiet_host(self):
         self.host.admission().check("helix-ci-job@a.service")

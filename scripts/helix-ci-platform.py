@@ -259,15 +259,21 @@ class Admission:
             raise Refused("nix-daemon is above its MemoryHigh")
 
 
+def refusal_line(text: str) -> str:
+    """The refusal for stderr. Under journald it is tagged <5> (notice) so the
+    job units' LogLevelMax=notice keeps it; plain text on a terminal."""
+    return f"<5>{text}" if os.environ.get("JOURNAL_STREAM") else text
+
+
 def admit(args) -> int:
     try:
         Admission(args).check(args.unit)
     except Refused as refusal:
-        print(f"helix-ci admission refused: {refusal}", file=sys.stderr)
+        print(refusal_line(f"helix-ci admission refused: {refusal}"), file=sys.stderr)
         return 1
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         # Unknown state never admits. Exit 1 skips the start; it is not a failure.
-        print(f"helix-ci admission refused (could not read host state): {exc}", file=sys.stderr)
+        print(refusal_line(f"helix-ci admission refused (could not read host state): {exc}"), file=sys.stderr)
         return 1
     return 0
 
