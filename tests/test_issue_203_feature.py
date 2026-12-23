@@ -1,4 +1,19 @@
-"""Offline safety tests for named Planes (Prime, Gaze, Games) in the KWin
+"""CONTRACT ACCOUNTING (nixos-helix#254, GridPlayer 0.7.0)
+R1: NOT MET | packages/gridplayer.nix is outside the allowed files; still 0.5.4
+R2: NOT MET | profiles/workstation/media.nix is outside the allowed files and needs no change; unchanged state only guarded in tests/test_issue_254_feature.py:MediaProfileUnchanged
+R3: NOT MET | docs/custom-packages.md and docs/media.md are outside the allowed files
+R4: NOT MET | scripts/checks/applications.sh (expects a VLC lib path in the wrapper) and docs/hardware-validation.md are outside the allowed files
+R5: NOT MET | upstream tag inspection needs network and the derivation file; neither is available
+R6: NOT MET | no 0.7.0 derivation or build possible here; tests/test_issue_254_feature.py:GridPlayerPin.test_upgraded_derivation_contract is skipped until the pin moves
+R7: NOT MET | cannot run checks; rollback pin guarded by tests/test_issue_254_feature.py:GridPlayerPin.test_rollback_pin_intact_until_upgrade
+R8: NOT MET | needs attended KWin/Wayland, NAS and PipeWire hardware; no storage access performed
+R9: NOT MET | needs attended NVIDIA hardware measurement
+R10: MET | tests/test_issue_254_feature.py:MediaProfileUnchanged | test_players_still_declared, test_no_mime_defaults_or_services (static text check only; nothing outside tests changed)
+R11: NOT MET | no candidate exists to present; physical qualification is separate
+R12: NOT MET | the suggested scope files are outside the allowed files
+R13: MET | tests/test_issue_254_feature.py | no deployment, merge, release or authority change made
+
+Offline safety tests for named Planes (Prime, Gaze, Games) in the KWin
 recall controller (nixos-helix#203).
 
 Ported from #216's tests onto the #208 controller that Helix runs: the same
