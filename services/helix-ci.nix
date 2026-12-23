@@ -350,7 +350,18 @@ let
 
   # The values the dispatcher requires `systemctl show` to report (M5). "%i"
   # in a value is the instance being checked.
+  # The platform's admission unit for this instance: the job requires it and
+  # is ordered after it, so no job starts unadmitted (M5 checks the wiring).
+  admitUnit = "${platform.admitTemplate}%i.service";
   expectedFor = name: image: runtimeSec: {
+    Requires = {
+      kind = "includes";
+      value = [ admitUnit ];
+    };
+    After = {
+      kind = "includes";
+      value = [ admitUnit ];
+    };
     MemoryMax = {
       kind = "eq";
       value = toString memoryMax;
@@ -567,6 +578,7 @@ let
       recipes = recipesJson;
       systemctl = "${config.systemd.package}/bin/systemctl";
       platform = platform.command;
+      inherit (platform) admitTemplate;
       gamingPath = "/run/helix-resources/gaming";
       inherit bootMarginSec expected;
       units = {

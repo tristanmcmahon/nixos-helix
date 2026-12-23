@@ -10,7 +10,11 @@
 #   cannot start unless the scratch image is mounted at /var/lib/helix-ci or
 #   while the owner is gaming;
 # - every job (`helix-ci-job@` and any per-recipe `helix-ci-job-<recipe>@`)
-#   also passes a root admission check before it starts.
+#   also Requires, and is ordered after, `helix-ci-admit@<instance>`: an
+#   unconfined root oneshot that runs the admission check. It is not an
+#   ExecCondition of the job: systemd 262 spawns even a `+` ExecCondition
+#   inside the job's mount namespace and confinement chroot, where the helper
+#   does not exist, and treats the spawn failure as a silent skip.
 #
 # Owner decision D3 (2026-12-23): one worker, 4 cores, 4 GiB, idle priority,
 # external resource enforcement, unconditional gaming preemption, no sleep
@@ -66,8 +70,9 @@ let
   # its 12 GiB cap from idle, so a job is deferred outright while nix-daemon
   # is above its MemoryHigh, and the cgroup caps plus systemd-oomd (which
   # kills inside helix-ci.slice under pressure) are the backstop.
+  admitTemplate = "helix-ci-admit@";
   admitCommand = lib.concatStringsSep " " [
-    "+${tool}/bin/helix-ci-platform admit --unit %n"
+    "${tool}/bin/helix-ci-platform admit --instance %i"
     "--arbiter ${config.helix.resources.command}"
     "--workers ${toString workers}"
     "--mem-available-mib 12800"
@@ -80,11 +85,7 @@ let
   # The drop-in text lives in services/helix-ci-platform/*.conf, where
   # tests/test-helix-ci-platform.py also renders it for `systemd-analyze verify`
   # (a misspelt directive is otherwise ignored with only a warning).
-  render =
-    file:
-    builtins.replaceStrings [ "@mountPoint@" "@admitCommand@" ] [ mountPoint admitCommand ] (
-      builtins.readFile file
-    );
+  render = file: builtins.replaceStrings [ "@mountPoint@" ] [ mountPoint ] (builtins.readFile file);
   # `helix-ci-.service.d/` is read for every unit named `helix-ci-...`, so later
   # CI units (fetch, dispatch, broker, report) are covered without a list.
   platformDropIn = render ./helix-ci-platform/platform.conf;
@@ -166,6 +167,12 @@ in
       readOnly = true;
       default = "${tool}/bin/helix-ci-platform";
       description = "The platform helper. Jobs are started only with `start INSTANCE` (--job-mode=fail).";
+    };
+    admitTemplate = lib.mkOption {
+      type = lib.types.str;
+      readOnly = true;
+      default = admitTemplate;
+      description = "The admission unit template every job instance Requires (`<template><instance>.service`).";
     };
     dropIns = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
@@ -265,6 +272,44 @@ in
             CPUSchedulingPolicy = "idle";
             Nice = 19;
             IOSchedulingClass = "idle";
+          };
+        };
+
+        # Admission for one job instance: the job unit Requires it and is
+        # ordered after it. Root and deliberately unconfined (it reads host
+        # state: /proc, cgroups, systemd, the arbiter's lease), so it never
+        # shares the job's sandbox. Exit 1 fails this unit, and with it the
+        # job's start. Admitted, it stays active and holds the instance's
+        # worker slot until the job no longer needs it (StopWhenUnneeded). Its
+        # name starts `helix-ci-`, so the platform drop-in applies: the CI
+        # slice, the gaming and storage conditions, sleep conflict.
+        "${admitTemplate}" = {
+          description = "Helix CI: admission for job %i";
+          after = [ "helix-resource-arbiter.service" ];
+          unitConfig.StopWhenUnneeded = true;
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = admitCommand;
+            TimeoutStartSec = 60;
+            # The H2 ceilings every CI unit carries. Root without
+            # capabilities is enough: everything admission reads is owned by
+            # root or world-readable (the image, the arbiter's lease, /proc,
+            # cgroups), and systemctl's queries need none.
+            MemoryMax = "256M";
+            MemorySwapMax = "0";
+            TasksMax = 32;
+            LimitCORE = 0;
+            LimitFSIZE = "1M";
+            CapabilityBoundingSet = "";
+            NoNewPrivileges = true;
+            ProtectSystem = "strict";
+            ProtectHome = true;
+            ProtectProc = "invisible";
+            PrivateTmp = "disconnected";
+            PrivateNetwork = true;
+            IPAddressDeny = "any";
+            RestrictAddressFamilies = [ "AF_UNIX" ];
           };
         };
 

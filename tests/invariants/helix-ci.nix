@@ -145,7 +145,22 @@ assert
     ++ [
       "helix-ci-fetch@"
       "helix-ci-dispatch@"
+      platform.admitTemplate
     ]
+  );
+# No confined CI unit may carry an ExecCondition, from its own config or a
+# drop-in: systemd spawns it inside the confinement chroot, where nothing
+# outside the unit's closure exists, and a spawn failure silently skips the
+# start (the 2026-12-23 activation failure).
+assert builtins.all (unit: !(unit.serviceConfig ? ExecCondition)) (
+  builtins.filter (unit: unit.confinement.enable or false) (builtins.attrValues ciUnits)
+);
+assert builtins.all
+  (text: !(builtins.any (lib.hasPrefix "ExecCondition") (lib.splitString "\n" text)))
+  (
+    lib.mapAttrsToList (_: text: text) (
+      lib.filterAttrs (path: _: lib.hasPrefix "helix-ci-job" path) platform.dropIns
+    )
   );
 assert builtins.all (name: builtins.match "helix-ci-job(-[a-z0-9-]+)?@" name != null) vmmTemplates;
 assert builtins.all (reachedBy "helix-ci-job-.service.d") vmmTemplates;

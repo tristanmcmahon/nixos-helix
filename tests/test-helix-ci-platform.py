@@ -59,7 +59,7 @@ def root_lstat(overrides=None):
 def admit_args(**overrides):
     values = dict(mount=MOUNT, image=IMAGE, arbiter="/bin/false", workers=1, mem_available_mib=12800,
                   psi_memory_full=1.0, psi_cpu_some=40.0, scratch_free_gib=2, root_free_gib=16,
-                  cgroup_root="/nonexistent-cgroup-root", unit="helix-ci-job@a.service")
+                  cgroup_root="/nonexistent-cgroup-root", instance="a")
     values.update(overrides)
     return argparse.Namespace(**values)
 
@@ -110,7 +110,7 @@ class AdmissionTest(unittest.TestCase):
 
     def refused(self, needle, **overrides):
         with self.assertRaises(p.Refused) as caught:
-            self.host.admission(**overrides).check(overrides.get("unit", "helix-ci-job@a.service"))
+            self.host.admission(**overrides).check(overrides.get("instance", "a"))
         self.assertIn(needle, str(caught.exception))
 
     def test_refusal_is_notice_under_journald(self):
@@ -120,7 +120,7 @@ class AdmissionTest(unittest.TestCase):
             self.assertEqual(p.refusal_line("x"), "x")
 
     def test_admits_on_a_quiet_host(self):
-        self.host.admission().check("helix-ci-job@a.service")
+        self.host.admission().check("a")
 
     def test_gaming_refuses_even_if_the_arbiter_disagreed(self):
         self.host.gaming.touch()
@@ -136,7 +136,7 @@ class AdmissionTest(unittest.TestCase):
             self.refused("hamComp compile")
         for state in ("inactive", "failed"):
             self.host.states[p.COMPILE] = state
-            self.host.admission().check("helix-ci-job@a.service")
+            self.host.admission().check("a")
 
     def test_recovery_must_have_run_this_boot(self):
         for state in ("failed", "inactive", "activating"):
@@ -148,7 +148,7 @@ class AdmissionTest(unittest.TestCase):
         self.refused("after the last resume")
         # Inactive is its normal state between resumes.
         self.host.states[p.RESUME] = "inactive"
-        self.host.admission().check("helix-ci-job@a.service")
+        self.host.admission().check("a")
 
     def test_image_path_must_be_root_controlled(self):
         cases = {
@@ -165,10 +165,37 @@ class AdmissionTest(unittest.TestCase):
     def test_one_worker(self):
         self.host.jobs = ["helix-ci-job@a.service", "helix-ci-job-example-recipe@b.service"]
         self.refused("worker limit 1")
-        # The unit being admitted never counts against itself.
-        self.host.jobs = ["helix-ci-job@a.service"]
-        self.host.admission().check("helix-ci-job@a.service")
-        self.refused("worker limit", unit="helix-ci-job@c.service")
+        # The instance being admitted never counts against itself, whether as
+        # its job unit or its own admission unit.
+        self.host.jobs = ["helix-ci-job@a.service", "helix-ci-admit@a.service"]
+        self.host.admission().check("a")
+        self.refused("worker limit", instance="c")
+
+    def test_an_admitted_instance_holds_its_slot(self):
+        # Admitted (the admit unit active) but the job not yet started: the
+        # slot is taken, so a second instance is refused.
+        self.host.jobs = ["helix-ci-admit@b.service"]
+        self.refused("worker limit 1 reached: helix-ci-admit@b.service")
+        # A job and its own admission unit are one worker, not two.
+        self.host.jobs = ["helix-ci-admit@b.service", "helix-ci-job-x@b.service"]
+        self.refused("worker limit 1")
+        self.host.admission(workers=2).check("a")
+
+    def test_admit_refuses_a_malformed_instance(self):
+        for bad in (None, "", "../x", "a b", "-a"):
+            with self.subTest(bad):
+                self.assertEqual(p.admit(admit_args(instance=bad)), 1)
+
+    def test_held_slots_counts_jobs_and_admissions(self):
+        seen = []
+
+        def units(pattern):
+            seen.append(pattern)
+            return {p.JOB_PATTERN: ["helix-ci-job@x.service"], p.ADMIT_PATTERN: ["helix-ci-admit@y.service"]}[pattern]
+
+        with mock.patch.object(p, "running_units", units):
+            self.assertEqual(p.held_slots(), ["helix-ci-job@x.service", "helix-ci-admit@y.service"])
+        self.assertEqual(sorted(seen), sorted([p.JOB_PATTERN, p.ADMIT_PATTERN]))
 
     def test_storage_must_be_the_expected_image(self):
         root_only = GOOD_MOUNTINFO.splitlines()[0] + "\n"
@@ -202,7 +229,7 @@ class AdmissionTest(unittest.TestCase):
         self.host.files["/proc/meminfo"] = "MemAvailable:   13107199 kB\n"
         self.refused("MemAvailable")
         self.host.files["/proc/meminfo"] = "MemAvailable:   13107200 kB\n"
-        self.host.admission().check("helix-ci-job@a.service")
+        self.host.admission().check("a")
 
     def test_pressure(self):
         self.host.files["/proc/pressure/memory"] = PSI_QUIET.replace(
@@ -219,10 +246,10 @@ class AdmissionTest(unittest.TestCase):
         (daemon / "memory.current").write_text("10737418240\n")
         self.refused("nix-daemon")
         (daemon / "memory.current").write_text("351686656\n")
-        self.host.admission().check("helix-ci-job@a.service")
+        self.host.admission().check("a")
         (daemon / "memory.high").write_text("max\n")
         (daemon / "memory.current").write_text("20000000000\n")
-        self.host.admission().check("helix-ci-job@a.service")
+        self.host.admission().check("a")
 
     def test_unreadable_state_never_admits(self):
         args = admit_args()
@@ -513,16 +540,16 @@ class DropInTest(unittest.TestCase):
         self.units = Path(temp.name) / "units"
         self.units.mkdir()
         self.true = shutil.which("true")
-        render = {"@mountPoint@": MOUNT, "@admitCommand@": f"+{self.true} admit --unit %n"}
+        render = {"@mountPoint@": MOUNT}
         for name, target, file in DROP_INS:
             text = (ROOT / "services/helix-ci-platform" / name).read_text()
             for key, value in render.items():
                 text = text.replace(key, value)
-            self.assertNotIn("@", text.replace("helix-ci-job@", "").replace("%n", ""))
+            self.assertNotRegex(text, r"@[A-Za-z]+@", "an unrendered placeholder")
             (self.units / target).mkdir(exist_ok=True)
             (self.units / target / file).write_text(text)
         for unit in ("helix-ci-job@.service", "helix-ci-job-example-recipe@.service",
-                     "helix-ci-fetch.service", "helix-cistore-recover.service"):
+                     "helix-ci-fetch.service", "helix-cistore-recover.service", "helix-ci-admit@.service"):
             (self.units / unit).write_text(f"[Service]\nType=oneshot\nExecStart={self.true}\n")
         for unit in ("helix-ci.slice", "helix-ci-job.slice", "helix-resource-arbiter.service",
                      "helix-cistore-resume.service"):
@@ -556,6 +583,9 @@ class DropInTest(unittest.TestCase):
         self.assertEqual(keys("helix-ci-job@x.service"), {"ProbeAll", "ProbeJob"})
         self.assertEqual(keys("helix-ci-job-example-recipe@x.service"), {"ProbeAll", "ProbeRecipe"})
         self.assertEqual(keys("helix-ci-fetch.service"), {"ProbeAll"})
+        # The admission unit gets the platform's gates but never the job
+        # drop-in (which would make it require itself).
+        self.assertEqual(keys("helix-ci-admit@x.service"), {"ProbeAll"})
         # Recovery is deliberately outside the prefix: it must run when CI cannot.
         self.assertEqual(keys("helix-cistore-recover.service"), set())
 
