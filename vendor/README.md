@@ -9,6 +9,11 @@ forks: application changes belong upstream, and Helix must not add policy here.
 upstream repository, the commit, and the copied paths. Files are copied
 byte-for-byte; nothing in this directory is edited by hand.
 
+This repository is public. A snapshot copies only what Helix builds or
+evaluates; a private repository's test suite and fixtures stay upstream and
+run only in that repository. `vendor-sync.sh` replaces listed paths but
+does not delete paths dropped from `paths`; remove those with `git rm`.
+
 To update a snapshot after the change has merged upstream:
 
 ```bash

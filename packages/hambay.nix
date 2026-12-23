@@ -37,13 +37,26 @@ python3Packages.buildPythonApplication {
     install -Dm644 hambay/data/hambay.svg $out/share/icons/hicolor/scalable/apps/hambay.svg
   '';
 
-  # Run hamBay's own suite against the Helix package set, which pins a
-  # different PySide6 from hamBay's flake.
+  # hamBay's unit suite is not vendored: this repository is public and the
+  # suite is not, so it runs only in hamBay's own repository, against
+  # hamBay's flake. The build proves that every installed module, the Qt
+  # window included, imports against the Helix package set, which pins a
+  # different PySide6.
   doCheck = true;
   checkPhase = ''
     runHook preCheck
     export QT_QPA_PLATFORM=offscreen HOME=$TMPDIR
-    python -m unittest discover -s tests -t .
+    cd "$TMPDIR"
+    python - <<'EOF'
+    import importlib, pkgutil
+    import hambay
+    names = [m.name for m in pkgutil.walk_packages(hambay.__path__, "hambay.")]
+    assert "hambay.app.main" in names and "hambay.ceremony" in names, names
+    for name in names:
+        if name != "hambay.__main__":
+            importlib.import_module(name)
+    print(f"imported {len(names) - 1} hambay modules")
+    EOF
     runHook postCheck
   '';
 

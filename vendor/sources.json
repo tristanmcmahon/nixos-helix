@@ -41,9 +41,7 @@
     "commit": "2f2de5d93b0d1178d42b0e889b47f441644c6444",
     "paths": [
       "pyproject.toml",
-      "README.md",
-      "hambay",
-      "tests"
+      "hambay"
     ]
   },
   "hamyak": {
