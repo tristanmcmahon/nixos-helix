@@ -281,8 +281,18 @@ class FakeVMM:
         self.shown = shown or {}
         self.polls = 0
         self.main_start = "0"
+        self.admit_template = "helix-ci-admit@"
+        self.admit_state = "inactive"
+        self.admit_shows = 0
+        self.reset = []
+
+    def reset_failed(self, unit):
+        self.reset.append(unit)
 
     def show(self, unit, props=None):
+        if unit.startswith(self.admit_template):
+            self.admit_shows += 1
+            return {"ActiveState": self.admit_state, "Result": "exit-code" if self.admit_state == "failed" else "success"}
         if props and "ActiveState" in props:
             self.polls += 1
             if self.state == "active" and self.polls >= 2 and not self.behaviour.get("hang"):
@@ -293,9 +303,14 @@ class FakeVMM:
         return dict(self.shown)
 
     def start(self, unit):
+        if self.behaviour.get("admission_refused"):
+            # helix-ci-admit@ failed: the job's start fails on the dependency,
+            # so the job unit never activates.
+            self.admit_state = "failed"
+            return
         if self.behaviour.get("not_admitted"):
-            # ExecCondition refused: activating, then inactive with
-            # Result=success, and the main process never ran.
+            # A unit condition skipped the start: activating, then inactive
+            # with Result=success, and the main process never ran.
             self.state = "active"
             return
         self.main_start = "123456789"
@@ -470,11 +485,28 @@ class Dispatcher(unittest.TestCase):
         record, _ = self.run_job()
         self.assertEqual(record["conclusion"], "neutral")
 
-    def test_admission_refusal_is_named(self):
+    def test_skipped_start_is_named(self):
         record, _ = self.run_job({"not_admitted": True})
         self.assertEqual(record["conclusion"], "neutral")
         self.assertIn("not admitted", record["reason"])
         self.assertIs(record["main_started"], False)
+        self.assertIs(record["admission_refused"], False)
+
+    def test_admission_refusal_is_named_promptly(self):
+        record, fake = self.run_job({"admission_refused": True})
+        self.assertEqual(record["conclusion"], "neutral")
+        self.assertIn("helix-ci-admit refused", record["reason"])
+        self.assertIs(record["admission_refused"], True)
+        # Seen on the first poll, not after the 30 s no-start fallback.
+        self.assertEqual(fake.admit_shows, 1)
+        self.assertEqual(len(fake.reset), 1)
+        # One admission per job unit: `<template prefix>:<instance>`.
+        self.assertRegex(fake.reset[0], r"^helix-ci-admit@helix-ci-job-unit-b:[^:@]+\.service$")
+
+    def test_admitted_job_never_resets_its_admission(self):
+        record, fake = self.run_job()
+        self.assertEqual(fake.reset, [])
+        self.assertIs(record["admission_refused"], False)
 
     def test_started_job_is_marked_started(self):
         record, _ = self.run_job()
@@ -616,6 +648,14 @@ class Properties(unittest.TestCase):
         with mock.patch.object(dispatch.subprocess, "run", fake_run):
             dispatch.Systemd("/bin/systemctl", "/run/platform").start(f"helix-ci-job-unit-b@{'a' * 32}.service")
         self.assertEqual(calls, [["/run/platform", "start", "a" * 32, "--template", "helix-ci-job-unit-b@"]])
+
+    def test_admission_wiring_expands_prefix_and_instance(self):
+        rules = {"Requires": {"kind": "includes", "value": ["helix-ci-admit@%p:%i.service"]}}
+        shown = {"Requires": "sysinit.target helix-ci-admit@helix-ci-job-unit-b:ID.service -.mount"}
+        self.assertEqual(dispatch.property_mismatches(shown, rules, "ID", "helix-ci-job-unit-b"), [])
+        # A sibling template's admission, or another instance's, does not count.
+        self.assertTrue(dispatch.property_mismatches(shown, rules, "ID", "helix-ci-job-probe-unit-b"))
+        self.assertTrue(dispatch.property_mismatches(shown, rules, "OTHER", "helix-ci-job-unit-b"))
 
     def test_problem_names(self):
         problems = dispatch.property_mismatches({"MemoryMax": "8"}, {"MemoryMax": {"kind": "eq", "value": "1"}})

@@ -510,7 +510,7 @@ drop-ins, so it applies to whatever units they declare:
 | Drop-in | Applies to | Sets |
 |---|---|---|
 | `helix-ci-.service.d/zz-helix-ci-a-platform.conf` | every `helix-ci-*.service`, template instances included (systemd reads dash-prefix drop-in directories) | `Slice=helix-ci.slice`; `Conflicts=` and `Before=sleep.target`; `RequiresMountsFor=` and `ConditionPathIsMountPoint=/var/lib/helix-ci`; `ConditionPathExists=!/run/helix-resources/gaming`; ordered after recovery; `TimeoutStopSec=5` then SIGKILL |
-| `helix-ci-job@.service.d/zz-helix-ci-b-job.conf` (and `helix-ci-job-.service.d/`, for per-recipe templates) | every job instance | `ExecCondition=+helix-ci-platform admit --unit %n ...`; `Slice=helix-ci-job.slice` (the per-job memory ceiling); `MemorySwapMax=0` |
+| `helix-ci-job@.service.d/zz-helix-ci-b-job.conf` (and `helix-ci-job-.service.d/`, for per-recipe templates) | every job instance | `Requires=` and `After=helix-ci-admit@%p:%i.service` (admission, below); `Slice=helix-ci-job.slice` (the per-job memory ceiling); `MemorySwapMax=0` |
 
 The names start `zz-` so they sort after the launcher's own drop-ins, NixOS's
 `overrides.conf` included: systemd applies drop-ins in file-name order across
@@ -536,7 +536,7 @@ inhibitor. Recover cleanly after suspension."
 
 | Policy | Where it is enforced |
 |---|---|
-| One worker | `admit` refuses while another job instance runs, starts or stops. |
+| One worker | `admit` refuses while another job instance runs, starts or stops, or holds an admission (its `helix-ci-admit@` unit admitting or admitted). |
 | 4 cores, idle priority | `helix-ci.slice`: `AllowedCPUs=4-7,12-15` (four cores and their SMT siblings), `CPUQuota=400%`, `CPUWeight=idle`. The job unit adds its own idle scheduling. |
 | 4 GiB, external enforcement | Each job runs in `helix-ci-job.slice`, a child of `helix-ci.slice` with `MemoryMax=4608M` per worker (a 4 GiB guest plus VMM overhead) and `MemorySwapMax=0`. It is a ceiling, not a value: a unit cannot exceed its parent cgroup, and the platform sets no unit `MemoryMax`, so a stricter value from the launcher still applies (the smaller wins). `helix-ci.slice` is the outer ceiling for everything CI runs: `MemoryMax=7G`, `MemorySwapMax=0`, `TasksMax=512`, `ManagedOOMMemoryPressure=kill`. The per-unit ceilings sum to 6.375 GiB (job 4.5 GiB; planned host units broker 128M, dispatch 512M, fetch 1G, report 256M), leaving 0.625 GiB of slack. |
 | Unconditional gaming preemption | The arbiter stops `helix-ci.slice` (below), and no CI unit starts while the gaming inhibitor exists. |
@@ -545,15 +545,41 @@ inhibitor. Recover cleanly after suspension."
 
 ### Admission
 
-`helix-ci-platform admit` runs as root before every job start. Exit 1 skips the
-start without failing the unit. It admits only if all of these hold, and any
-state it cannot read refuses:
+`helix-ci-platform admit` runs as root before every job start, in its own unit,
+`helix-ci-admit@<job prefix>:<instance>.service`: a oneshot that every job unit
+`Requires=` and is ordered after. There is one per job unit, so two templates
+on one instance never share an admission. A refusal (exit 1) fails the admit unit, so the job's
+start fails on its dependency and the job unit never activates; the reason is
+in `journalctl -u 'helix-ci-admit@<job prefix>:<instance>'`, and the dispatcher
+reports it at once. Admitted, the unit stays active (`RemainAfterExit=`) and holds the
+instance's worker slot until the job no longer needs it (`StopWhenUnneeded=`).
+The admit unit is a `helix-ci-` unit, so the platform drop-in (slice, the
+scratch mount dependency, sleep) applies to it, but its own drop-in
+(`helix-ci-admit@.service.d/zz-helix-ci-c-admit.conf`) clears the platform's
+conditions: systemd counts a skipped `Requires=` dependency as started, so a
+condition miss on the admit unit would let the job through unadmitted.
+Admission checks gaming and storage itself and refuses. It is not a
+`helix-ci-job` unit, so the job drop-in does not apply. It runs as root with no capabilities, no network and no
+confinement chroot.
+
+Admission is deliberately **not** an `ExecCondition=` of the job unit. On
+systemd 262 even a `+` (full-privilege) `ExecCondition=` is spawned inside the
+unit's mount namespace and confinement chroot, which holds only the VMM's
+closure; the helper is not there, and systemd treats the spawn failure as a
+condition miss: the start is skipped with `Result=success`, and the job's
+`LogLevelMax=notice` hides the reason. That silently refused every job at
+activation on 2026-12-23. An invariant (`tests/invariants/helix-ci.nix`) now
+forbids `ExecCondition=` on any confined CI unit or job drop-in, and the
+dispatcher's M5 check verifies each job's `Requires=`/`After=` on its admit
+unit before every start.
+
+It admits only if all of these hold, and any state it cannot read refuses:
 
 - no gaming inhibitor, and `helix-resources admit` succeeds (arbiter active and
   idle, game lease free);
 - `hamcomp-compile.service` is not running. The reverse also holds: with the
   platform enabled, `hamcomp-compile` gains a second `ExecCondition`
-  (`compile-gate`) that defers it while a CI job runs;
+  (`compile-gate`) that defers it while a CI job runs or holds an admission;
 - `helix-cistore-recover.service` is active: recovery has run this boot. If
   the image was unavailable at boot, jobs stay refused until
   `systemctl start helix-cistore-recover` or the next boot;

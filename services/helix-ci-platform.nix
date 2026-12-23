@@ -10,7 +10,12 @@
 #   cannot start unless the scratch image is mounted at /var/lib/helix-ci or
 #   while the owner is gaming;
 # - every job (`helix-ci-job@` and any per-recipe `helix-ci-job-<recipe>@`)
-#   also passes a root admission check before it starts.
+#   also Requires, and is ordered after, its own `helix-ci-admit@<prefix>:<instance>`:
+#   an unconfined root oneshot that runs the admission check, with the
+#   platform's conditions cleared (a skipped dependency counts as started). It is not an
+#   ExecCondition of the job: systemd 262 spawns even a `+` ExecCondition
+#   inside the job's mount namespace and confinement chroot, where the helper
+#   does not exist, and treats the spawn failure as a silent skip.
 #
 # Owner decision D3 (2026-12-23): one worker, 4 cores, 4 GiB, idle priority,
 # external resource enforcement, unconditional gaming preemption, no sleep
@@ -66,8 +71,9 @@ let
   # its 12 GiB cap from idle, so a job is deferred outright while nix-daemon
   # is above its MemoryHigh, and the cgroup caps plus systemd-oomd (which
   # kills inside helix-ci.slice under pressure) are the backstop.
+  admitTemplate = "helix-ci-admit@";
   admitCommand = lib.concatStringsSep " " [
-    "+${tool}/bin/helix-ci-platform admit --unit %n"
+    "${tool}/bin/helix-ci-platform admit --job %i"
     "--arbiter ${config.helix.resources.command}"
     "--workers ${toString workers}"
     "--mem-available-mib 12800"
@@ -80,15 +86,12 @@ let
   # The drop-in text lives in services/helix-ci-platform/*.conf, where
   # tests/test-helix-ci-platform.py also renders it for `systemd-analyze verify`
   # (a misspelt directive is otherwise ignored with only a warning).
-  render =
-    file:
-    builtins.replaceStrings [ "@mountPoint@" "@admitCommand@" ] [ mountPoint admitCommand ] (
-      builtins.readFile file
-    );
+  render = file: builtins.replaceStrings [ "@mountPoint@" ] [ mountPoint ] (builtins.readFile file);
   # `helix-ci-.service.d/` is read for every unit named `helix-ci-...`, so later
   # CI units (fetch, dispatch, broker, report) are covered without a list.
   platformDropIn = render ./helix-ci-platform/platform.conf;
   jobDropIn = render ./helix-ci-platform/job.conf;
+  admitDropIn = render ./helix-ci-platform/admit.conf;
   dropIns = {
     # Names start `zz-` so they sort after the launcher's own drop-ins
     # (including NixOS's overrides.conf): systemd applies drop-ins in file-name
@@ -100,6 +103,9 @@ let
     "helix-ci-job@.service.d/zz-helix-ci-b-job.conf" = jobDropIn;
     # Per-recipe templates (`helix-ci-job-<recipe>@`), if the launcher uses them.
     "helix-ci-job-.service.d/zz-helix-ci-b-job.conf" = jobDropIn;
+    # The admission unit: `c-` sorts after the platform file, so its condition
+    # reset clears the platform's conditions for this unit only.
+    "helix-ci-admit@.service.d/zz-helix-ci-c-admit.conf" = admitDropIn;
   };
   dropInPackage = pkgs.runCommand "helix-ci-platform-dropins" { } (
     lib.concatStrings (
@@ -166,6 +172,12 @@ in
       readOnly = true;
       default = "${tool}/bin/helix-ci-platform";
       description = "The platform helper. Jobs are started only with `start INSTANCE` (--job-mode=fail).";
+    };
+    admitTemplate = lib.mkOption {
+      type = lib.types.str;
+      readOnly = true;
+      default = admitTemplate;
+      description = "The admission unit template every job unit Requires (`<template><job prefix>:<instance>.service`).";
     };
     dropIns = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
@@ -265,6 +277,52 @@ in
             CPUSchedulingPolicy = "idle";
             Nice = 19;
             IOSchedulingClass = "idle";
+          };
+        };
+
+        # Admission for one job unit (instance `<job prefix>:<instance>`): the job unit Requires it and is
+        # ordered after it. Root and deliberately unconfined (it reads host
+        # state: /proc, cgroups, systemd, the arbiter's lease), so it never
+        # shares the job's sandbox. Exit 1 fails this unit, and with it the
+        # job's start. Admitted, it stays active and holds the job's
+        # worker slot until the job no longer needs it (StopWhenUnneeded). Its
+        # name starts `helix-ci-`, so the platform drop-in applies (the CI
+        # slice, the scratch mount dependency, sleep conflict), except its
+        # conditions, which the admit drop-in clears: a skipped admit unit
+        # would count as started and let the job through.
+        "${admitTemplate}" = {
+          description = "Helix CI: admission for job %i";
+          after = [ "helix-resource-arbiter.service" ];
+          unitConfig.StopWhenUnneeded = true;
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = admitCommand;
+            TimeoutStartSec = 60;
+            # The H2 ceilings every CI unit carries. Root without
+            # capabilities is enough: everything admission reads is owned by
+            # root or world-readable (the image, the arbiter's lease, /proc,
+            # cgroups), and systemctl's queries need none.
+            MemoryMax = "256M";
+            MemorySwapMax = "0";
+            TasksMax = 32;
+            LimitCORE = 0;
+            LimitFSIZE = "1M";
+            CapabilityBoundingSet = "";
+            NoNewPrivileges = true;
+            # "full", not "strict": admission checks that the scratch image is
+            # mounted read-write by reading this unit's own mountinfo, and
+            # "strict" remounts /var/lib/helix-ci read-only in the unit's
+            # namespace, so it would refuse every job (caught by the hardened
+            # pre-deploy run, 2026-12-23). Nothing here may change how
+            # /var/lib/helix-ci is mounted for this unit.
+            ProtectSystem = "full";
+            ProtectHome = true;
+            ProtectProc = "invisible";
+            PrivateTmp = "disconnected";
+            PrivateNetwork = true;
+            IPAddressDeny = "any";
+            RestrictAddressFamilies = [ "AF_UNIX" ];
           };
         };
 

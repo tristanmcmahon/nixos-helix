@@ -224,8 +224,9 @@ def decide(facts):
       reset_stopped    the dispatcher stopped the job on a second boot
       unit_result      systemd's Result= for the job unit
       exit_status      the VMM's exit status (int or None)
-      main_started     False when systemd reported the VMM never started (the
-                       admission ExecCondition refused); None if unknown
+      admission_refused  the job's helix-ci-admit@ unit failed (admission refused)
+      main_started     False when systemd reported the VMM never started (a
+                       refused admission or a skipped start); None if unknown
       cpu_usage_usec   the job cgroup's CPU use at the end (int or None)
       serial           bytes from the marker port (first MiB)
       result_head      bytes from offset 0 of the result disk
@@ -245,8 +246,10 @@ def decide(facts):
         return "cancelled", "stopped before it finished (preempted or stopped by the operator)"
     if facts.get("reset_stopped"):
         return "neutral", "the guest reset; the VMM was stopped (H7)"
+    if facts.get("admission_refused"):
+        return "neutral", "the job was not admitted: helix-ci-admit refused it (its journal names the reason)"
     if facts.get("main_started") is False:
-        return "neutral", "the job was not admitted: the VMM never started (the unit's journal names the refusal)"
+        return "neutral", "the job was not admitted: the VMM never started (a unit condition, such as gaming, skipped it)"
     ok, reason, _ = parse_markers(facts["serial"], facts["nonce"], facts["sha"], facts["tree"])
     result = facts.get("unit_result")
     if result == "timeout":

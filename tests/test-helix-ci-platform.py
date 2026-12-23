@@ -39,6 +39,7 @@ DROP_INS = (
     ("platform.conf", "helix-ci-.service.d", "zz-helix-ci-a-platform.conf"),
     ("job.conf", "helix-ci-job@.service.d", "zz-helix-ci-b-job.conf"),
     ("job.conf", "helix-ci-job-.service.d", "zz-helix-ci-b-job.conf"),
+    ("admit.conf", "helix-ci-admit@.service.d", "zz-helix-ci-c-admit.conf"),
 )
 PSI_QUIET = ("some avg10=0.00 avg60=0.00 avg300=0.00 total=1\n"
              "full avg10=0.00 avg60=0.00 avg300=0.00 total=1\n")
@@ -59,7 +60,7 @@ def root_lstat(overrides=None):
 def admit_args(**overrides):
     values = dict(mount=MOUNT, image=IMAGE, arbiter="/bin/false", workers=1, mem_available_mib=12800,
                   psi_memory_full=1.0, psi_cpu_some=40.0, scratch_free_gib=2, root_free_gib=16,
-                  cgroup_root="/nonexistent-cgroup-root", unit="helix-ci-job@a.service")
+                  cgroup_root="/nonexistent-cgroup-root", job="helix-ci-job:a")
     values.update(overrides)
     return argparse.Namespace(**values)
 
@@ -165,10 +166,56 @@ class AdmissionTest(unittest.TestCase):
     def test_one_worker(self):
         self.host.jobs = ["helix-ci-job@a.service", "helix-ci-job-example-recipe@b.service"]
         self.refused("worker limit 1")
-        # The unit being admitted never counts against itself.
-        self.host.jobs = ["helix-ci-job@a.service"]
+        # The job being admitted never counts against itself, whether as its
+        # unit or its own admission unit.
+        self.host.jobs = ["helix-ci-job@a.service", "helix-ci-admit@helix-ci-job:a.service"]
         self.host.admission().check("helix-ci-job@a.service")
         self.refused("worker limit", unit="helix-ci-job@c.service")
+
+    def test_a_sibling_template_on_the_same_instance_is_another_worker(self):
+        # Review of #260: two templates on one instance must not share a slot.
+        self.host.jobs = ["helix-ci-job-probe-x@a.service"]
+        self.refused("worker limit 1", unit="helix-ci-job-x@a.service")
+        self.host.jobs = ["helix-ci-admit@helix-ci-job-probe-x:a.service"]
+        self.refused("worker limit 1", unit="helix-ci-job-x@a.service")
+
+    def test_an_admitted_job_holds_its_slot(self):
+        # Admitted (the admit unit active) but the job not yet started: the
+        # slot is taken, so a second job is refused.
+        self.host.jobs = ["helix-ci-admit@helix-ci-job-x:b.service"]
+        self.refused("worker limit 1 reached: helix-ci-admit@helix-ci-job-x:b.service")
+        # A job and its own admission unit are one worker, not two.
+        self.host.jobs = ["helix-ci-admit@helix-ci-job-x:b.service", "helix-ci-job-x@b.service"]
+        self.refused("worker limit 1")
+        self.host.admission(workers=2).check("helix-ci-job@a.service")
+        # An admission unit whose name does not parse still takes a slot.
+        self.host.jobs = ["helix-ci-admit@garbage.service"]
+        self.refused("worker limit 1")
+
+    def test_admitted_job_names(self):
+        self.assertEqual(p.admitted_job("helix-ci-job-suite-a:0123abcd"), "helix-ci-job-suite-a@0123abcd.service")
+        self.assertEqual(p.admitted_job("helix-ci-job:a"), "helix-ci-job@a.service")
+        for bad in ("", "a", "helix-ci-job", "helix-ci-job:", ":a", "helix-ci-admit:a", "helix-ci-job-X:a",
+                    "helix-ci-job:a:b", "helix-ci-job:../x", "other-job:a"):
+            with self.subTest(bad):
+                with self.assertRaises(ValueError):
+                    p.admitted_job(bad)
+
+    def test_admit_refuses_a_malformed_job(self):
+        for bad in (None, "", "../x", "a b", "-a", "helix-ci-job:a b", "helix-ci-job@a"):
+            with self.subTest(bad):
+                self.assertEqual(p.admit(admit_args(job=bad)), 1)
+
+    def test_held_slots_counts_jobs_and_admissions(self):
+        seen = []
+
+        def units(pattern):
+            seen.append(pattern)
+            return {p.JOB_PATTERN: ["helix-ci-job@x.service"], p.ADMIT_PATTERN: ["helix-ci-admit@helix-ci-job:y.service"]}[pattern]
+
+        with mock.patch.object(p, "running_units", units):
+            self.assertEqual(p.held_slots(), ["helix-ci-job@x.service", "helix-ci-admit@helix-ci-job:y.service"])
+        self.assertEqual(sorted(seen), sorted([p.JOB_PATTERN, p.ADMIT_PATTERN]))
 
     def test_storage_must_be_the_expected_image(self):
         root_only = GOOD_MOUNTINFO.splitlines()[0] + "\n"
@@ -513,16 +560,16 @@ class DropInTest(unittest.TestCase):
         self.units = Path(temp.name) / "units"
         self.units.mkdir()
         self.true = shutil.which("true")
-        render = {"@mountPoint@": MOUNT, "@admitCommand@": f"+{self.true} admit --unit %n"}
+        render = {"@mountPoint@": MOUNT}
         for name, target, file in DROP_INS:
             text = (ROOT / "services/helix-ci-platform" / name).read_text()
             for key, value in render.items():
                 text = text.replace(key, value)
-            self.assertNotIn("@", text.replace("helix-ci-job@", "").replace("%n", ""))
+            self.assertNotRegex(text, r"@[A-Za-z]+@", "an unrendered placeholder")
             (self.units / target).mkdir(exist_ok=True)
             (self.units / target / file).write_text(text)
         for unit in ("helix-ci-job@.service", "helix-ci-job-example-recipe@.service",
-                     "helix-ci-fetch.service", "helix-cistore-recover.service"):
+                     "helix-ci-fetch.service", "helix-cistore-recover.service", "helix-ci-admit@.service"):
             (self.units / unit).write_text(f"[Service]\nType=oneshot\nExecStart={self.true}\n")
         for unit in ("helix-ci.slice", "helix-ci-job.slice", "helix-resource-arbiter.service",
                      "helix-cistore-resume.service"):
@@ -556,6 +603,9 @@ class DropInTest(unittest.TestCase):
         self.assertEqual(keys("helix-ci-job@x.service"), {"ProbeAll", "ProbeJob"})
         self.assertEqual(keys("helix-ci-job-example-recipe@x.service"), {"ProbeAll", "ProbeRecipe"})
         self.assertEqual(keys("helix-ci-fetch.service"), {"ProbeAll"})
+        # The admission unit gets the platform's gates but never the job
+        # drop-in (which would make it require itself).
+        self.assertEqual(keys("helix-ci-admit@x.service"), {"ProbeAll"})
         # Recovery is deliberately outside the prefix: it must run when CI cannot.
         self.assertEqual(keys("helix-cistore-recover.service"), set())
 
@@ -623,6 +673,25 @@ class DropInTest(unittest.TestCase):
         evaluated = result.stdout + result.stderr
         self.assertIn(f"ConditionPathIsMountPoint={MOUNT}", evaluated)
         self.assertIn("ConditionPathExists=!/run/helix-resources/gaming", evaluated)
+
+    def test_admit_unit_has_no_conditions(self):
+        # Review of #260: a skipped admit unit counts as started for the job's
+        # Requires=, so it must never be skipped. Real systemd evaluates none
+        # of the platform's conditions for it, and still all of them for a job.
+        env = dict(os.environ, SYSTEMD_UNIT_PATH=f"{self.units}:")
+
+        def conditions(unit):
+            result = subprocess.run([self.analyze, "--user", "condition", f"--unit={unit}"],
+                                    env=env, capture_output=True, text=True, timeout=60)
+            return result.stdout + result.stderr
+
+        admit = conditions("helix-ci-admit@helix-ci-job:x.service")
+        self.assertNotIn("ConditionPath", admit, admit)
+        job = conditions("helix-ci-job@x.service")
+        self.assertIn(f"ConditionPathIsMountPoint={MOUNT}", job)
+        # Control: without the admit drop-in the platform's conditions reach it.
+        (self.units / "helix-ci-admit@.service.d" / "zz-helix-ci-c-admit.conf").unlink()
+        self.assertIn(f"ConditionPathIsMountPoint={MOUNT}", conditions("helix-ci-admit@helix-ci-job:x.service"))
 
     def test_platform_drop_ins_are_applied_last(self):
         # Real systemd: Type=oneshot refuses Restart=always on the merged unit.
