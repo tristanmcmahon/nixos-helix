@@ -371,8 +371,10 @@ class JobFiles:
 ADMIT_WAIT_MAX = 105
 
 
-def watch(systemd, unit, files, limit_sec, gaming_path, poll=0.5, clock=time.monotonic, sleep=time.sleep):
+def watch(systemd, unit, files, limit_sec, gaming_path, poll=0.5, clock=time.monotonic, sleep=None):
     """Start the unit and follow it to the end; return what the host saw."""
+    # Looked up at call time, not bound at import, so a test's patch of time.sleep applies (it did not: 12 s of real waiting per test run).
+    sleep = time.sleep if sleep is None else sleep
     files.verify_binds()
     started = clock()
     systemd.start(unit)

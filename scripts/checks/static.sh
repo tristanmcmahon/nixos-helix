@@ -123,6 +123,7 @@ helix_timing "subphase=static-whitespace seconds=$((SECONDS - static_started))"
 static_started=$SECONDS
 printf 'Checking documentation links and tracked secrets...\n'
 python3 scripts/check-docs.py
+python3 scripts/check-test-coverage.py
 python3 scripts/check-modules.py
 if git ls-files | grep -Eq '(^|/)(id_(rsa|dsa|ecdsa|ed25519)|.*credentials.*|infernalnexus-smb)$'; then
   printf 'A credential or private-key-shaped file is tracked.\n' >&2
@@ -171,8 +172,10 @@ command -v node >/dev/null
 node scripts/test-named-planes.cjs >/dev/null
 node scripts/test-ghostty-identity.cjs >/dev/null
 node scripts/test-activity-lamps.cjs >/dev/null
-python3 tests/test_issue_203_feature.py
-python3 -m unittest tests/test_issue_219_feature.py tests/test_issue_220_feature.py
+# Every factory feature test runs, so a new one needs no edit here (scripts/check-test-coverage.py checks this glob stays).
+for feature_test in tests/test_issue_*_feature.py; do
+  python3 "$feature_test"
+done
 helix_timing "subphase=fixture-planes-applets seconds=$((SECONDS - fixture_started))"
 
 fixture_started=$SECONDS
@@ -195,6 +198,7 @@ python3 tests/test-helix-ci-dispatch-local.py
 # Helix CI shadow mode (increment 4): broker, poller, download, queue;
 # offline (fake GitHub, a local remote), no token minted, no unit started.
 python3 tests/test-helix-ci-shadow.py
+python3 tests/test-inference-lease.py
 # systemd-analyze verify of the Helix CI units with the platform drop-ins
 # (evaluation only, so cheap enough for every quick check).
 # shellcheck source=scripts/checks/helix-ci.sh
