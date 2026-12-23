@@ -542,6 +542,24 @@ class Properties(unittest.TestCase):
         del missing["MemoryMax"]
         self.assertTrue(dispatch.property_mismatches(missing, expected))
 
+    def test_systemd_262_reports(self):
+        # Copied from `systemctl show` on Helix (systemd 262.2), 2026-12-23: the
+        # activation check failed on these three before the rules matched them.
+        rules = {
+            "DeviceAllow": {"kind": "device-allow", "value": "/dev/kvm rw"},
+            "PrivateTmp": {"kind": "eq", "value": "yes"},
+            "PrivateTmpEx": {"kind": "eq", "value": "disconnected"},
+        }
+        shown = dispatch.parse_show("DeviceAllow=char-rtc r\nDeviceAllow=/dev/kvm rw\nPrivateTmp=yes\nPrivateTmpEx=disconnected\n")
+        self.assertEqual(dispatch.property_mismatches(shown, rules), [])
+        # The RTC entry is accepted read-only and nothing wider.
+        for bad in ("char-rtc rw\n/dev/kvm rw", "char-rtc rwm\n/dev/kvm rw", "char-rtc r\nchar-input r\n/dev/kvm rw", "char-rtc r"):
+            with self.subTest(bad=bad):
+                self.assertTrue(dispatch.property_mismatches(dict(shown, DeviceAllow=bad), rules))
+        for bad in ("yes", "no", "true"):
+            with self.subTest(PrivateTmpEx=bad):
+                self.assertTrue(dispatch.property_mismatches(dict(shown, PrivateTmpEx=bad), rules))
+
     def test_shape_kinds(self):
         expected = {
             "SystemCallFilter": {"kind": "syscall-allowlist", "value": ["mount", "ptrace"]},
@@ -587,6 +605,17 @@ class Properties(unittest.TestCase):
 
     def test_repeated_show_keys_are_kept(self):
         self.assertEqual(dispatch.parse_show("DeviceAllow=a r\nDeviceAllow=b rw\nX=1")["DeviceAllow"], "a r\nb rw")
+
+    def test_probe_comparison_maps_the_dynamic_user(self):
+        # DynamicUser names the user after the template prefix, not the instance.
+        job_unit, probe_unit = "helix-ci-job-unit-b@1.service", "helix-ci-job-probe-unit-b@1.service"
+        job = {"User": "helix-ci-job-unit-b", "Group": "helix-ci-job-unit-b", "MemoryMax": "1"}
+        probe = {"User": "helix-ci-job-probe-unit-b", "Group": "helix-ci-job-probe-unit-b", "MemoryMax": "1"}
+        b = dispatch.comparable(job, job_unit, job_unit)
+        self.assertEqual(dispatch.comparable(probe, probe_unit, job_unit), b)
+        for key, bad in (("User", "root"), ("Group", "kvm"), ("User", "helix-ci-job-suite-a")):
+            with self.subTest(key=key, bad=bad):
+                self.assertNotEqual(dispatch.comparable(dict(probe, **{key: bad}), probe_unit, job_unit), b)
 
     def test_probe_comparison_ignores_only_identity(self):
         job = {"Id": "helix-ci-job-x@1.service", "MemoryMax": "1", "RootDirectory": "/run/confinement/helix-ci-job-x@1.service", "Environment": ""}

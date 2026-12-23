@@ -91,6 +91,9 @@ PSEUDO_DEVICES = {
     "/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty",
     "/dev/ptmx", "char-pts", "/run/systemd/inaccessible/chr", "/run/systemd/inaccessible/blk",
 }  # fmt: skip
+# Entries systemd adds on its own, accepted only with exactly this access:
+# ProtectClock=yes adds read-only access to the RTC class (systemd.exec(5)).
+IMPLIED_DEVICE_ENTRIES = {"char-rtc r"}
 TIMESPAN = re.compile(r"(\d+(?:\.\d+)?)(us|ms|s|min|h|d|w)")
 TIMESPAN_USEC = {"us": 1, "ms": 1000, "s": 10**6, "min": 60 * 10**6, "h": 3600 * 10**6, "d": 86400 * 10**6, "w": 604800 * 10**6}
 
@@ -158,7 +161,8 @@ def property_mismatches(shown, expected, instance=""):
             elif kind == "device-allow":
                 entries = [entry.strip() for entry in have.splitlines() if entry.strip()]
                 ok = want in entries and all(
-                    entry == want or entry.split()[0] in PSEUDO_DEVICES for entry in entries
+                    entry == want or entry in IMPLIED_DEVICE_ENTRIES or entry.split()[0] in PSEUDO_DEVICES
+                    for entry in entries
                 )
             elif kind == "syscall-allowlist":
                 words = set(have.split())
@@ -214,8 +218,17 @@ class Systemd:
 
 
 def comparable(shown, unit, sibling):
-    """A unit's show output, with its own name replaced by the sibling's."""
-    return {key: value.replace(unit, sibling) for key, value in shown.items() if key not in VOLATILE}
+    """A unit's show output, with its own name replaced by the sibling's.
+
+    DynamicUser names the user and group after the template prefix (the part
+    before "@"), so the prefix is replaced as well as the full unit name.
+    """
+    prefix, sibling_prefix = unit.split("@", 1)[0], sibling.split("@", 1)[0]
+
+    def rename(value):
+        return value.replace(unit, sibling).replace(prefix, sibling_prefix)
+
+    return {key: rename(value) for key, value in shown.items() if key not in VOLATILE}
 
 
 # --- job files (review H6) ------------------------------------------------------
