@@ -62,6 +62,15 @@ WORK = "/work"
 SRC = WORK + "/src"
 BUNDLE = WORK + "/input.bundle"
 RUNNER = "/run/helix-ci/runner"
+# HOME for every step, outside /work (activation check 4, 2026-12-23): a test
+# whose own sandbox mounts its workspace at /work could see $HOME's parent.
+# It is a bind of WORK/home, so it stays inside the work tmpfs's size cap.
+HOME = "/home/ci"
+# The recipe's tools are also linked here, as on a hosted runner: code that
+# resolves tools only from fixed system locations (/usr/bin, never PATH)
+# finds the same toolchain the steps' PATH names.
+USR_BIN = "/usr/bin"
+USR_BIN_MAX = 4096
 CMDLINE = "/proc/cmdline"
 RECORD_KEYS = {"fault", "log_tail", "refusal", "steps", "tests_collected", "tests_ran", "tests_skipped"}
 STEP_KEYS = {"exit", "ms", "name", "timed_out"}
@@ -583,7 +592,40 @@ def prepare_work(entry, tmpfs_size):
         path = os.path.join(WORK, name)
         os.mkdir(path, 0o700 if name != "src" else 0o755)
         os.chown(path, entry.pw_uid, entry.pw_gid)
+    os.makedirs(os.path.dirname(HOME), mode=0o755, exist_ok=True)
+    os.mkdir(HOME, 0o700)
+    subprocess.run(["mount", "--bind", os.path.join(WORK, "home"), HOME], check=True, stdin=subprocess.DEVNULL)
     os.makedirs(RUNNER, mode=0o755, exist_ok=True)
+
+
+def expose_toolchain(path, usr_bin=USR_BIN, limit=USR_BIN_MAX):
+    """Link each executable on the recipe's PATH into `usr_bin`, root-owned.
+
+    PATH order wins, as it does for a lookup; an existing entry (the guest's
+    own `env`) is kept. Only /nix/store targets are linked, so nothing a step
+    can write is ever exposed. Returns the names linked.
+    """
+    linked = []
+    for directory in path.split(os.pathsep):
+        if not directory.startswith("/nix/store/") or not os.path.isdir(directory):
+            continue
+        for name in sorted(os.listdir(directory)):
+            if len(linked) >= limit:
+                raise RuntimeError(f"recipe toolchain exposes over {limit} tools")
+            target = os.path.realpath(os.path.join(directory, name))
+            dest = os.path.join(usr_bin, name)
+            if (
+                "/" in name
+                or name.startswith(".")
+                or os.path.lexists(dest)
+                or not target.startswith("/nix/store/")
+                or not os.path.isfile(target)
+                or not os.access(target, os.X_OK)
+            ):
+                continue
+            os.symlink(target, dest)
+            linked.append(name)
+    return linked
 
 
 def lock_down(recipe, sysctl=_sysctl):
@@ -689,7 +731,7 @@ def main():
         setpriv = _which("setpriv")
         supervisor_path = os.environ["PATH"]
         base_env = {
-            "HOME": f"{WORK}/home",
+            "HOME": HOME,
             "TMPDIR": f"{WORK}/tmp",
             "USER": user,
             "LOGNAME": user,
@@ -720,6 +762,8 @@ def main():
         if any(step["exit"] != 0 or step["timed_out"] for step in cloned["steps"]):
             raise RuntimeError("the input bundle could not be cloned and checked out")
         admit(SRC, nonce, sha, tree, recipe, supervisor_path, RUNNER, marker)
+        os.makedirs(USR_BIN, mode=0o755, exist_ok=True)
+        expose_toolchain(recipe["path"])
         lock_down(recipe)
         record = run_recipe(recipe, wrap, dict(base_env, PATH=recipe["path"]), SRC, RUNNER, cgroup, echo)
     except Refused as refusal:

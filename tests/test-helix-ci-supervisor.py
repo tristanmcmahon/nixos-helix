@@ -300,6 +300,37 @@ class GuestHelpers(unittest.TestCase):
         s.lock_down({"userNamespaces": 1}, sysctl=lambda name, value: calls.append((name, value)))
         self.assertIn(("user.max_user_namespaces", 0), calls)  # only the boolean true enables them
 
+    def test_toolchain_is_linked_in_path_order_and_only_from_the_store(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            usr_bin = Path(tmp) / "usr-bin"
+            usr_bin.mkdir()
+            (usr_bin / "env").symlink_to("/nix/store/guest-coreutils/bin/env")
+            store = Path("/nix/store")
+            dirs = sorted(d for d in store.glob("*-python3-*/bin") if (d / "python3").exists())[:1]
+            dirs += sorted(d for d in store.glob("*-coreutils-*/bin") if (d / "env").exists())[:1]
+            if len(dirs) < 2:
+                self.skipTest("no python3 and coreutils in /nix/store here")
+            writable = Path(tmp) / "bin"
+            writable.mkdir()
+            (writable / "git").write_text("#!/bin/sh\n")
+            (writable / "git").chmod(0o755)
+            path = os.pathsep.join([str(writable), str(dirs[0]), str(dirs[1]), "/nonexistent"])
+            linked = s.expose_toolchain(path, usr_bin=str(usr_bin))
+            self.assertIn("python3", linked)
+            self.assertNotIn("git", linked)  # never from outside the store
+            self.assertNotIn("env", linked)  # the guest's own entry is kept
+            self.assertEqual(os.readlink(usr_bin / "env"), "/nix/store/guest-coreutils/bin/env")
+            self.assertTrue(os.readlink(usr_bin / "python3").startswith("/nix/store/"))
+            self.assertEqual(os.path.realpath(usr_bin / "cat"), os.path.realpath(dirs[1] / "cat"))
+            empty = Path(tmp) / "empty"
+            empty.mkdir()
+            with self.assertRaises(RuntimeError):
+                s.expose_toolchain(str(dirs[1]), usr_bin=str(empty), limit=3)
+
+    def test_home_is_outside_work(self):
+        self.assertFalse(s.HOME.startswith(s.WORK + "/"))
+        self.assertNotEqual(os.path.dirname(s.HOME), s.WORK)
+
     def test_step_cgroup_is_bounded(self):
         own = self.base / "cg"
         own.mkdir()
@@ -362,7 +393,7 @@ class MainWiring(unittest.TestCase):
                    mock.patch("pwd.getpwnam", return_value=mock.Mock(pw_uid=1000, pw_gid=1000)),
                    mock.patch.object(s, "_which", return_value="/bin/setpriv")]  # fmt: skip
         for name in ("prepare_work", "step_cgroup", "extract_bundle", "run_recipe", "verify_input",
-                     "check_runner_files", "check_stdlib_shadows", "lock_down"):  # fmt: skip
+                     "check_runner_files", "check_stdlib_shadows", "expose_toolchain", "lock_down"):  # fmt: skip
             patches.append(mock.patch.object(s, name, record(name)))
         for patch in patches:
             patch.start()
@@ -372,7 +403,8 @@ class MainWiring(unittest.TestCase):
     def test_order(self):
         self.assertEqual(self.run_main(), 0)
         self.assertEqual(self.calls, ["prepare_work", "step_cgroup", "extract_bundle", "run_recipe", "verify_input",
-                                      "check_runner_files", "check_stdlib_shadows", "lock_down", "run_recipe"])  # fmt: skip
+                                      "check_runner_files", "check_stdlib_shadows", "expose_toolchain", "lock_down",
+                                      "run_recipe"])  # fmt: skip
         markers = self.port.read_text().splitlines()
         self.assertEqual([line.split()[0] for line in markers], ["HELIX-CI-BOOT", "HELIX-CI-INPUT"])
         self.assertEqual(s.decode_result(self.vdc.read_bytes()[:4096])["steps"][0]["name"], "unittest")
