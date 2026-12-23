@@ -496,7 +496,10 @@ def run_job(systemd, config, job_id, request, recipes):
     recipe = recipes[name]
     base = {
         "v": 1, "id": job_id, "mode": "job", "recipe": name, "recipe_digest": recipe["digest"],
-        "image": config["images"]["job"], "repo_id": recipe["repoId"], "source": "local-tree",
+        "image": config["images"]["job"], "repo_id": recipe["repoId"],
+        # Written by root (helix-ci-submit): a GitHub download names the
+        # enrolled repository it came from; anything else is a local tree.
+        "source": "github" if request.get("repo_id") == recipe["repoId"] else "local-tree",
         "sha": request["sha"],
     }  # fmt: skip
     spool = os.path.join(config["scratch"], job_id, "spool")

@@ -122,4 +122,8 @@ import ./lib/named-checks.nix [
     name = "helix-ci";
     value = import ./invariants/helix-ci.nix context;
   }
+  {
+    name = "helix-ci-shadow";
+    value = import ./invariants/helix-ci-shadow.nix context;
+  }
 ]

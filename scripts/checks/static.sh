@@ -192,6 +192,9 @@ python3 tests/test-helix-ci-supervisor.py
 # offline, no unit, VM or root; systemd is a fake.
 python3 tests/test-helix-ci-verdict.py
 python3 tests/test-helix-ci-dispatch-local.py
+# Helix CI shadow mode (increment 4): broker, poller, download, queue;
+# offline (fake GitHub, a local remote), no token minted, no unit started.
+python3 tests/test-helix-ci-shadow.py
 # systemd-analyze verify of the Helix CI units with the platform drop-ins
 # (evaluation only, so cheap enough for every quick check).
 # shellcheck source=scripts/checks/helix-ci.sh

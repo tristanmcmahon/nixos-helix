@@ -748,3 +748,93 @@ Each needs the platform and the launcher enabled and activated.
 - **Storage absent.** With the image's SSD unavailable (or the image renamed),
   no CI unit starts and nothing appears under `/var/lib/helix-ci` on the root
   disk.
+
+## Increment 4: GitHub in shadow mode
+
+`helix.ci.shadow.enable` (services/helix-ci-shadow.nix) defaults to false.
+Enabling it is the owner's activation. In shadow mode Helix CI reads enrolled
+repositories' heads from GitHub and records verdicts locally. **Nothing is
+ever written to GitHub**: no token the broker can mint has a write
+permission, and there is no reporter.
+
+### How a shadow run works
+
+1. **`helix-ci-poll`** (timer, every 60 s; user `helix-ci-poll`; network to
+   GitHub and the LAN resolver only).
+   - For each recipe's repository, by numeric id, it reads the repository,
+     its default-branch head and its open pull requests, with ETags.
+   - A head is queued (`/var/lib/helix-ci/github/queue/<recipe>-<sha>.json`)
+     only when, on this tick:
+     - the repository is the enrolled id and private;
+     - for a pull request, `head.repo.id == base.repo.id ==` the enrolled id
+       (no forks), the base is the default branch, and the author's numeric
+       id is on `helix.ci.shadow.authorIds`.
+   - A change of id, name, visibility or default branch is logged as `ALERT`
+     (H8).
+   - A head already done (`/var/lib/helix-ci/shadow/done/<recipe>-<sha>`) is
+     never queued again. The queue is capped at 200 entries.
+2. **`helix-ci-shadow`** (timer, every 60 s; root; no network; three
+   capabilities: `CAP_CHOWN`, `CAP_FOWNER`, `CAP_DAC_OVERRIDE`).
+   - It re-validates every queue entry as untrusted: a small regular file
+     whose name, recipe, repository id and commit agree, for a recipe
+     enrolled for that id. It removes anything else.
+   - It runs the oldest entry through `helix-ci-submit job --github`.
+   - It appends one line to `shadow/index.jsonl` and marks the head done.
+     A neutral result (admission refused, a failed download) is retried up
+     to three times.
+3. **`helix-ci-submit --github`** starts **`helix-ci-github-fetch@<id>`**
+   (user `helix-ci-github`; network to GitHub and the resolver only).
+   - The unit sees only its own `request.json` (read-only) and
+     `spool/download/`, through `TemporaryFileSystem=` and binds.
+   - It fetches the one commit with its full history into a fresh bare
+     repository: explicit refspec, the hardened git configuration of
+     `helix-ci-pack.py`, no tags or submodules.
+   - It writes the same framed bundle that a local pack makes.
+   - Root then copies at most the input bound of those bytes, opened
+     without following links, into `spool/submitted.raw`.
+4. From there the run is a local run (above). The **no-network verifier**
+   (`helix-ci-fetch@`) treats the bytes as hostile, then the dispatcher
+   launches the jailed VM. The record says `"source": "github"`.
+
+### Tokens (H5)
+
+- **The broker holds the key.** `helix-ci-broker`, socket-activated on
+  `/run/helix-ci-broker.sock` (root:`helix-ci-peers` 0660), is the only unit
+  with `LoadCredential=`. It loads `/etc/helix-ci/app-key.pem`.
+- **Peers are known by uid.** A peer is identified by `SO_PEERCRED` alone.
+  The request is the single word `token` and carries no permission or
+  repository field.
+- **Each peer has fixed permissions:**
+  - `helix-ci-poll`: `metadata:read` and `pull_requests:read`;
+  - `helix-ci-github`: `contents:read` and `metadata:read`.
+- **Tokens are restricted.** A token covers the enrolled repository ids only.
+  The broker refuses a grant wider than requested, or one covering other
+  repositories.
+- **Tokens are short-lived.** A token is cached per peer until five minutes
+  before it expires (an hour at most).
+- **The JWT** is RS256, signed by `openssl dgst -sign` reading the credential
+  file. The key never reaches argv, the environment or the journal.
+- **Git gets the token from a pipe.** It reaches git through a credential
+  helper that reads an inherited pipe descriptor. It is never in argv, the
+  environment, a config file or a URL, and it is scrubbed from any error text.
+
+### Network
+
+The three network units deny loopback, link-local, multicast and every
+private range, and allow only the resolver (`infernalnexus`,
+`192.168.1.8`). That leaves them the public internet. `IPAddressAllow=` is
+by address only, so the resolver host is reachable on any port. The root
+shadow unit, the verifier, the dispatcher and the VM have no network at all.
+
+### Activation (owner)
+
+1. Confirm the App is installed on the enrolled repositories (hamLife and
+   hamLights) with read-only `contents`, `metadata` and `pull_requests`.
+2. Set `helix.ci.shadow.enable = true;` (a protected PR) and switch.
+3. Check, within about two minutes:
+   - `journalctl -u helix-ci-broker` shows `minted a token for helix-ci-poll`;
+   - `journalctl -u helix-ci-poll` shows `queued N`;
+   - `journalctl -u helix-ci-shadow` shows a record line.
+4. While a download runs, check `ps -eo args` as yourself: no token appears.
+5. Roll back by setting it false and switching. Queued heads stay on the
+   scratch image and are ignored.
