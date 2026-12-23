@@ -251,6 +251,11 @@ assert lib.hasInfix ''subject.user == "helix-ci"'' enabled.security.polkit.extra
 assert lib.hasInfix ''/^helix-ci-job-[a-z0-9-]+@[0-9a-f]{32}\.service$/''
   enabled.security.polkit.extraConfig;
 assert lib.hasInfix ''(verb == "start" || verb == "stop")'' enabled.security.polkit.extraConfig;
+# The only other grant: reset-failed on an admission unit, nothing more.
+assert lib.hasInfix
+  ''/^helix-ci-admit@[0-9a-f]{32}\.service$/.test(unit) && verb == "reset-failed")''
+  enabled.security.polkit.extraConfig;
+assert builtins.length (lib.splitString "reset-failed" enabled.security.polkit.extraConfig) == 2;
 # M5: the run-time check expects exactly the declared values, including the
 # sandbox's shape (system calls, namespaces, binds, hidden paths, ExecStart).
 assert builtins.all (

@@ -763,7 +763,10 @@ in
     };
 
     # The dispatcher (and nothing else) may start and stop job-template
-    # instances whose names it generated; it cannot touch any other unit.
+    # instances whose names it generated, and clear the failed state of a
+    # refused admission unit for one of them; it cannot touch any other unit
+    # or verb. (A job's start pulls in its admission unit as a dependency;
+    # that needs no rule of its own.)
     security.polkit.extraConfig = ''
       polkit.addRule(function(action, subject) {
         if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "helix-ci") {
@@ -771,6 +774,9 @@ in
           var verb = action.lookup("verb");
           if (unit && /^helix-ci-job-[a-z0-9-]+@[0-9a-f]{32}\.service$/.test(unit)
               && (verb == "start" || verb == "stop")) {
+            return polkit.Result.YES;
+          }
+          if (unit && /^helix-ci-admit@[0-9a-f]{32}\.service$/.test(unit) && verb == "reset-failed") {
             return polkit.Result.YES;
           }
         }
