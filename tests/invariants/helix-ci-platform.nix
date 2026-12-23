@@ -195,6 +195,11 @@ assert mount.requires == [ "helix-cistore-image.service" ];
 assert mount.unitConfig.ConditionPathExists == image;
 assert mount.unitConfig.RequiresMountsFor == "/mnt/helix_ssd_a";
 assert (mount.wantedBy or [ ]) == [ ];
+# No ordering cycle with local-fs.target: the image service runs after
+# basic.target, so the mount must not take the default Before=local-fs.target.
+assert mount.unitConfig.DefaultDependencies == false;
+assert mount.conflicts == [ "umount.target" ] && mount.before == [ "umount.target" ];
+assert !(builtins.elem "local-fs.target" ((mount.before or [ ]) ++ (mount.wantedBy or [ ]) ++ (mount.requiredBy or [ ])));
 # Never fstab, never nofail, never an automount: an autofs stub would satisfy
 # ConditionPathIsMountPoint with the image absent.
 assert !(enabled.fileSystems ? ${mountPoint});
