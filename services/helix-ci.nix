@@ -321,6 +321,14 @@ let
     # Logs (L4, M12).
     StandardOutput = "journal";
     StandardError = "journal";
+    # No journald sockets in the chroot. systemd 257+ bind-mounts them by
+    # default whenever MountAPIVFS=yes, or PrivateDevices=yes with a
+    # RootDirectory= (both true here), which made /run/systemd listable and
+    # /run/systemd/journal/stdout connectable from the VMM: the posture
+    # probe's first real run caught both (2026-12-23). stdout and stderr still
+    # reach the journal, because systemd connects them before entering the
+    # namespace.
+    BindLogSockets = false;
     LogRateLimitIntervalSec = "30s";
     LogRateLimitBurst = 200;
     LogLevelMax = "notice";
@@ -417,6 +425,10 @@ let
     DeviceAllow = {
       kind = "device-allow";
       value = "/dev/kvm rw";
+    };
+    BindLogSockets = {
+      kind = "eq";
+      value = "no";
     };
     PrivateDevices = {
       kind = "eq";
