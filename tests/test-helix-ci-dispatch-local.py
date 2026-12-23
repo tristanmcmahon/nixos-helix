@@ -703,12 +703,14 @@ class AdmissionWaitTest(unittest.TestCase):
             self.job = "inactive"
             self.ran = False
             self.reset = []
+            self.stopped = []
+            self.skip = False
 
         def start(self, unit):
             pass
 
         def stop(self, unit):
-            pass
+            self.stopped.append(unit)
 
         def reset_failed(self, unit):
             self.reset.append(unit)
@@ -716,7 +718,7 @@ class AdmissionWaitTest(unittest.TestCase):
         def show(self, unit, props=None):
             if unit.startswith(self.admit_template):
                 state = self.admit_states(self.clock())
-                if state == "active" and not self.ran:
+                if state == "active" and not self.ran and not self.skip:
                     self.ran, self.job = True, "active"
                 return {"ActiveState": state}
             state = {"ActiveState": self.job, "Result": "success", "ExecMainStatus": "0",
@@ -725,7 +727,7 @@ class AdmissionWaitTest(unittest.TestCase):
                 self.job = "inactive"  # one poll active, then finished
             return state
 
-    def watch(self, admit_states):
+    def watch(self, admit_states, skip=False):
         with tempfile.TemporaryFile() as serial:
             now = [0.0]
 
@@ -733,6 +735,7 @@ class AdmissionWaitTest(unittest.TestCase):
                 now[0] += seconds
 
             systemd = self.Systemd(admit_states, lambda: now[0])
+            systemd.skip = skip
             seen = dispatch.watch(systemd, "helix-ci-job-unit-b@x.service", self.Files(serial.fileno()), 600,
                                   "/nonexistent/gaming", poll=1.0, clock=lambda: now[0], sleep=sleep)
             return seen, systemd, now[0]
@@ -753,10 +756,27 @@ class AdmissionWaitTest(unittest.TestCase):
         self.assertFalse(systemd.ran)
         self.assertLessEqual(waited, dispatch.ADMIT_WAIT_MAX + 1)
         self.assertGreater(waited, 60)
+        # Its queued start is cancelled: it can never start unobserved.
+        self.assertEqual(systemd.stopped, ["helix-ci-job-unit-b@x.service"])
 
     def test_without_an_admission_the_30s_fallback_stays(self):
-        _, _, waited = self.watch(lambda t: "inactive")
+        _, systemd, waited = self.watch(lambda t: "inactive")
         self.assertLessEqual(waited, 32)
+        self.assertEqual(systemd.stopped, ["helix-ci-job-unit-b@x.service"])
+
+    def test_a_followed_job_is_not_stopped_at_the_end(self):
+        _, systemd, _ = self.watch(lambda t: "activating" if t < 5 else "active")
+        self.assertTrue(systemd.ran)
+        self.assertEqual(systemd.stopped, [])
+
+    def test_admitted_but_skipped_job_is_given_up_on_within_the_bound(self):
+        # The admit unit stays active but the job never activates (its own
+        # condition skipped it between polls): bounded by ADMIT_WAIT_MAX, and
+        # its start is cancelled.
+        seen, systemd, waited = self.watch(lambda t: "activating" if t < 3 else "active", skip=True)
+        self.assertFalse(systemd.ran)
+        self.assertLessEqual(waited, dispatch.ADMIT_WAIT_MAX + 1)
+        self.assertEqual(systemd.stopped, ["helix-ci-job-unit-b@x.service"])
 
 
 if __name__ == "__main__":

@@ -205,6 +205,9 @@ assert
   # Admission reads its own mountinfo for the scratch mount: nothing may
   # remount /var/lib/helix-ci for it ("strict", ReadOnlyPaths, binds).
   && sc.ProtectSystem == "full"
+  # --settle-sec 40 (pinned in ExecStart below) must finish well inside the
+  # start timeout, so a refusal is logged before systemd kills the unit.
+  && sc.TimeoutStartSec == 60
   && !(sc ? ReadOnlyPaths)
   && !(sc ? ReadWritePaths)
   && !(sc ? BindPaths)

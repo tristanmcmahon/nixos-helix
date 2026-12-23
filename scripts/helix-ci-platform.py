@@ -333,13 +333,22 @@ def admit(args, admission=None, clock=time.monotonic, sleep=time.sleep) -> int:
     waiting = None
     try:
         while True:
+            began = clock()
             try:
                 # Every attempt re-runs the whole check: whatever else changed
                 # while waiting (gaming, another job admitted) still refuses.
+                # A worker-limit refusal is final even when the holder is a
+                # contender's brief admission: the dispatcher starts jobs one
+                # at a time, so it does not arise there.
                 admission.check(job)
                 break
             except Refused as refusal:
-                if not refusal.transient or clock() + args.settle_poll > deadline:
+                # Another attempt must also finish by the deadline (review of
+                # #262): one attempt can be slow (the arbiter query has a 30 s
+                # timeout), and running past the unit's TimeoutStartSec= would
+                # kill it before the refusal is logged.
+                took = clock() - began
+                if not refusal.transient or clock() + args.settle_poll + took > deadline:
                     raise
                 if waiting != str(refusal):
                     waiting = str(refusal)

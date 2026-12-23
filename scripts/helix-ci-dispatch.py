@@ -446,6 +446,12 @@ def watch(systemd, unit, files, limit_sec, gaming_path, poll=0.5, clock=time.mon
                 # The refusal stays in the admit unit's journal; the failed
                 # unit itself is not kept loaded.
                 systemd.reset_failed(admit_unit)
+            elif not active_seen:
+                # Given up on without the job ever seen active (review of
+                # #262): cancel its queued start, so it can never start
+                # unobserved after its files are removed. StopWhenUnneeded
+                # then releases the admit unit.
+                systemd.stop(unit)
             return seen
 
 

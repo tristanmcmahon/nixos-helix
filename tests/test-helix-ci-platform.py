@@ -300,8 +300,14 @@ class AdmissionTest(unittest.TestCase):
         with self.assertRaises(p.Refused) as caught:
             self.host.admission().check("helix-ci-job@a.service")
         self.assertFalse(caught.exception.transient)
+        self.host.jobs = ["helix-ci-job@a.service"]
+        self.host.files["/proc/meminfo"] = "MemAvailable:     1024 kB\n"
+        with self.assertRaises(p.Refused) as caught:
+            self.host.admission().check("helix-ci-job@a.service")
+        self.assertIn("MemAvailable", str(caught.exception))
+        self.assertFalse(caught.exception.transient)
 
-    def settle(self, outcomes, settle_sec=40.0):
+    def settle(self, outcomes, settle_sec=40.0, check_takes=0.0):
         """Run admit() over a scripted sequence of check outcomes on a fake clock."""
         now = [0.0]
         calls = []
@@ -309,6 +315,7 @@ class AdmissionTest(unittest.TestCase):
         class Scripted:
             def check(self, unit=None):
                 calls.append(unit)
+                now[0] += check_takes
                 outcome = outcomes[min(len(calls), len(outcomes)) - 1]
                 if outcome is not None:
                     raise outcome
@@ -350,6 +357,16 @@ class AdmissionTest(unittest.TestCase):
         rc, calls, waited, text = self.settle([spike, p.Refused("gaming"), None])
         self.assertEqual((rc, len(calls), waited), (1, 2, 2.0))
         self.assertIn("helix-ci admission refused: gaming", text)
+
+    def test_a_slow_check_is_not_retried_past_the_deadline(self):
+        # Each attempt takes 15 s: retrying is only allowed while another
+        # attempt (2 s sleep + 15 s) still ends by 40 s.
+        spike = p.Refused("memory pressure (full avg10) is high", transient=True)
+        rc, calls, ended, text = self.settle([spike], check_takes=15.0)
+        self.assertEqual(rc, 1)
+        self.assertLessEqual(ended, 40.0)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("helix-ci admission refused", text)
 
     def test_no_settle_refuses_at_once(self):
         spike = p.Refused("memory pressure (full avg10) is high", transient=True)
