@@ -33,6 +33,33 @@ windows.push(snapped, minimisedOther);
 ctx.snapped = snapped; ctx.minimisedOther = minimisedOther;
 let checks = 4;
 const ok = (cond, msg) => { assert.ok(cond, msg); checks++; };
+// The capture utility embeds KWin JavaScript in a shell heredoc. Exercise
+// that exact body in both modes, without registering a script or using D-Bus.
+const captureShell = fs.readFileSync(path.join(__dirname, "workspace-capture.sh"), "utf8");
+const captureMatch = captureShell.match(/<<'JS'\n([\s\S]*?)\nJS\n/);
+ok(captureMatch !== null, "capture has a KWin JavaScript body");
+const captureCode = captureMatch[1];
+ok(!/\.\.\./.test(captureCode), "capture must not use unsupported object spread");
+const captureGhostty = makeWindow("com.mitchellh.ghostty", {x: 1920, y: 44, width: 1920, height: 812});
+captureGhostty.caption = "fixture caption";
+captureGhostty.resourceName = "fixture resource";
+const captureOther = makeWindow("unrelated.fixture", {x: 0, y: 0, width: 100, height: 100});
+for (const captureAll of [false, true]) {
+    let logged = "";
+    const mockWorkspace = {screens: [output], currentDesktop: desktop, windowList: () => [captureGhostty, captureOther]};
+    vm.runInNewContext(captureCode, {workspace: mockWorkspace, captureAll, marker: "CAPTURE:", console: {warn: s => { logged = s; }}});
+    ok(logged.startsWith("CAPTURE:"), "capture logs a result");
+    const capture = JSON.parse(logged.slice("CAPTURE:".length));
+    ok(capture.windows.length === (captureAll ? 2 : 1), "default capture filters unrelated windows");
+    assert.deepEqual(capture.windows[0].geometry, captureGhostty.frameGeometry);
+    ok(Object.hasOwn(capture.windows[0], "caption") === captureAll, "caption is opt-in");
+    ok(Object.hasOwn(capture.windows[0], "resourceName") === captureAll, "resource name is opt-in");
+    if (captureAll) {
+        assert.equal(capture.windows[0].caption, "fixture caption");
+        assert.equal(capture.windows[0].resourceName, "fixture resource");
+    }
+}
+
 
 ok(vm.runInContext(`matches(layout.find(s => s.name === "ghostty")).length`, ctx) === 1, "the snapped terminal is the one canonical Ghostty");
 ok(vm.runInContext(`matches(layout.find(s => s.name === "ghostty"))[0] === snapped`, ctx), "and it is the right window");
