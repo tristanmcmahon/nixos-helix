@@ -28,5 +28,26 @@
       [Effect-overview]
       BorderActivate=1
     '';
+
+    # Refinement: disable KDE animations (previously applied only by
+    # helix-theme). Not immutable, so System Settings can still override it.
+    etc."xdg/kdeglobals".text = ''
+      [KDE]
+      AnimationDurationFactor=0
+    '';
+
+    # Refinement: disable the splash screen (previously applied only by
+    # helix-theme). Not immutable.
+    etc."xdg/ksplashrc".text = ''
+      [KSplash]
+      Theme=None
+    '';
+
+    # Refinement: disable Baloo file indexing (previously applied only by
+    # helix-theme via balooctl6). Not immutable.
+    etc."xdg/baloofilerc".text = ''
+      [Basic Settings]
+      Indexing-Enabled=false
+    '';
   };
 }
