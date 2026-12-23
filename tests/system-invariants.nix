@@ -110,4 +110,8 @@ import ./lib/named-checks.nix [
     name = "helix-ci-image";
     value = import ./invariants/helix-ci-image.nix context;
   }
+  {
+    name = "helix-ci-platform";
+    value = import ./invariants/helix-ci-platform.nix context;
+  }
 ]

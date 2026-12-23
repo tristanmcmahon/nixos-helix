@@ -10,9 +10,12 @@ unqualified on the physical host. Helix owns the policy, not hamLLM or hamComp.
 
 Desktop and foreground gaming take precedence over all local inference.
 Explicitly requested inference also yields during a game. Autonomous work is
-lowest priority. CPU, RAM and I/O arbitration beyond the existing hamComp
-limits is a later phase; this implementation controls GPU access by stopping
-the entire local Ollama server, not by claiming CUDA scheduling priority.
+lowest priority. GPU access is controlled by stopping the entire local Ollama
+server, not by claiming CUDA scheduling priority. CPU and RAM are arbitrated
+only by stopping whole workloads when a game starts (the hamComp worker and
+compile, and any preemptible slice such as Helix CI); their own cgroup limits
+apply the rest of the time. Fine-grained CPU, RAM and I/O sharing during a
+game is not attempted.
 
 Enable for an attended test configuration with:
 
@@ -54,6 +57,22 @@ with it enabled the daemon runs with `--compile`, queues a stop of
 gaming is detected, and ignores processes inside that unit's cgroup when it looks
 for games, so the headless smoke of a game the compile just built can never look
 like the owner playing.
+Preemptible slices (`helix.resources.preemptibleSlices`, passed as a
+repeatable `--preempt-slice NAME`; empty by default): when gaming is detected,
+after the gaming inhibitor is in place and before the compile stop and the
+Ollama drain, the daemon queues `systemctl stop --no-block` for each listed
+slice that is running. Everything in the slice is stopped and gaming is
+published without waiting for it; a slice that is not loaded reads inactive
+and is left alone. A slice query or stop that fails or times out is logged and
+never blocks the handoff: the compile stop and Ollama drain still run, and the
+next one-second tick asks again. Nothing is restarted on release: the slice's own scheduler
+starts work again once the status is `idle`. Units in a preemptible slice
+should carry `ConditionPathExists=!/run/helix-resources/gaming` so nothing
+restarts them during a game. Helix CI (`helix.ci.platform`, docs/helix-ci.md)
+uses `helix-ci.slice`. Its processes run under system or dynamic uids, never
+the owner's, so game detection never mistakes them for a game. With no slice
+listed, the daemon's command line and behaviour are unchanged
+(`tests/test-resource-arbitration.py` pins the previous call sequence).
 Journal: journalctl -u helix-resource-arbiter.
 A critical health check still requires the arbiter to be active, and only
 accepts an intentionally inactive Ollama during confirmed gaming state.

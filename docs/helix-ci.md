@@ -3,9 +3,10 @@
 Helix CI is planned to run routine CI for hamLife and hamLights in disposable
 Cloud Hypervisor microVMs on Helix, side by side with hosted Actions. Every
 VM has no network device, a read-only Nix-built root and a RAM-backed work
-area. This page covers **increment 1** only: the guest image and the recipe
-registry. They are **build only**. Nothing is imported by `configuration.nix`,
-no unit is installed, no VM is booted, and nothing talks to GitHub.
+area. This page covers **increment 1**, the guest image and the recipe
+registry (**build only**: no unit is installed, no VM is booted, and nothing
+talks to GitHub), and **increment 3**, the host platform (below), which is
+imported but **disabled by default** (`helix.ci.platform.enable = false`).
 
 The design and the independent security review are kept outside this
 repository. Increment 1 folds in the review findings listed below.
@@ -174,3 +175,203 @@ first exercised in increment 2.
 - **Parity with hosted hamLife CI.** Hosted CI runs the parallel
   `scripts/run-suite.sh`; Helix runs the same discovery serially under the
   image's runner. Phase 5 Q1 must show they agree.
+
+## Increment 3: the host platform
+
+`services/helix-ci-platform.nix` (option `helix.ci.platform`, off by default)
+decides when CI may run and what is left after it stops. It does not launch
+anything: the job template (`helix-ci-job@.service`) and the dispatcher are
+separate increments. It attaches to them **by name**, through systemd
+drop-ins, so it applies to whatever units they declare:
+
+| Drop-in | Applies to | Sets |
+|---|---|---|
+| `helix-ci-.service.d/zz-helix-ci-a-platform.conf` | every `helix-ci-*.service`, template instances included (systemd reads dash-prefix drop-in directories) | `Slice=helix-ci.slice`; `Conflicts=` and `Before=sleep.target`; `RequiresMountsFor=` and `ConditionPathIsMountPoint=/var/lib/helix-ci`; `ConditionPathExists=!/run/helix-resources/gaming`; ordered after recovery; `TimeoutStopSec=5` then SIGKILL |
+| `helix-ci-job@.service.d/zz-helix-ci-b-job.conf` (and `helix-ci-job-.service.d/`, for per-recipe templates) | every job instance | `ExecCondition=+helix-ci-platform admit --unit %n ...`; `Slice=helix-ci-job.slice` (the per-job memory ceiling); `MemorySwapMax=0` |
+
+The names start `zz-` so they sort after the launcher's own drop-ins, NixOS's
+`overrides.conf` included: systemd applies drop-ins in file-name order across
+directories, and the last assignment of a setting wins. List settings
+(conditions, `Conflicts=`) accumulate, so an earlier reset cannot remove the
+platform's. The job file sorts after the platform file (`a-` before `b-`), so
+its `Slice=` moves jobs into `helix-ci-job.slice`. The two files have different names on purpose: systemd merges
+drop-ins by file name, so a job drop-in with the platform's name would replace
+it. A test merges them with a deliberately contradictory launcher unit and
+drop-ins, checks the conditions with `systemd-analyze condition --unit`, and
+checks with a `Type=oneshot`/`Restart=` probe that a `zz-helix-ci-` file is
+applied after the launcher's files.
+`tests/test-helix-ci-platform.py` renders both templates
+(`services/helix-ci-platform/*.conf`) and runs `systemd-analyze verify` on
+throwaway units, so a misspelt directive fails the check instead of being
+ignored with a warning, and probes which directories systemd actually reads.
+
+### Owner policy (decision of 2026-12-23)
+
+"One worker initially, 4 cores, 4 GiB, idle priority, external resource
+enforcement and unconditional gaming preemption." "Do not introduce a sleep
+inhibitor. Recover cleanly after suspension."
+
+| Policy | Where it is enforced |
+|---|---|
+| One worker | `admit` refuses while another job instance runs, starts or stops. |
+| 4 cores, idle priority | `helix-ci.slice`: `AllowedCPUs=4-7,12-15` (four cores and their SMT siblings), `CPUQuota=400%`, `CPUWeight=idle`. The job unit adds its own idle scheduling. |
+| 4 GiB, external enforcement | Each job runs in `helix-ci-job.slice`, a child of `helix-ci.slice` with `MemoryMax=4608M` per worker (a 4 GiB guest plus VMM overhead) and `MemorySwapMax=0`. It is a ceiling, not a value: a unit cannot exceed its parent cgroup, and the platform sets no unit `MemoryMax`, so a stricter value from the launcher still applies (the smaller wins). `helix-ci.slice` is the outer ceiling for everything CI runs: `MemoryMax=7G`, `MemorySwapMax=0`, `TasksMax=512`, `ManagedOOMMemoryPressure=kill`. The per-unit ceilings sum to 6.375 GiB (job 4.5 GiB; planned host units broker 128M, dispatch 512M, fetch 1G, report 256M), leaving 0.625 GiB of slack. |
+| Unconditional gaming preemption | The arbiter stops `helix-ci.slice` (below), and no CI unit starts while the gaming inhibitor exists. |
+| No sleep inhibitor | None exists. Every CI unit conflicts with `sleep.target`, so systemd stops it before sleep: SIGTERM, SIGKILL after 5 s, and up to about 5 s more for the kill to complete, so a stuck unit can delay sleep by up to about 10 s. |
+| Clean recovery after suspension | `helix-cistore-resume.service` runs after every resume; `helix-cistore-recover.service` at boot. |
+
+### Admission
+
+`helix-ci-platform admit` runs as root before every job start. Exit 1 skips the
+start without failing the unit. It admits only if all of these hold, and any
+state it cannot read refuses:
+
+- no gaming inhibitor, and `helix-resources admit` succeeds (arbiter active and
+  idle, game lease free);
+- `hamcomp-compile.service` is not running. The reverse also holds: with the
+  platform enabled, `hamcomp-compile` gains a second `ExecCondition`
+  (`compile-gate`) that defers it while a CI job runs;
+- `helix-cistore-recover.service` is active: recovery has run this boot. If
+  the image was unavailable at boot, jobs stay refused until
+  `systemctl start helix-cistore-recover` or the next boot;
+- `helix-cistore-resume.service` has not failed (after a failed post-resume
+  recovery, jobs stay refused until `systemctl start helix-cistore-resume`
+  succeeds);
+- the image and every directory above it are owned by root and not group- or
+  other-writable, with no symlink, so no user can swap the filesystem root
+  later mounts;
+- no other job instance is running (one worker);
+- `/var/lib/helix-ci` is the expected image: ext4, read-write, on a loop device
+  whose backing file is the image (an autofs stub, a tmpfs or another disk
+  refuses);
+- at least 2 GiB free in the image and 16 GiB on `/`;
+- `MemAvailable` at least 12.5 GiB; memory `full avg10` under 1 and CPU `some
+  avg10` under 40;
+- nix-daemon below its own `MemoryHigh` (above it, nix-daemon is already being
+  throttled for memory, so a job would compete with a build).
+
+Ollama needs no lock: its memory is counted in `MemAvailable`, and after a game
+the arbiter publishes `idle` only once Ollama is restored, so a job never
+starts in the middle of the reload.
+
+Admission is a start condition, not enforcement; the cgroup ceilings are the
+enforcement. Admission and `compile-gate` are separate checks, so a compile and
+a job that start in the same instant could both pass. Both run under their own
+caps (8 GiB and 7 GiB), so that rare overlap is bounded, not unsafe.
+
+### Suspend without an inhibitor (M6)
+
+`Conflicts=sleep.target` stops CI before sleep. The danger is the reverse
+direction: `systemctl start` defaults to `--job-mode=replace`, and a start
+that conflicts with a queued `sleep.target` start would cancel the suspend.
+Jobs are therefore started only with
+
+    helix-ci-platform start INSTANCE     # systemctl start --job-mode=fail --no-block helix-ci-job@INSTANCE.service
+
+A start that lands during a suspend fails, and the suspend proceeds. The
+launcher and dispatcher must start jobs through this command (or the same
+`--job-mode=fail`). No CI timer may set `WakeSystem`.
+
+### Gaming preemption
+
+`helix-resources daemon` gains a repeatable `--preempt-slice NAME`
+(`helix.resources.preemptibleSlices`, which this module sets to
+`[ "helix-ci.slice" ]`). See `docs/resource-arbitration.md`.
+
+### Scratch storage (M7)
+
+A fixed 16 GiB ext4 image, `/mnt/helix_ssd_a/.helix-ci-scratch.img`,
+loop-mounted at `/var/lib/helix-ci` (`nosuid,nodev,noexec`).
+
+- **Why helix_ssd_a.** It is a SATA SSD separate from the root NVMe (system,
+  nix-daemon, desktop) and from `games_nvme`. Helix's I/O scheduler is `none`,
+  so I/O weights are not enforced; a separate device is the only isolation
+  that works. On 2026-12-23 it had about 129 GiB free. The root NVMe had about
+  72 GiB free and holds the Nix store, so a permanent 16 GiB allocation there
+  costs the system headroom it needs for builds and generations. `games_nvme`
+  is the gaming disk.
+- **hamComp's headroom.** hamComp's storage check defers its compile when the
+  host volume of its workspace image (also helix_ssd_a) has less free space
+  than max(10%, 50 GiB): about 92 GiB here. `helix-cistore-image.service`
+  creates the image only if, afterwards, that reserve plus a 2 GiB margin still
+  holds (plus hamComp's initial image size, if its image does not exist yet),
+  using the same formula. It runs after hamComp's own image creation. On
+  2026-12-23 that leaves about 21 GiB above hamComp's reserve, down from 37.
+  The image is allocated up front (not sparse), created once, and never grown,
+  reformatted or deleted unattended. Creation refuses unless every directory
+  down to the image's is root-owned and not group- or other-writable (no
+  symlinks), and formats the new file through its open descriptor
+  (`/proc/self/fd/N`), never by a path that could be swapped. It runs with
+  `PrivateDevices=yes`: the loop device is set up later by the mount unit, so
+  it needs no device node.
+- **Fail closed, never onto root.** The mount is not in fstab, is not `nofail`
+  and has no automount (an autofs stub would satisfy
+  `ConditionPathIsMountPoint` with the image absent). It is mounted only as a
+  dependency of a CI unit or recovery. Every CI unit has
+  `RequiresMountsFor=/var/lib/helix-ci` and `ConditionPathIsMountPoint`, and
+  admission checks the mount's backing file. If the SSD or image is missing,
+  nothing CI runs; boot is unaffected. No tmpfiles rule creates anything under
+  the mount point, because on an unmounted image it would land on the root
+  disk; recovery creates the layout after verifying the mount.
+
+Layout (created by recovery, root-owned): `scratch/<instance>/` per job (the
+launcher's working directory; the instance name is the systemd instance),
+`results/` (records, rotated: older than 30 days, then oldest first above
+4 GiB) and `recovery/cancelled.jsonl` (one line per cancelled job, one rotated
+generation at 1 MiB).
+
+### Recovery
+
+`helix-cistore-recover.service` (at boot, kept active; admission requires it)
+and `helix-cistore-resume.service` (after every resume) run
+`helix-ci-platform recover`. They are named outside the `helix-ci-` prefix,
+so they run even when no CI unit may. Recovery:
+
+1. refuses unless `/var/lib/helix-ci` is the expected image;
+2. if any `helix-ci-*` service is running, or a job instance has a queued
+   start (its launcher has prepared its scratch), leaves scratch alone: its
+   owner is alive and will collect it. A CI service merely queued behind
+   recovery at boot has not run and owns nothing;
+3. otherwise records every scratch entry as `cancelled` (cause `boot` or
+   `resume`) and removes it, then clears failed job units (`reset-failed`), so
+   a job SIGKILLed at a stop leaves no residue;
+4. rotates `results/`.
+
+It never reads a file a job wrote: it lists names, reads metadata and unlinks,
+through directory descriptors that never follow a symlink. Recovery and image
+creation run at idle CPU priority (`SCHED_IDLE`, nice 19) with the idle I/O
+class, which Helix's `none` scheduler does not enforce, and without device
+nodes.
+
+### Composition with the launcher
+
+The launcher increment defines `helix-ci-job@.service`, and the dispatcher
+increment defines its own `helix-ci-*` units. They get the platform drop-ins
+automatically. What they must do in return:
+
+- start jobs only through `helix-ci-platform start` (`--job-mode=fail`);
+- keep each job's working files in `/var/lib/helix-ci/scratch/<instance>/`;
+- not redefine `helix-ci.slice` with different values (it is defined here);
+- treat a job stopped by the arbiter, by sleep or by recovery as `cancelled`,
+  and requeue it.
+
+### Owner acceptance on Helix (not verifiable offline)
+
+Each needs the platform and the launcher enabled and activated.
+
+- **Game during a job.** Start a game through `helix-game` while a job runs.
+  The job stops within about 2 s (`journalctl -u helix-resource-arbiter`, and
+  `systemctl status helix-ci.slice`), `helix-resources status` reaches
+  `gaming` without waiting for it, and no `helix-ci-*` unit starts until the
+  game exits.
+- **Suspend during a job.** `systemctl suspend` while a job runs. The job stops
+  before sleep (journal: stopped by `sleep.target`), the machine suspends
+  promptly, and after resume `helix-cistore-resume` records the job as
+  `cancelled` and scratch is empty.
+- **Start during a suspend.** Run `helix-ci-platform start probe` immediately
+  after `systemctl suspend`. The start fails and the suspend proceeds.
+- **Reboot mid-job.** After the reboot, `helix-cistore-recover` records the job
+  as `cancelled` and scratch is empty.
+- **Storage absent.** With the image's SSD unavailable (or the image renamed),
+  no CI unit starts and nothing appears under `/var/lib/helix-ci` on the root
+  disk.
