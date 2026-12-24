@@ -52,6 +52,10 @@ The current boundaries are:
 - `hamBay` and the owner-inbox repository own the owner inbox, decisions and the signing
   ceremony. `nixos-helix` only packages hamBay from a vendored snapshot and
   provides the system `ssh-keygen` and 1Password agent the ceremony uses.
+- `hamLife` owns contained verification of candidate changes: its sandbox,
+  which tests run and how outcomes are reported. `nixos-helix` only provides
+  `hamlife-verify-python3`, the pinned python3 with the Ham test dependencies
+  (PySide6, cryptography), in the system profile.
 
 Host facts may be repeated where a client genuinely needs them, but authority
 must not be duplicated. For example, Helix may choose `192.168.1.8` as its DNS
