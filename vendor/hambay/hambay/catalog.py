@@ -162,6 +162,43 @@ def batch_facts(raw):
             "needs_individual": raw.get("needs_individual") is True or cls == "C", "why": _text(raw.get("why"), 300), "member": member}
 
 
+VERIFY_OUTCOMES = ("pass", "skipped", "no-tests", "preexisting", "fail", "unavailable", "unknown")
+
+
+def display_facts(raw):
+    """``display`` (commissioning contract v2): the exact name, PR number, label and title hamLife publishes; None when absent.
+    The title is the source issue's title: factory PR titles are generic ("hamLife #606: engineering candidate")."""
+    if not isinstance(raw, dict):
+        return None
+    pr = raw.get("pr") if type(raw.get("pr")) is int and raw.get("pr") > 0 else None
+    repo = _text(raw.get("repo"), 100)
+    label = _text(raw.get("label"), 120) or ("%s #%d" % (repo, pr) if repo and pr else None)
+    return {"repo": repo, "pr": pr, "label": label, "title": _text(raw.get("title"), 200), "issue": _text(raw.get("issue"), 120)}
+
+
+def verification_facts(raw):
+    """``verification`` (schema 1), computed by hamLife now from the slot's current verify-evidence record, never the brief written at
+    presentation. ``verified`` counts only when the record is for the item's reviewed head (``current``). None when absent."""
+    if not isinstance(raw, dict) or raw.get("schema") != 1 or type(raw.get("verified")) is not bool:
+        return None
+    counts = raw.get("counts")
+    counts = ({k: counts[k] for k in ("ran", "passed", "failed", "skipped") if type(counts.get(k)) is int}
+              if isinstance(counts, dict) else None)
+    current = raw.get("current") is True
+    return {"outcome": raw.get("outcome") if raw.get("outcome") in VERIFY_OUTCOMES else "unknown",
+            "verified": raw["verified"] and current, "current": current, "line": _text(raw.get("line"), 300),
+            "counts": counts or None, "recorded_at": raw.get("recorded_at") if isinstance(raw.get("recorded_at"), (int, float)) else None}
+
+
+def mergeable_facts(raw):
+    """``mergeable`` as GitHub last reported it (hamLife's display cache): True, False or None (not observed); None when absent."""
+    if not isinstance(raw, dict):
+        return None
+    value = raw.get("value")
+    return {"value": value if type(value) is bool else None,
+            "observed_at": raw.get("observed_at") if isinstance(raw.get("observed_at"), (int, float)) else None}
+
+
 def acceptance_facts(raw):
     """``inbox.batch_acceptance`` (schema 1), cleaned; None when absent or malformed (an older hamLife)."""
     if not isinstance(raw, dict) or raw.get("schema") != 1 or type(raw.get("active")) is not bool:
@@ -195,7 +232,10 @@ def product(item, export):
             # no isolated preview is qualified for any Ham yet (charter #249 slice 3); say so rather than invent one
             "preview": None,
             "media": _media(item.get("media")),
-            "batch": batch_facts(item.get("batch"))}
+            "batch": batch_facts(item.get("batch")),
+            "display": display_facts(item.get("display")),
+            "verification": verification_facts(item.get("verification")),
+            "mergeable": mergeable_facts(item.get("mergeable"))}
 
 
 def in_use(record):
