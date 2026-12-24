@@ -126,6 +126,50 @@ def _ham_of(item, mk, com):
     return model._ham(repo) or None  # noqa: SLF001
 
 
+MEDIA_KINDS = ("screenshot", "demo")
+MEDIA_ROLES = ("before", "after")
+MAX_MEDIA = 6
+
+
+def _media(raw):
+    """Cleaned media entries (at most MAX_MEDIA); malformed or unknown-kind entries are dropped. Refs are only text, never opened."""
+    out = []
+    for m in raw if isinstance(raw, list) else ():
+        if len(out) >= MAX_MEDIA:
+            break
+        if not isinstance(m, dict) or m.get("kind") not in MEDIA_KINDS:
+            continue
+        role = m.get("role")
+        out.append({"kind": m["kind"], "role": role if role in MEDIA_ROLES else None,
+                    "caption": _text(m.get("caption"), 200), "ref": _text(m.get("ref"), 300)})
+    return out
+
+
+ACCEPTANCE_STATES = ("single", "open", "closed", "unknown")
+BATCH_CLASSES = ("A", "B", "C", "D", "E")
+
+
+def batch_facts(raw):
+    """An item's ``batch`` block from ``hamlife inbox --json`` (schema 1), cleaned; None when absent or malformed (an older hamLife).
+    Informational only: hamLife's batch-prepare re-derives and enforces everything."""
+    if not isinstance(raw, dict) or raw.get("schema") != 1 or type(raw.get("batchable")) is not bool:
+        return None
+    cls = raw.get("class") if raw.get("class") in BATCH_CLASSES else None
+    m = raw.get("member")
+    member = ({"repo": m["repo"], "pr": m["pr"], "head": m["head"]}
+              if isinstance(m, dict) and isinstance(m.get("repo"), str) and type(m.get("pr")) is int and isinstance(m.get("head"), str) else None)
+    return {"class": cls, "batchable": raw["batchable"] and cls in ("A", "B", "C"),
+            "needs_individual": raw.get("needs_individual") is True or cls == "C", "why": _text(raw.get("why"), 300), "member": member}
+
+
+def acceptance_facts(raw):
+    """``inbox.batch_acceptance`` (schema 1), cleaned; None when absent or malformed (an older hamLife)."""
+    if not isinstance(raw, dict) or raw.get("schema") != 1 or type(raw.get("active")) is not bool:
+        return None
+    state = raw.get("state") if raw.get("state") in ACCEPTANCE_STATES else "unknown"
+    return {"active": raw["active"] and state == "open", "state": state}
+
+
 def product(item, export):
     """One product card for an owner-lane (or deferred) inbox item."""
     node = (export.get("nodes") or {}).get(item.get("id"))
@@ -149,7 +193,9 @@ def product(item, export):
             "until": _text(item.get("until"), 40), "signed": item.get("signed"),
             "presented_at": _epoch(times.get("presented") or times.get("candidate_ready")),
             # no isolated preview is qualified for any Ham yet (charter #249 slice 3); say so rather than invent one
-            "preview": None}
+            "preview": None,
+            "media": _media(item.get("media")),
+            "batch": batch_facts(item.get("batch"))}
 
 
 def in_use(record):
@@ -247,7 +293,7 @@ def catalogue(export, age, now=None):
     ``state`` follows ``model.shelves``: 'unavailable' (no readable inbox), 'stale', 'empty' or 'ready'.
     """
     out = {"state": "unavailable", "arrivals": [], "deferred": [], "returned": [], "collection": [], "direct": [],
-           "counts": None, "skipped": 0}
+           "counts": None, "skipped": 0, "batch_acceptance": None}
     if not isinstance(export, dict):
         return out
     box = export.get("inbox")
@@ -258,6 +304,7 @@ def catalogue(export, age, now=None):
         return out
     lanes = box.get("lanes") or {}
     out["counts"] = dict(box.get("counts") or {})
+    out["batch_acceptance"] = acceptance_facts(box.get("batch_acceptance"))
     by_id = {}
     for lane in ("owner_decision", "ready_for_acceptance", "deferred", "done", "hamlife"):
         for it in lanes.get(lane) or ():

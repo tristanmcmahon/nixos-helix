@@ -58,6 +58,125 @@ def evidence_lines(card):
     return out
 
 
+def evidence_badge(card):
+    """(text, tone) for the arrival card badge, naming whichever proof is missing (pure; never raises on odd input)."""
+    q = card.get("qualification") if isinstance(card, dict) else None
+    q = q if isinstance(q, dict) else {}
+    r = q.get("review")
+    verdict = r.get("verdict") if isinstance(r, dict) else None
+    verdict = verdict if isinstance(verdict, str) and verdict else None
+    ci = bool(q.get("ci"))
+    if verdict == "fit" and ci:
+        return ("Reviewed CI passed", "good")
+    if verdict is None:
+        return ("No review recorded CI passed" if ci else "No review or CI recorded", "warn")
+    if ci:
+        return ("Review: %s CI passed" % verdict, "warn")
+    return ("Review %s no CI recorded" % verdict, "warn")
+
+
+NO_MEDIA = "No screenshots or recorded demos are attached to this arrival"
+
+
+def media_caption(card):
+    """One plain line saying what visuals are attached (pure; nothing is loaded or decoded)."""
+    media = (card or {}).get("media")
+    media = [m for m in media if isinstance(m, dict)] if isinstance(media, list) else []
+    shots = sum(1 for m in media if m.get("kind") == "screenshot")
+    demos = sum(1 for m in media if m.get("kind") == "demo")
+    if not shots and not demos:
+        return NO_MEDIA
+    parts = []
+    if shots:
+        parts.append("%d screenshot%s" % (shots, "" if shots == 1 else "s"))
+    if demos:
+        parts.append("%d recorded demo%s" % (demos, "" if demos == 1 else "s"))
+    text = ", ".join(parts)
+    roles = {m.get("role") for m in media}
+    if "before" in roles and "after" in roles:
+        text += " (before and after)"
+    elif "before" in roles:
+        text += " (before)"
+    elif "after" in roles:
+        text += " (after)"
+    return text
+
+
+_MEDIA_KIND_LABEL = {"screenshot": "Screenshot", "demo": "Recorded demo (recording, not live)"}
+_MEDIA_ROLE_LABEL = {"before": "Before", "after": "After"}
+
+
+def media_lines(card, limit=4):
+    """One display line per attached media entry, in order, plus a final '+N more' when truncated (pure).
+    '<Screenshot|Recorded demo (recording, not live)> - <Before|After|> - <caption or "no caption">'.
+    Non-dict entries and unknown kinds are skipped; a ref is never read, opened or shown."""
+    media = card.get("media") if isinstance(card, dict) else None
+    if not isinstance(media, list):
+        return []
+    try:
+        limit = max(0, int(limit))
+    except (TypeError, ValueError):
+        limit = 4
+    out = []
+    for m in media:
+        if not isinstance(m, dict) or m.get("kind") not in _MEDIA_KIND_LABEL:
+            continue
+        cap = m.get("caption")
+        cap = " ".join(cap.split()) if isinstance(cap, str) else ""
+        role = m.get("role")
+        role = _MEDIA_ROLE_LABEL.get(role, "") if isinstance(role, str) else ""
+        line = "%s - %s - %s" % (_MEDIA_KIND_LABEL[m["kind"]], role, cap or "no caption")
+        out.append(line.encode("ascii", "replace").decode("ascii"))
+    if len(out) > limit:
+        out = out[:limit] + ["+%d more" % (len(out) - limit)]
+    return out
+
+
+def card_media_line(card):
+    """The one-line media caption an arrival card shows (pure; no media ref is ever opened)."""
+    return media_caption(card)
+
+
+def try_line(card):
+    """The stage's 'Try it' sentence (pure). It never claims a live or qualified preview: a recorded demo is marked as a recording."""
+    ident = card.get("identity_art") if isinstance(card, dict) else None
+    name = (ident.get("display") if isinstance(ident, dict) else None) or "this Ham"
+    media = card.get("media") if isinstance(card, dict) else None
+    kinds = {m.get("kind") for m in media if isinstance(m, dict)} if isinstance(media, list) else set()
+    if "demo" in kinds:
+        return ("Try it: no isolated preview is qualified for %s yet. "
+                "A recorded demonstration is attached (a recording, not the live product)." % name)
+    text = "Try it: no isolated preview is qualified for %s yet. Inspect the reviewed change instead (O)." % name
+    if "screenshot" in kinds:
+        text += " Screenshots are attached."
+    return text
+
+
+NO_LIMITATIONS = "No known limitations recorded"
+
+
+def limitation_lines(card, limit=3):
+    """Up to ``limit`` cleaned limitation strings plus a final '+N more' when truncated; a truthful placeholder when none are recorded.
+    Tolerates a missing card, a missing or non-list 'limitations', and non-string or blank entries (they are skipped)."""
+    raw = card.get("limitations") if isinstance(card, dict) else None
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        raw = []
+    items = [" ".join(s.split()) for s in raw if isinstance(s, str)]
+    items = [s for s in items if s]
+    try:
+        limit = max(0, int(limit))
+    except (TypeError, ValueError):
+        limit = 3
+    if not items:
+        return [NO_LIMITATIONS]
+    out = items[:limit]
+    if len(items) > limit:
+        out.append("+%d more" % (len(items) - limit))
+    return out
+
+
 # --------------------------------------------------------------------------------------------- stage
 class ProductStage(Canvas):
     """The hero: one product presented large, on a plinth, with its case and its qualification plaques."""
@@ -130,12 +249,28 @@ class ProductStage(Canvas):
         if why_lines >= 1:
             y += paint.text(p, x, y, min(w, self.u(900)), card.get("why"), self.f("body"), c("ivory2"), max_lines=why_lines, leading=1.25)
         y += self.u(16)
+        lim = limitation_lines(card)
+        lim_lh = self.u(20)
+        lim_y = plaques_y - self.u(12) - len(lim) * lim_lh
         if y + self.u(30) < plaques_y:
             # the commissioning viewport, stated truthfully: no isolated preview is qualified yet (charter #249 slice 3)
             p.setPen(QPen(c("line2"), 1, Qt.PenStyle.DashLine))
             p.drawLine(QPointF(x, y + self.u(10)), QPointF(x + self.u(18), y + self.u(10)))
-            paint.line(p, x + self.u(28), y, "Try it: no isolated preview is qualified for %s yet. Inspect the reviewed change instead (O)."
-                       % (ident.get("display") or "this Ham"), self.f("small"), c("dim"), w - self.u(28))
+            paint.line(p, x + self.u(28), y, try_line(card), self.f("small"), c("dim"), w - self.u(28))
+            y += self.u(26)
+            if y + self.u(30) < plaques_y:
+                paint.line(p, x + self.u(28), y, media_caption(card), self.f("small"), c("dim"), w - self.u(28))
+                # per-media lines hang below the caption without moving y: each is painted only while the
+                # limitations block below still has the room it had before (same check as that block)
+                for i, mtext in enumerate(media_lines(card)):
+                    my = y + (i + 1) * self.u(20)
+                    if my + self.u(40) >= lim_y:
+                        break
+                    paint.line(p, x + self.u(28), my, mtext, self.f("small"), c("dim"), w - self.u(28))
+        if y + self.u(40) < lim_y:      # only when there is vertical room, like the 'Try it' line
+            for i, text in enumerate(lim):
+                paint.line(p, x, lim_y + i * lim_lh, ("Limitation: " if text != NO_LIMITATIONS and not text.startswith("+") else "") + text,
+                           self.f("small"), c("dim"), w)
         self.paint_plaques(p, x, plaques_y, w, card)
         if hint_room:
             paint.line(p, x, r.height() - self.u(40), "Enter  inspect      A  accept      R  return for work      D  defer      ←  →  browse",
@@ -225,12 +360,13 @@ class ArrivalCard(Canvas):
         paint.line(p, tx, r.top() + self.u(22), ident.get("display") or "", self.f("label"), c("ivory2"), r.right() - tx - self.u(76))
         if self.ordinal:
             paint.line(p, r.right() - self.u(64), r.top() + self.u(20), self.ordinal, self.f("mono"), c("faint"), self.u(56))
-        q = self.card.get("qualification") or {}
-        good = bool((q.get("review") or {}).get("verdict") == "fit" and q.get("ci"))
-        paint.line(p, tx, r.top() + self.u(42), "Reviewed · CI passed" if good else "Evidence incomplete", self.f("small"),
-                   c("good") if good else c("warn"), r.right() - tx - self.u(12))
+        badge, tone = evidence_badge(self.card)
+        paint.line(p, tx, r.top() + self.u(42), badge, self.f("small"),
+                   c("good") if tone == "good" else c("warn"), r.right() - tx - self.u(12))
         paint.text(p, r.left() + self.u(18), r.top() + self.u(82), r.width() - self.u(36), self.card.get("title"), self.f("card"),
-                   c("ivory") if self.selected else c("ivory2"), max_lines=3, leading=1.1)
+                   c("ivory") if self.selected else c("ivory2"), max_lines=2, leading=1.1)
+        paint.line(p, r.left() + self.u(18), r.bottom() - self.u(26), card_media_line(self.card), self.f("small"), c("dim"),
+                   r.width() - self.u(36))
         if self.hasFocus():
             p.setPen(QPen(c("amber", 0.5), 1, Qt.PenStyle.DashLine))
             p.drawRoundedRect(r.adjusted(3, 3, -3, -3), self.u(3), self.u(3))
@@ -275,6 +411,11 @@ class Shelf(QScrollArea):
 
 
 # --------------------------------------------------------------------------------------------- states
+def state_copy(mode):
+    """(tone, head, body) for a state-plate mode; unknown modes fall back to the unreadable copy. Pure: no painting."""
+    return StatePlate.COPY.get(mode, StatePlate.COPY["unreadable"])
+
+
 class StatePlate(Canvas):
     """Full-bleed state: unreadable, unavailable, stale or empty. Never ambiguous."""
 
@@ -283,6 +424,8 @@ class StatePlate(Canvas):
                        "an empty bay. hamLife's inbox is the only source of truth."),
         "unavailable": ("bad", "hamLife is not reachable from here", "hamBay reads the owner inbox from the hamLife pilot checkout on this "
                         "machine. It was not found, so nothing can be shown."),
+        "stale": ("warn", "The inbox read is out of date", "The last good read of hamLife's inbox is over an hour old. hamBay will not "
+                  "show it as current. Press F5 to try again."),
         "loading": ("info", "Reading hamLife's inbox", "One moment."),
         "empty": ("good", "Nothing new in the bay", "Every finished capability has been decided. The factory is still at work; new arrivals "
                   "appear here once they are independently reviewed and pass CI."),
@@ -304,7 +447,7 @@ class StatePlate(Canvas):
         g.setColorAt(0, c("graphite2"))
         g.setColorAt(1, c("graphite"))
         p.fillRect(r, g)
-        tone, head, body = self.COPY.get(self.mode, self.COPY["unreadable"])
+        tone, head, body = state_copy(self.mode)
         if self.mode == "empty" and self.caution:
             tone, head, body = ("warn", "Nothing new in hamLife's inbox", "hamLife's inbox has nothing awaiting you, but the Observatory "
                                 "lists items that hamBay does not see. Refresh before treating everything as decided.")
@@ -315,7 +458,10 @@ class StatePlate(Canvas):
         w = min(r.width() - self.u(80), self.u(760))
         x = cx - w / 2
         y = cy + rad * 1.5
-        paint.line(p, x, y, {"bad": "Inbox unavailable", "good": "All decided", "warn": "Check before relying on this"}.get(tone, ""), self.f("kicker"), QColor(TONE[tone]), w)
+        kicker = {"bad": "Inbox unavailable", "good": "All decided", "warn": "Check before relying on this"}.get(tone, "")
+        if self.mode == "stale" and tone == "warn":
+            kicker = "Out of date"
+        paint.line(p, x, y, kicker, self.f("kicker"), QColor(TONE[tone]), w)
         y += self.u(30)
         y += paint.text(p, x, y, w, head, self.f("title"), c("ivory"), max_lines=2)
         y += self.u(12)
@@ -350,9 +496,9 @@ IN_USE_TONE = {"in_use": "good", "merged_not_in_use": "warn", "unknown": "info"}
 def merge_word(row):
     if row.get("kind") == "direct":
         return "good", "Merged by you"
-    if row["merged"] is True:
+    if row.get("merged") is True:
         return "good", "Merged" + (" · reviewed head" if row.get("head") else "")
-    if row["merged"] is False:
+    if row.get("merged") is False:
         return "warn", "Merge pending · hamLife merges at its next tick"
     return "info", "Merge · not recorded"
 
@@ -360,6 +506,23 @@ def merge_word(row):
 def in_use_word(row):
     use = row.get("in_use") or {"state": "unknown", "label": "In use · unknown"}
     return IN_USE_TONE.get(use.get("state"), "info"), use.get("label") or "In use · unknown"
+
+
+def row_summary(row):
+    """One truthful line from a collection row's recorded fields only: date - merge - in use. Never raises."""
+    if not isinstance(row, dict):
+        return "No record"
+    try:
+        at = row.get("at")
+        date = paint.day(at) if at else "Date not recorded"
+    except (TypeError, ValueError, OverflowError, OSError):
+        date = "Date not recorded"
+    parts = [date]
+    if row.get("kind") == "direct" or row.get("accepted") == "direct":
+        parts.append("Direct (owner-merged)")
+    parts.append(merge_word(row)[1])
+    parts.append(in_use_word(row)[1])
+    return " - ".join(parts)
 
 
 def collection_rows(cat):
@@ -482,6 +645,10 @@ class CollectionCanvas(Canvas):
             if sx > x + w - self.u(60):
                 break
         paint.rule(p, tx, x + w, y + self.u(48), "graphite2")
+
+    def row_text(self, row):
+        """The row's one-line summary (no tooltip hook exists yet, so nothing else is wired to it)."""
+        return row_summary(row)
 
     def row_at(self, pos):
         for rect, row in self.rows_at:

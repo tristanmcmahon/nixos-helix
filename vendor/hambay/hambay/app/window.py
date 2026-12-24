@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QMainWindow, QPushButton, QS
 from .. import catalog, model, source
 from . import theme, views
 from .. import ceremony, decide
+from .batch import BatchDialog
 from .decision import DecisionDialog, has_pending
 from .detail import DetailCanvas
 from .summary import Summary
@@ -42,15 +43,16 @@ def settings():
 
 
 class Window(QMainWindow):
-    def __init__(self, reader=None, feed_reader=None, clock=time.time, prefs=None, dialog=DecisionDialog):
+    def __init__(self, reader=None, feed_reader=None, clock=time.time, prefs=None, dialog=DecisionDialog, batch_dialog=BatchDialog):
         super().__init__()
         self.reader = reader or source.Reader(clock=clock)
         self.feed_reader = feed_reader or (lambda: source.read_feed(self.prefs.value("observatory/feed") or os.environ.get("HAMBAY_LIVE_FEED")))
-        self.clock, self.dialog_cls = clock, dialog
+        self.clock, self.dialog_cls, self.batch_dialog_cls = clock, dialog, batch_dialog
         self.prefs = prefs if prefs is not None else settings()
         self.snapshot, self.good, self.cat = None, None, None
         self.selected, self.page, self.busy, self.reading = None, "summary", False, False
         self.origin = "arrivals"
+        self.queue_ids, self.queue_done = [], []
         self.zoom = float(self.prefs.value("view/zoom", 1.0))
         self.grouping = self.prefs.value("collection/grouping", "ham")
         self.scale = 1.0
@@ -165,7 +167,11 @@ class Window(QMainWindow):
         self.state_plate = views.StatePlate()
         self.stack.addWidget(self.state_plate)
         self.summary = Summary()
+        self.viewed = set()          # (id, digest, head) of every card whose detail was opened this session; never persisted
+        self.summary.viewed = self.viewed
         self.summary.inspect.connect(self.inspect_summary)
+        self.summary.review_queue.connect(self.start_queue)
+        self.summary.batch_review.connect(self.start_batch)
         self.stack.addWidget(self.summary)
         self.setCentralWidget(root)
         self.show_page("summary")
@@ -264,10 +270,23 @@ class Window(QMainWindow):
         count = "%d" % len(rows) + ("  +  %d direct" % len(direct) if direct else "")
         self.tab_collection.setText("My collection  %s" % count if cat["state"] in ("ready", "empty") else "My collection  ?")
         ids = [c_["id"] for c_ in self.arrivals()]
+        self.summary.acceptance = cat.get("batch_acceptance")
         self.summary.populate(self.arrivals(), self.scale)
+        self.summary.set_acceptance(cat.get("batch_acceptance"))
         old = [w.card["id"] for w in self.shelf.cards]
         was = self.selected
+        queued_next = None
+        if self.queue_ids:
+            # an item decided elsewhere (gone from the inbox) counts as done; never pick a vanished one
+            for cid in self.queue_ids:
+                if cid not in ids and cid not in self.queue_done:
+                    self.queue_done.append(cid)
+            queued_next = model.next_in_queue(self.queue_ids, self.queue_done, was)
+            if all(cid in self.queue_done for cid in self.queue_ids):
+                self.queue_ids, self.queue_done = [], []
         self.selected = model.reselect(old, ids, self.selected or self.prefs.value("view/selected"))
+        if queued_next is not None and was is not None and was not in ids:
+            self.selected = queued_next
         if self.page == "detail" and was is not None and self.selected != was:
             self.page = self.origin      # the item being read is gone: never swap another item in under the owner's Accept button
         cards = []
@@ -302,7 +321,20 @@ class Window(QMainWindow):
             self.select(cid)
             self.show_page("detail")
 
+    def start_queue(self, ids):
+        """Ticked arrivals, in shelf order, decided one after another. Opens no dialog: the owner presses A/R/D each time."""
+        if self.page != "summary" or self.busy:
+            return
+        queue = model.queue(ids, self.arrivals())
+        if not queue:
+            return
+        self.queue_ids, self.queue_done = queue, []
+        self.select(queue[0])
+        self.show_page("detail")
+
     def go_back(self):
+        if self.page == "detail":
+            self.queue_ids, self.queue_done = [], []     # leaving the item ends the queue
         self.show_page(self.origin if self.page == "detail" else "summary")
 
     def show_page(self, page):
@@ -317,7 +349,11 @@ class Window(QMainWindow):
         self.tab_summary.setChecked(self.page == "summary")
         self.tab_arrivals.setChecked(self.page in ("arrivals", "detail"))
         self.tab_collection.setChecked(self.page == "collection")
+        if self.page == "detail" and self.current() is not None:
+            card = self.current()
+            self.viewed.add((card["id"], card["identity"]["digest"], card["identity"]["head"]))
         if self.page == "summary" and state == "ready":
+            self.summary.count()                 # what was opened since may turn a tick individual
             self.stack.setCurrentWidget(self.summary)
         elif self.page == "collection" and state in ("ready", "empty"):
             self.stack.setCurrentIndex(2)
@@ -339,7 +375,7 @@ class Window(QMainWindow):
                 extra = ("hamLife is handling %s item%s and has %s queued for engineering. Press 2 for your collection."
                          % (counts.get("hamlife", "?"), "" if counts.get("hamlife") == 1 else "s", counts.get("engineering", "?")))
             elif state == "stale":
-                mode = "unreadable"
+                mode = "stale"
                 detail = "the last good read is more than an hour old and the inbox cannot be read now (%s)" % (
                     (self.snapshot.reason if self.snapshot else None) or "no reason given")
             else:
@@ -403,6 +439,20 @@ class Window(QMainWindow):
             return
         self._run_dialog(card, choice)
 
+    def start_batch(self, members):
+        """The ticked, batchable arrivals [(item, digest, how)]: open the batch confirmation dialog. Opening it lets hamLife prepare
+        the manifest (which signs nothing); only the owner's typed digest and click in that dialog lead to ONE signature."""
+        if self.page != "summary" or self.busy or (self.cat or {}).get("state") != "ready" or not members:
+            return
+        self.busy = True
+        try:
+            dlg = self.batch_dialog_cls(members, self, scale=min(self.scale, 1.6))
+            dlg.settled.connect(lambda _code: self.refresh())
+            dlg.exec()
+        finally:
+            self.busy = False
+        self.refresh()
+
     def record_pending(self):
         card = self.current()
         if card is None or self.busy:
@@ -416,16 +466,33 @@ class Window(QMainWindow):
 
     def _run_dialog(self, card, choice, record_only=False):
         self.busy = True
+        settled = []
         try:
             kw = {"record_only": True} if record_only else {}
             dlg = self.dialog_cls(card, choice, self, scale=min(self.scale, 1.6), **kw)
-            dlg.settled.connect(lambda _code: self.refresh())
+            dlg.settled.connect(lambda code: (settled.append(code), self.refresh()))
             if hasattr(dlg, "show_item"):
                 dlg.show_item.connect(lambda page, _cid: setattr(self, "page", page))
             dlg.exec()
         finally:
             self.busy = False
+        self._advance_queue(card, choice, settled)
         self.refresh()
+
+    def _advance_queue(self, card, choice, settled):
+        if not self.queue_ids or card.get("id") not in self.queue_ids:
+            return
+        done = bool(settled) and settled[-1] in (0, "0", "done")
+        outcome = ("deferred" if choice == "defer" else "recorded") if done else "retry"
+        step = model.advance(self.queue_ids, self.queue_done, card["id"], outcome)
+        self.queue_done = step["done"]
+        if step["next"] is not None:
+            self.select(step["next"])
+            if self.page != "detail":
+                self.show_page("detail")
+        else:
+            self.queue_ids, self.queue_done = [], []
+            self.show_page(self.origin)
 
     # ------------------------------------------------------------------------------------------- scale
     def set_zoom(self, zoom):
