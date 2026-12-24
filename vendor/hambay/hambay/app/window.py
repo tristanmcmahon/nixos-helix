@@ -167,8 +167,6 @@ class Window(QMainWindow):
         self.state_plate = views.StatePlate()
         self.stack.addWidget(self.state_plate)
         self.summary = Summary()
-        self.viewed = set()          # (id, digest, head) of every card whose detail was opened this session; never persisted
-        self.summary.viewed = self.viewed
         self.summary.inspect.connect(self.inspect_summary)
         self.summary.review_queue.connect(self.start_queue)
         self.summary.batch_review.connect(self.start_batch)
@@ -349,11 +347,7 @@ class Window(QMainWindow):
         self.tab_summary.setChecked(self.page == "summary")
         self.tab_arrivals.setChecked(self.page in ("arrivals", "detail"))
         self.tab_collection.setChecked(self.page == "collection")
-        if self.page == "detail" and self.current() is not None:
-            card = self.current()
-            self.viewed.add((card["id"], card["identity"]["digest"], card["identity"]["head"]))
         if self.page == "summary" and state == "ready":
-            self.summary.count()                 # what was opened since may turn a tick individual
             self.stack.setCurrentWidget(self.summary)
         elif self.page == "collection" and state in ("ready", "empty"):
             self.stack.setCurrentIndex(2)
@@ -439,14 +433,16 @@ class Window(QMainWindow):
             return
         self._run_dialog(card, choice)
 
-    def start_batch(self, members):
-        """The ticked, batchable arrivals [(item, digest, how)]: open the batch confirmation dialog. Opening it lets hamLife prepare
-        the manifest (which signs nothing); only the owner's typed digest and click in that dialog lead to ONE signature."""
-        if self.page != "summary" or self.busy or (self.cat or {}).get("state") != "ready" or not members:
+    def start_batch(self, ids):
+        """The ticked batch members (item ids, desk order): open the batch review screen with exactly those cards. The screen collects
+        each class C confirmation, and only then lets hamLife prepare the manifest (which signs nothing); only the owner's typed
+        digest and click there lead to ONE signature."""
+        cards = [c for c in self.arrivals() if c["id"] in set(ids)]
+        if self.page != "summary" or self.busy or (self.cat or {}).get("state") != "ready" or not cards or len(cards) != len(set(ids)):
             return
         self.busy = True
         try:
-            dlg = self.batch_dialog_cls(members, self, scale=min(self.scale, 1.6))
+            dlg = self.batch_dialog_cls(cards, self, scale=min(self.scale, 1.6))
             dlg.settled.connect(lambda _code: self.refresh())
             dlg.exec()
         finally:
