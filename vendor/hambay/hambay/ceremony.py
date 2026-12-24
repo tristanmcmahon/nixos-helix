@@ -7,6 +7,7 @@ for exactly the item, decision and digest given on its command line:
     hambay-decide --item=ID --decision=accept|reject|defer --digest=SHA256 [--feedback=TEXT | --until=UTC]
     hambay-decide --item=ID --digest=SHA256 --record-pending     # record an already-signed decision; never re-signs
     hambay-decide --item=ID --digest=SHA256 --discard-pending    # set an unrecorded signature aside (moved, not deleted)
+    hambay-decide --batch ...                                     # the batch acceptance ceremony: see batch_ceremony.py
 
 1. Lock the item (a second ceremony for the same item is refused, not queued).
 2. Refuse if an earlier signed decision for this item is still unrecorded (record it instead; never overwritten).
@@ -68,6 +69,19 @@ ENV_PASS = ("HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "XDG_STATE_HOME", "XDG_
 RESULTS = {"done": 0, "refused": 2, "busy": 3, "settled": 4, "stale": 5, "prepare_failed": 6, "mismatch": 7,
            "sign_failed": 8, "record_failed": 9, "cancelled": 10, "unreadable": 11, "pending_record": 12,
            "discarded": 0}
+
+
+NO_AGENT = ("the 1Password SSH agent socket %s is missing, is not a socket, or is not owned by you (enable the agent); "
+            "nothing was prepared or signed")
+
+
+def agent_ok(path):
+    """The agent socket exists, is a socket and is owned by us: accept-sign.sh's and batch-sign.sh's check before signing."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return False
+    return stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid()
 
 
 class Stop(Exception):
@@ -372,6 +386,11 @@ class Ceremony:
             os.close(fd)
 
     def _perform(self, item, decision, digest, feedback, until):
+        from . import batch_ceremony    # imported here: the batch ceremony imports this module
+        for batch in batch_ceremony.BatchCeremony(pilot=self.pilot, state_dir=self.state_dir, lock_dir=self.lock_dir).pending():
+            if any(isinstance(m, dict) and m.get("item") == item for m in batch["data"].get("members") or ()):
+                raise Stop("pending_record", "a batch you signed that includes this item is not recorded yet; resume or destroy it from the "
+                           "summary desk first (nothing new was started)", txn=batch["txn"])
         waiting = pending(item, self.state_dir)
         if waiting is not None:
             _, _, archived = self._archive_if_stale(item, waiting)
@@ -382,6 +401,8 @@ class Ceremony:
                            until=d.get("until"), digest=d.get("digest"))
         if not self.ssh_keygen:
             raise Stop("refused", "ssh-keygen not found in %s" % SYSTEM_PATH)
+        if not agent_ok(self.agent):
+            raise Stop("refused", NO_AGENT % self.agent)
         self.step("check", "Checking the item is still awaiting you, unchanged")
         lane, it = self._where(item)
         if lane is None:
@@ -450,6 +471,10 @@ class Ceremony:
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if "--batch" in argv:      # the batch acceptance ceremony is its own protected module, with its own argv (batch_ceremony.py)
+        from . import batch_ceremony
+        return batch_ceremony.main(argv)
     p = argparse.ArgumentParser(prog="hambay-decide", description=__doc__.split("\n")[0])
     p.add_argument("--item", required=True)
     p.add_argument("--decision", choices=DECISIONS)
