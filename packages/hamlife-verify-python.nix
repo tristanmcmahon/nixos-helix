@@ -27,14 +27,14 @@ runCommand "hamlife-verify-python3"
     meta.mainProgram = "hamlife-verify-python3";
   }
   ''
-    # The build fails unless the interpreter starts Qt headless, as the
+    mkdir -p $out/bin
+    ln -s ${python}/bin/python3 $out/bin/hamlife-verify-python3
+    # The build fails unless the installed name starts Qt headless, as the
     # verification sandbox will.
-    HOME=$TMPDIR QT_QPA_PLATFORM=offscreen ${python}/bin/python3 -I -c '
+    HOME=$TMPDIR QT_QPA_PLATFORM=offscreen $out/bin/hamlife-verify-python3 -I -c '
     import cryptography
     from PySide6.QtWidgets import QApplication
     app = QApplication([])
     assert app.platformName() == "offscreen", app.platformName()
     '
-    mkdir -p $out/bin
-    ln -s ${python}/bin/python3 $out/bin/hamlife-verify-python3
   ''
