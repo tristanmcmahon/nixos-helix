@@ -308,16 +308,25 @@ function finishRecall() {
 // a video or something equally deliberate, whether or not Prime manages its
 // class. Nothing that raises, unminimizes, moves or un-fullscreens windows
 // may run over it: refuse and leave every window untouched.
-function fullscreenPresent(ctx) {
-    return workspace.windowList().some(w => onCanonical(w, ctx) && !w.minimized && w.fullScreen);
+//
+// Exception: a screenshot tool's capture or annotation window goes fullscreen
+// and is easily left open by accident (twice: 2026-12-23 and 2026-12-25, an
+// "Unsaved*" Spectacle capture). It is never a game or video, so it does not
+// block a Plane shortcut; the shortcut is the owner's deliberate request.
+const TRANSIENT_FULLSCREEN = new Set(["org.kde.spectacle", "spectacle"]);
+function blockingFullscreen(ctx) {
+    return workspace.windowList().find(w => onCanonical(w, ctx) && !w.minimized && w.fullScreen &&
+        !TRANSIENT_FULLSCREEN.has(String(w.resourceClass).toLowerCase())) || null;
+}
+function fullscreenPresent(ctx, what) {
+    const w = blockingFullscreen(ctx);
+    if (w && what) console.warn("DESKTOP_PRIME: fullscreen window (" + w.resourceClass + "); " + what + " refused");
+    return w !== null;
 }
 function recall() {
     const ctx = context();
     if (busy || !ctx) return;
-    if (fullscreenPresent(ctx)) {
-        console.warn("DESKTOP_PRIME: fullscreen window; recall refused");
-        return;
-    }
+    if (fullscreenPresent(ctx, "recall")) return;
     if (activePlane === "Gaze" && !leaveGaze()) return;
     if (activePlane === "Games" && !leaveGames()) return;
     settle.stop();
@@ -363,10 +372,7 @@ settle.timeout.connect(function () {
 function togglePlane() {
     const ctx = context();
     if (busy || !ctx || activePlane !== "Prime") return;
-    if (fullscreenPresent(ctx)) {
-        console.warn("DESKTOP_PRIME: fullscreen window; Plane mode refused");
-        return;
-    }
+    if (fullscreenPresent(ctx, "Plane mode")) return;
     settle.stop();
     if (plane) {
         restoreBorders();
@@ -407,10 +413,7 @@ function enterGaze() {
         gazeSlots.length < 1 || gazeSlots.length > 4 || panelInset <= 0 ||
         workspace.currentDesktop !== ctx.desktop) return false;
     // Do not disrupt fullscreen games or any other fullscreen window.
-    if (workspace.windowList().some(w => onCanonical(w,ctx) && !w.minimized && w.fullScreen)) {
-        console.warn("HELIX_PLANES: fullscreen window; Gaze refused");
-        return false;
-    }
+    if (fullscreenPresent(ctx, "Gaze")) return false;
     const gaze=[];
     for (const spec of gazeSlots) {
         const index=spec.cell;
@@ -485,7 +488,7 @@ function leaveGaze() {
     if (activePlane !== "Gaze" || !gazeSnapshot) return false;
     const ctx=context();
     if (!ctx || workspace.currentDesktop!==ctx.desktop ||
-        workspace.windowList().some(w=>onCanonical(w,ctx)&&!w.minimized&&w.fullScreen))
+        fullscreenPresent(ctx, "leaving Gaze"))
         return false;
     gazeVerify.stop();
     try {
@@ -533,10 +536,7 @@ function enterGames() {
     const ctx=context();
     if (!ctx || busy || activePlane!=="Prime" ||
         workspace.currentDesktop!==ctx.desktop) return false;
-    if (workspace.windowList().some(w=>onCanonical(w,ctx)&&!w.minimized&&w.fullScreen)) {
-        console.warn("HELIX_PLANES: fullscreen window; Games refused");
-        return false;
-    }
+    if (fullscreenPresent(ctx, "Games")) return false;
     const chosen=[];
     const browser=matches(layout.find(s=>s.name==="firefox"));
     if (browser.length>1) {
@@ -627,7 +627,7 @@ function leaveGames() {
     const ctx=context();
     if (!ctx || !gamesSnapshot || activePlane!=="Games" ||
         workspace.currentDesktop!==ctx.desktop ||
-        workspace.windowList().some(w=>onCanonical(w,ctx)&&!w.minimized&&w.fullScreen))
+        fullscreenPresent(ctx, "leaving Games"))
         return false;
     gamesVerify.stop();
     try {
