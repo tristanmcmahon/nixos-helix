@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Estate · Hosts</title>
+<link rel="stylesheet" href="estate.css">
+<script src="estate.js" defer></script>
+<script src="hosts.js" defer></script>
+</head>
+<body>
+<header style="display: flex; flex-direction: column; gap: 12px">
+  <div class="row"><h1>Estate</h1><span class="muted" id="clock"></span></div>
+  <div class="chips" id="chips"></div>
+</header>
+
+<section class="card" aria-label="helix">
+  <div class="row"><h2>helix</h2><span class="muted">workstation · RTX 5080</span><span class="muted mono" style="margin-left: auto" id="h-up"></span></div>
+  <div class="grid2">
+    <div class="tile"><div class="head"><span>CPU</span><span>24 h</span></div><span class="big" id="h-cpu">–</span><svg class="spark" id="h-cpu-s" aria-hidden="true"></svg></div>
+    <div class="tile"><div class="head"><span>Memory</span><span id="h-mem-of"></span></div><span class="big" id="h-mem">–</span><div class="meter"><div id="h-mem-m" style="width: 0"></div></div></div>
+    <div class="tile"><div class="head"><span>GPU</span><span id="h-gpu-sub"></span></div><span class="big" id="h-gpu">–</span><svg class="spark" id="h-gpu-s" aria-hidden="true"></svg></div>
+    <div class="tile"><div class="head"><span>Disk writes</span><span id="h-root"></span></div><span class="big" id="h-wr">–</span><svg class="spark" id="h-wr-s" aria-hidden="true"></svg></div>
+  </div>
+  <div class="temps" id="h-temps"></div>
+</section>
+
+<section class="card" aria-label="infernalnexus">
+  <div class="row"><h2>infernalnexus</h2><span class="muted">NAS · Netdata parent</span><span class="muted mono" style="margin-left: auto" id="n-up"></span></div>
+  <div class="grid2">
+    <div class="tile"><div class="head"><span>CPU</span><span id="n-load"></span></div><span class="big" id="n-cpu">–</span><svg class="spark" id="n-cpu-s" aria-hidden="true"></svg></div>
+    <div class="tile"><div class="head"><span>Memory</span><span id="n-mem-of"></span></div><span class="big" id="n-mem">–</span><div class="meter"><div id="n-mem-m" style="width: 0"></div></div></div>
+    <div class="tile"><div class="head"><span>volume1</span><span id="n-v1-of"></span></div><span class="big" id="n-v1">–</span><div class="meter" id="n-v1-mw"><div id="n-v1-m" style="width: 0"></div></div></div>
+    <div class="tile"><div class="head"><span>usbshare</span><span id="n-usb-of"></span></div><span class="big" id="n-usb">–</span><div class="meter" id="n-usb-mw"><div id="n-usb-m" style="width: 0"></div></div></div>
+  </div>
+  <div class="temps" id="n-temps"></div>
+</section>
+</body>
+</html>

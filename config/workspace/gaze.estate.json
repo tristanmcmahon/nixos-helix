@@ -1,0 +1,9 @@
+{
+  "_comment": "The estate dashboard on the Gaze lattice. Copy to ~/.config/helix/gaze.json and reload the controller (bash scripts/workspace-recall.sh --unload, then --preview, or log in again). All four windows belong to one helix-estate process; Meta+Num+2 launches it when its windows are missing. Keys starting with _ are documentation only and are dropped by the loader.",
+  "slots": [
+    {"cell": 0, "app": "org.helix.estate", "caption": "Estate · Hosts", "launch": "org.helix.estate.desktop"},
+    {"cell": 1, "app": "org.helix.estate", "caption": "Estate · Bagger", "launch": "org.helix.estate.desktop"},
+    {"cell": 2, "app": "org.helix.estate", "caption": "Estate · Connectivity", "launch": "org.helix.estate.desktop"},
+    {"cell": 3, "app": "org.helix.estate", "caption": "Estate · Traffic", "launch": "org.helix.estate.desktop"}
+  ]
+}

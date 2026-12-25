@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Estate · Bagger</title>
+<link rel="stylesheet" href="estate.css">
+<script src="estate.js" defer></script>
+<script src="bagger.js" defer></script>
+<style>
+body { flex-direction: row; gap: 24px; }
+.left { width: 380px; display: flex; flex-direction: column; gap: 12px; }
+.stack { display: flex; height: 14px; border-radius: 7px; overflow: hidden; gap: 2px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--soft); }
+.legend span { display: flex; align-items: center; gap: 6px; }
+.sw { width: 9px; height: 9px; border-radius: 2px; }
+.fact { background: var(--tile); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; }
+.fact b { font-size: 20px; font-family: var(--mono); }
+.chart { flex: 1 1 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.bars { flex-grow: 1; display: flex; align-items: flex-end; gap: 7px; border-bottom: 1px solid var(--edge); padding-bottom: 2px; }
+.bar { flex: 1 1 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+.bar .n { font-size: 10px; color: var(--muted); font-family: var(--mono); }
+.bar .e { width: 100%; background: var(--blue-deep); border-radius: 3px 3px 0 0; display: flex; flex-direction: column; justify-content: flex-end; }
+.bar .a { width: 100%; background: var(--blue-soft); }
+.days { display: flex; gap: 7px; }
+.days span { flex: 1 1 0; text-align: center; font-size: 10px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="left">
+  <h2>Bagger 388</h2>
+  <span class="state" id="state">–</span>
+  <span class="muted" id="nodes">–</span>
+  <div class="stack" id="stack"></div>
+  <div class="legend" id="legend"></div>
+  <div class="grid3" style="margin-top: auto">
+    <div class="fact"><b id="desk" class="warn-text">–</b><span class="muted">awaiting acceptance</span></div>
+    <div class="fact"><b id="ledger">–</b><span class="muted" id="ledger-of">ledger</span></div>
+    <div class="fact"><b id="register">–</b><span class="muted">open register</span></div>
+  </div>
+</div>
+<div class="chart">
+  <div style="display: flex; justify-content: space-between; font-size: 13px; color: var(--soft)"><span>Ledger activity per day</span>
+    <span class="legend"><span><span class="sw" style="background: var(--blue-deep)"></span>entries</span><span><span class="sw" style="background: var(--blue-soft)"></span>accepted</span></span></div>
+  <div class="bars" id="bars"></div>
+  <div class="days" id="days"></div>
+</div>
+</body>
+</html>

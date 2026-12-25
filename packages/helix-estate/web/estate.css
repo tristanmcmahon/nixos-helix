@@ -1,0 +1,44 @@
+/* Estate dashboard: one look for the four Gaze windows. Laid out in CSS px at half the cell's device pixels (zoom 2). */
+:root {
+  --bg: #0b0e13; --card: #11141a; --tile: #161a22; --line: #222834; --edge: #2f3746;
+  --text: #e7e9ee; --soft: #c9cfda; --muted: #a3acbb;
+  --blue: #6ea8ff; --blue-soft: #8fb8ff; --blue-deep: #3d5f9e; --orange: #f0a24a; --orange-soft: #ffc27a;
+  --mono: "JetBrains Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
+  font-family: Inter, "Noto Sans", system-ui, sans-serif; font-size: 14px; }
+body { padding: 20px 24px; display: flex; flex-direction: column; gap: 14px; }
+h1 { margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.01em; }
+h2 { margin: 0; font-size: 20px; font-weight: 700; }
+.row { display: flex; align-items: baseline; gap: 12px; }
+.muted { color: var(--muted); font-size: 12px; }
+.mono { font-family: var(--mono); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: #131720;
+  border: 1px solid #252b37; font-size: 13px; color: var(--soft); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--blue); }
+.dot.warn { background: var(--orange); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px;
+  display: flex; flex-direction: column; gap: 12px; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tile { background: var(--tile); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; min-height: 118px; }
+.tile .head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+.big { font-size: 24px; font-weight: 700; font-family: var(--mono); }
+.warn-text { color: var(--orange-soft); }
+.meter { height: 10px; border-radius: 5px; background: #232935; overflow: hidden; margin-top: 8px; }
+.meter > div { height: 100%; background: var(--blue); }
+.meter.warn > div { background: var(--orange); }
+.temps { display: flex; gap: 10px; }
+.temp { flex: 1 1 0; display: flex; justify-content: space-between; align-items: baseline; padding: 9px 12px;
+  background: var(--tile); border-radius: 8px; }
+.temp b { font-size: 16px; font-family: var(--mono); font-weight: 600; }
+svg.spark { width: 100%; height: 34px; display: block; }
+svg.spark path { fill: none; stroke: var(--blue); stroke-width: 2; vector-effect: non-scaling-stroke; }
+svg.spark.warn path { stroke: var(--orange); }
+svg.spark path.gap, svg.spark.warn path.gap { stroke: var(--edge); stroke-width: 1.5; stroke-dasharray: 4 5; }
+.state { align-self: flex-start; padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  background: #2a1f10; border: 1px solid #6b4a1c; color: var(--orange-soft); }
+.state.ok { background: #102033; border-color: #24456f; color: var(--blue-soft); }
+.stale { position: fixed; right: 12px; bottom: 10px; font-size: 11px; color: var(--orange-soft); }
