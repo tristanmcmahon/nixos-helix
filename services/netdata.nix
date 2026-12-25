@@ -29,6 +29,44 @@ let
         poll_devices_every: 60
   '';
 
+  # Estate connectivity for the Gaze dashboard (owner request 2026-12-25): round trip and loss from Helix to the
+  # router, the NAS and Cloudflare, and DNS lookup time against 1.1.1.1 (and the router's resolver for comparison).
+  # Unprivileged UDP ping: Helix's net.ipv4.ping_group_range already admits every group, so no capability is added.
+  estateRouter = "192.168.1.1";
+  pingCollector = pkgs.writeText "netdata-ping.conf" ''
+    update_every: 5
+
+    jobs:
+      - name: estate
+        privileged: no
+        packets: 5
+        interval: 100ms
+        hosts:
+          - ${estateRouter}
+          - ${parentAddress}
+          - 1.1.1.1
+  '';
+
+  dnsQueryCollector = pkgs.writeText "netdata-dns-query.conf" ''
+    update_every: 10
+
+    jobs:
+      - name: cloudflare
+        record_types:
+          - A
+        domains:
+          - cloudflare.com
+        servers:
+          - 1.1.1.1
+      - name: router
+        record_types:
+          - A
+        domains:
+          - cloudflare.com
+        servers:
+          - ${estateRouter}
+  '';
+
   systemdCollector = pkgs.writeText "netdata-systemdunits.conf" ''
     update_every: 5
 
@@ -115,6 +153,8 @@ in
         "go.d/nvidia_smi.conf" = nvidiaCollector;
         "go.d/smartctl.conf" = smartCollector;
         "go.d/systemdunits.conf" = systemdCollector;
+        "go.d/ping.conf" = pingCollector;
+        "go.d/dns_query.conf" = dnsQueryCollector;
       };
 
       extraNdsudoPackages = [ pkgs.smartmontools ];

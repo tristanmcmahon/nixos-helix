@@ -519,11 +519,54 @@ gazeVerify.timeout.connect(function() {
         leaveGaze();
     }
 });
+// A slot whose window is not open is launched through its slot's launchUnit (workspace-recall.sh generates
+// helix-gaze-launch-<n>.service from gaze.json "launch"; slots sharing one launcher share one unit). Gaze is entered
+// once the windows exist, after a short settle, or after 30 s with whatever is open (enterGaze then refuses a missing
+// required slot exactly as before). Nothing is launched over a fullscreen window.
+const gazeLaunch = new QTimer();
+gazeLaunch.interval = 500;
+let gazeLaunchDeadline = 0;
+let gazeLaunchSettle = 0;
+function gazeMissingLaunchable() {
+    return gazeSlots.filter(s => s.launchUnit &&
+        workspace.windowList().filter(w => gazeIdentity(w, s)).length === 0);
+}
+function requestGaze() {
+    const ctx = context();
+    if (!ctx || busy || activePlane !== "Prime" || !gazeConfig) return false;
+    if (fullscreenPresent(ctx, "Gaze")) return false;
+    const missing = gazeMissingLaunchable();
+    if (!missing.length) return enterGaze();
+    for (const unit of [...new Set(missing.map(s => s.launchUnit))]) {
+        console.warn("HELIX_PLANES: launching Gaze windows (" + unit + ")");
+        callDBus("org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+            "org.freedesktop.systemd1.Manager", "StartUnit", unit, "replace");
+    }
+    busy = true;
+    gazeLaunchDeadline = Date.now() + 30000;
+    gazeLaunchSettle = 0;
+    gazeLaunch.start();
+    return true;
+}
+gazeLaunch.timeout.connect(function () {
+    const now = Date.now();
+    if (now < gazeLaunchDeadline) {
+        if (gazeMissingLaunchable().length) return;
+        // Every window exists: give new clients one second to map and size themselves.
+        if (!gazeLaunchSettle) { gazeLaunchSettle = now + 1000; return; }
+        if (now < gazeLaunchSettle) return;
+    } else {
+        console.warn("HELIX_PLANES: Gaze windows still missing after 30 s");
+    }
+    gazeLaunch.stop();
+    busy = false;
+    enterGaze();
+});
 function toggleGaze() {
     if (activePlane==="Gaze") return;
     else {
         if (activePlane==="Games" && !leaveGames()) return;
-        enterGaze();
+        requestGaze();
     }
 }
 

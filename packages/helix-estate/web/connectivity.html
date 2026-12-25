@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Estate · Connectivity</title>
+<link rel="stylesheet" href="estate.css">
+<script src="estate.js" defer></script>
+<script src="netpaths.js" defer></script>
+<script src="connectivity.js" defer></script>
+<style>
+.map { position: relative; height: 170px; }
+.node { position: absolute; width: 160px; height: 56px; background: var(--tile); border: 1px solid var(--edge); border-radius: 10px;
+  display: flex; flex-direction: column; justify-content: center; padding: 0 12px; }
+.node b { font-size: 14px; }
+.node span { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+.node.down { border-color: var(--orange); }
+.link { position: absolute; background: #3a4558; }
+.link.down { background: var(--orange); }
+.lbl { position: absolute; font-size: 13px; font-family: var(--mono); color: var(--blue-soft); background: var(--bg); padding: 0 6px; }
+.lbl.soft { color: var(--soft); }
+.lbl.warn { color: var(--orange-soft); }
+</style>
+</head>
+<body>
+<div class="row"><h2>Connectivity</h2><span class="muted">round trip from helix · last 30 s</span></div>
+<div class="map">
+  <div class="link" style="left: 160px; top: 28px; width: 80px; height: 2px"></div>
+  <div class="link" style="left: 400px; top: 28px; width: 80px; height: 2px"></div>
+  <div class="link" style="left: 640px; top: 28px; width: 80px; height: 2px"></div>
+  <div class="link" style="left: 319px; top: 56px; width: 2px; height: 54px"></div>
+  <div class="node" style="left: 0; top: 0"><b>helix</b><span>workstation</span></div>
+  <div class="node" id="n-router" style="left: 240px; top: 0"><b>router</b><span id="router-ip"></span></div>
+  <div class="node" style="left: 480px; top: 0"><b>internet</b><span>ISP uplink</span></div>
+  <div class="node" id="n-cf" style="left: 720px; top: 0"><b>Cloudflare</b><span id="cf-ip"></span></div>
+  <div class="node" id="n-nas" style="left: 240px; top: 110px"><b>infernalnexus</b><span id="nas-ip"></span></div>
+  <span class="lbl" id="l-router" style="left: 164px; top: 36px">–</span>
+  <span class="lbl" id="l-cf" style="left: 646px; top: 36px">–</span>
+  <span class="lbl" id="l-dns" style="left: 720px; top: 64px">–</span>
+  <span class="lbl" id="l-nas" style="left: 328px; top: 72px">–</span>
+  <span class="lbl soft" id="l-resolver" style="left: 412px; top: 128px">–</span>
+</div>
+<span class="muted" id="loss">–</span>
+</body>
+</html>

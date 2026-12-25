@@ -22,6 +22,7 @@ remove_units() {
   for key in "${keys[@]}" spotify hamyak signal google-chat; do
     rm -f -- "$runtime/helix-prime-preview-$key.service"
   done
+  rm -f -- "$runtime"/helix-gaze-launch-*.service
   systemctl --user daemon-reload
 }
 # KGlobalAccel retains registrations after KWin unloads a script.
@@ -95,11 +96,14 @@ gaze_file=${HELIX_GAZE_LAYOUT:-${XDG_CONFIG_HOME:-$HOME/.config}/helix/gaze.json
 gaze_json=""
 if [[ -f $gaze_file && -n $panel_inset ]]; then
   # 1-4 slots; each names a lattice cell (default: its position) and may be
-  # optional (absent window = empty cell). Cells must be distinct.
+  # optional (absent window = empty cell). Cells must be distinct. An optional
+  # "launch" names a desktop entry (file name only) that opens the slot's window
+  # when Gaze is selected and it is missing.
   gaze_json=$(jq -ce 'def ident: type=="object" and (.app|type=="string" and length>0) and (((.caption // "")|type=="string") and ((.resourceName // "")|type=="string")) and (((.caption // "")|length>0) or ((.resourceName // "")|length>0));
-    if type=="object" and (.slots|type=="array" and length>=1 and length<=4 and all(.[]; ident and ((.cell // 0)|type=="number" and .>=0 and .<=3 and floor==.) and ((.optional // false)|type=="boolean")))
+    def launch: (.launch // "")|type=="string" and (length==0 or test("^[A-Za-z0-9][A-Za-z0-9._-]{0,120}[.]desktop$"));
+    if type=="object" and (.slots|type=="array" and length>=1 and length<=4 and all(.[]; ident and launch and ((.cell // 0)|type=="number" and .>=0 and .<=3 and floor==.) and ((.optional // false)|type=="boolean")))
       and ([.slots|to_entries[]|(.value.cell // .key)]|length==(unique|length))
-    then {slots:[.slots|to_entries[]|(.value+{cell:(.value.cell // .key)})|{app,caption,resourceName,cell,optional:(.optional // false)}]}
+    then {slots:[.slots|to_entries[]|(.value+{cell:(.value.cell // .key)})|{app,caption,resourceName,cell,optional:(.optional // false),launch:(.launch // "")}]}
     else error("invalid Gaze layout") end' "$gaze_file")
 fi
 # Games is an optional exact local binding to the hamCade ES-DE frontend.
@@ -211,6 +215,32 @@ for key in "${keys[@]}"; do
     printf '\n'
   } > "$runtime/helix-prime-preview-$key.service"
 done
+# Gaze launchers: one unit per distinct desktop entry named by a slot's "launch".
+# The KWin script receives only the unit name, never a path.
+if [[ -n $gaze_json ]]; then
+  mapfile -t gaze_entries < <(jq -r '[.slots[].launch|select(length>0)]|unique[]' <<<"$gaze_json")
+  n=0
+  for name in "${gaze_entries[@]}"; do
+    unit=helix-gaze-launch-$n.service
+    n=$((n + 1))
+    if ! entry=$(find_entry "$name"); then
+      printf 'Missing Gaze desktop entry: %s (its windows will not be launched)\n' "$name" >&2
+      continue
+    fi
+    printf 'gaze launch  %s\n' "$entry"
+    {
+      printf '[Unit]\nDescription=Gaze launcher (%s)\n[Service]\nType=oneshot\nTimeoutStartSec=30\nExecStart=' "$name"
+      unit_arg "$runner"
+      printf ' --user --scope --quiet --collect -- '
+      unit_arg "$launcher"
+      printf ' exec '
+      unit_arg "$entry"
+      printf '\n'
+    } > "$runtime/$unit"
+    gaze_json=$(jq -c --arg e "$name" --arg u "$unit" '.slots |= map(if .launch==$e then .launchUnit=$u else . end)' <<<"$gaze_json")
+  done
+  gaze_json=$(jq -c '.slots |= map(del(.launch))' <<<"$gaze_json")
+fi
 systemctl --user daemon-reload
 if [[ $login == true || $hamyak == true || -n $gaze_json || -n $panel_inset || -n $games_json ]]; then
   generated_script=$(mktemp "$XDG_RUNTIME_DIR/helix-prime-login.XXXXXX.js")
