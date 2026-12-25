@@ -213,6 +213,24 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(r["states"][2], r["states"][1])
         self.assertEqual(r["states"][3], r["states"][1])
 
+    def test_left_open_spectacle_capture_does_not_block(self):
+        # 2026-12-23 and 2026-12-25: an "Unsaved*" Spectacle capture left
+        # fullscreen on DP-3 refused every Plane shortcut. A screenshot tool
+        # is never a game or video: recall proceeds and leaves Spectacle alone.
+        snap = win("org.kde.spectacle", fullScreen=True, caption="Unsaved* \u2014 Spectacle")
+        plain = run({"windows": BASE, "steps": [RECALL]})
+        r = run({"windows": BASE + [snap], "steps": [RECALL]})
+        self.assertNotEqual(r["states"][1][:4], r["states"][0][:4])
+        self.assertEqual(r["states"][1][:4], plain["states"][1])
+        self.assertEqual(r["states"][1][4], r["states"][0][4])
+
+    def test_game_still_blocks_beside_spectacle(self):
+        snap = win("org.kde.spectacle", fullScreen=True)
+        w = BASE + [snap, win("somegame", fullScreen=True)]
+        for step in (GAMES, RECALL, PLANE):
+            r = run({"windows": w, "steps": [step]})
+            self.unchanged(r)
+
     def test_fullscreen_game_blocks_return(self):
         w = BASE + [win("somegame", minimized=True)]
         r = run({"windows": w, "steps": [GAMES, {"fullscreen": 4}, PRIME, RECALL]})
