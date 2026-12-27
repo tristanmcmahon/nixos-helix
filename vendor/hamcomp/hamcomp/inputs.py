@@ -9,9 +9,13 @@ import hashlib
 import os
 from pathlib import Path
 import tempfile
+import lzma
 import zipfile
+import zlib
 
-from .romscan import N64_Z64, N64_V64, N64_N64, _swap16, _swap32
+from pathlib import PurePosixPath
+
+from .romscan import N64_V64, N64_N64, ZIP_MEMBER_SUFFIXES, _swap16, _swap32
 
 SM64_US_SHA1 = "9bef1128717f958171a4afac3ed78ee2bb4e86ce"
 SM64_US_SIZE = 8 * 1024 * 1024
@@ -28,15 +32,38 @@ def _read_exact(stream, size: int) -> bytes:
     return data
 
 
+def _normalise(data: bytes) -> bytes:
+    """romscan.sha1_stream's rule, byte for byte: an N64 dump in a swapped byte order has its whole 4-byte
+    groups swapped to big-endian (a ragged tail passes through unchanged); any other cartridge (SNES,
+    Genesis, a big-endian N64 dump, ...) is returned unchanged. Lengths are bounded by the manifest
+    (a [[rom]] size is a multiple of 4)."""
+    magic = data[:4]
+    if magic in (N64_V64, N64_N64):
+        aligned = len(data) - len(data) % 4
+        swap = _swap16 if magic == N64_V64 else _swap32
+        return swap(data[:aligned]) + data[aligned:]
+    return data
+
+
+def _rom_members(archive: zipfile.ZipFile) -> list:
+    """The zip members to consider: files with a ROM suffix, as romscan.hash_file picks them (a readme or a
+    picture beside the ROM is ignored). A zip holding exactly one file with some other suffix (or none)
+    still offers that file, as before (find_rom reads archive globs directly); the inventory does
+    not index such a zip, so play and smoke never reach it through the inventory. Its hash decides."""
+    files = [m for m in archive.infolist() if not m.is_dir()]
+    roms = [m for m in files if PurePosixPath(m.filename).suffix.lower() in ZIP_MEMBER_SUFFIXES]
+    return roms if roms or len(files) != 1 else files
+
+
 def normalized_rom(path: Path, *, expected_sha1: str, size: int) -> bytes:
-    if size <= 0 or size > 64 * 1024 * 1024 or size % 4:
+    if size <= 0 or size > 64 * 1024 * 1024:
         raise InputError("unsupported ROM size")
     if path.is_symlink() or not path.is_file():
         raise InputError("ROM input must be a regular file")
     try:
         if path.suffix.lower() == ".zip":
             with zipfile.ZipFile(path) as archive:
-                members = [m for m in archive.infolist() if not m.is_dir()]
+                members = _rom_members(archive)
                 if len(members) != 1 or members[0].file_size != size:
                     raise InputError("ZIP must contain one correctly sized ROM")
                 with archive.open(members[0]) as stream:
@@ -44,15 +71,9 @@ def normalized_rom(path: Path, *, expected_sha1: str, size: int) -> bytes:
         else:
             with path.open("rb") as stream:
                 data = _read_exact(stream, size)
-    except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
+    except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError, zlib.error, lzma.LZMAError, UnicodeDecodeError) as exc:
         raise InputError("cannot read ROM input") from exc
-    magic = data[:4]
-    if magic == N64_V64:
-        data = _swap16(data)
-    elif magic == N64_N64:
-        data = _swap32(data)
-    elif magic != N64_Z64:
-        raise InputError("unrecognized N64 byte order")
+    data = _normalise(data)
     if hashlib.sha1(data).hexdigest() != expected_sha1:
         raise InputError("ROM hash does not match reviewed recipe")
     return data
@@ -62,12 +83,15 @@ MAX_ROM_BYTES = 64 * 1024 * 1024
 
 
 def provision_rom(source: Path, sha1s, directory: Path, name: str) -> Path:
-    """Write a verified, big-endian copy of a ROM to ``directory/name`` (mode 0600).
+    """Write a verified copy of a ROM to ``directory/name`` (mode 0600).
 
-    ``source`` is a plain ROM or a one-member zip, each at most 64 MiB. The
-    SHA-1 of the big-endian bytes must be one of ``sha1s``. The write goes via a
-    temporary file in ``directory`` and a rename, so no partial or unverified
-    file ever appears under ``name``.
+    ``source`` is a plain ROM or a zip holding one ROM member (see _rom_members), at most 64 MiB. An N64
+    dump in either swapped byte order is normalised to big-endian; any other
+    cartridge (SNES, Genesis, ...) is copied unchanged. This is exactly how
+    ``romscan.sha1_stream`` hashes the inventory, so the SHA-1 of the written
+    bytes must be one of ``sha1s`` (the verification is the same for every
+    platform). The write goes via a temporary file in ``directory`` and a
+    rename, so no partial or unverified file ever appears under ``name``.
     """
     wanted = {str(h).lower() for h in sha1s}
     if not name or name in (".", "..") or "/" in name or "\\" in name or "\0" in name:
@@ -79,7 +103,7 @@ def provision_rom(source: Path, sha1s, directory: Path, name: str) -> Path:
     try:
         if source.suffix.lower() == ".zip":
             with zipfile.ZipFile(source) as archive:
-                members = [m for m in archive.infolist() if not m.is_dir()]
+                members = _rom_members(archive)
                 if len(members) != 1 or members[0].file_size > MAX_ROM_BYTES:
                     raise InputError("ZIP must contain one ROM of at most 64 MiB")
                 with archive.open(members[0]) as stream:
@@ -87,19 +111,13 @@ def provision_rom(source: Path, sha1s, directory: Path, name: str) -> Path:
         else:
             with source.open("rb") as stream:
                 data = stream.read(MAX_ROM_BYTES + 1)
-    except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
+    except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError, zlib.error, lzma.LZMAError, UnicodeDecodeError) as exc:
         raise InputError("cannot read ROM input") from exc
     if len(data) > MAX_ROM_BYTES:
         raise InputError("ROM larger than 64 MiB")
-    if len(data) < 4 or len(data) % 4:
+    if len(data) < 4:
         raise InputError("unsupported ROM size")
-    magic = data[:4]
-    if magic == N64_V64:
-        data = _swap16(data)
-    elif magic == N64_N64:
-        data = _swap32(data)
-    elif magic != N64_Z64:
-        raise InputError("unrecognized N64 byte order")
+    data = _normalise(data)
     if hashlib.sha1(data).hexdigest() not in wanted:
         raise InputError("ROM hash does not match the manifest")
     fd, tmp_name = tempfile.mkstemp(prefix=".rom-", dir=directory)

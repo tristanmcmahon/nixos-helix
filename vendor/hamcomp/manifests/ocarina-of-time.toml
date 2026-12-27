@@ -1,0 +1,41 @@
+id = "ocarina-of-time"
+name = "The Legend of Zelda: Ocarina of Time"
+platform = "n64"
+kind = "port"
+stability = "stable"
+tags = ["zelda", "adventure", "harbourmasters"]
+
+[upstream]
+repo = "HarbourMasters/Shipwright"
+
+# Ship of Harkinian 9.3.1 from Helix's pinned Nixpkgs, behind a first-run launcher
+# (recipes/ocarina-of-time.nix); no ROM in the store.
+[recipe]
+route = "nix"
+attr = "package"
+
+# NTSC N64 1.2 (US): one of Ship of Harkinian's supported dumps (CRC 0x693BA2AE).
+[[rom]]
+name = "The Legend of Zelda: Ocarina of Time"
+region = "US"
+sha1 = ["41b3bdc48d98c48529219919015a1af22f5057c2"]
+size = 33554432
+archive = ["N64/Legend of Zelda, The - Ocarina of Time (U) (V1.2)*"]
+
+# First run: the launcher hands the ROM copy to Ship of Harkinian, which extracts
+# oot.o2r into the save directory (seconds: 6 s for Ocarina on Helix), then asks once in-game whether
+# to start. Later runs start straight into the game.
+[runtime]
+entrypoint = "bin/ocarina-of-time"
+args = ["{rom}"]
+rom_target = "oot.z64"
+
+[smoke]
+seconds = 45
+window = "Ship of Harkinian"
+
+[controller]
+version = 1
+models = ["dualsense", "dualsense-edge"]
+deadzone = 0.1
+rumble = true

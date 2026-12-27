@@ -60,13 +60,25 @@ def cmd_status(paths: Paths, _args) -> int:
     return 1 if errors else 0
 
 
+def _print_progress(info: dict) -> None:
+    """One progress line on stderr (never stdout, so --json stays clean)."""
+    print(f"inventory: {info['examined']} examined "
+          f"({info['hashed']} hashed, {info['cached']} cached, {info['unsupported']} "
+          f"unsupported, {info['skipped']} skipped, {info['unreadable']} unreadable) "
+          f"in {info['directory']} | elapsed {info['elapsed']:.0f}s, "
+          f"budget left {info['remaining']:.0f}s", file=sys.stderr, flush=True)
+
+
 def cmd_inventory(paths: Paths, args) -> int:
     if not paths.roms.is_dir():
         print(f"error: ROM directory {paths.roms} is unavailable; nothing changed", file=sys.stderr)
         return 2
+    show = not getattr(args, "quiet", False) and (
+        getattr(args, "progress", False) or sys.stderr.isatty())
     progress = romscan.inventory(paths.roms, paths.state, paths.hash_cache,
                                  max(0.0, args.budget_seconds),
-                                 logical_root=ROM_MOUNT if paths.production else None)
+                                 logical_root=ROM_MOUNT if paths.production else None,
+                                 progress=_print_progress if show else None)
     if args.json:
         print(json.dumps(progress, indent=1, sort_keys=True))
     else:
@@ -332,6 +344,9 @@ def build_parser() -> argparse.ArgumentParser:
     inv = sub.add_parser("inventory", help="resumable, time-budgeted inventory of the ROM archive")
     inv.add_argument("--budget-seconds", type=float, default=600)
     inv.add_argument("--json", action="store_true", help="print progress.json")
+    inv.add_argument("--progress", action="store_true",
+                     help="print progress to stderr even when it is not a TTY")
+    inv.add_argument("--quiet", action="store_true", help="never print progress")
     cand = sub.add_parser("candidates", help="manage the discovery queue")
     cand.add_argument("action", choices=["list", "add", "approve", "reject"])
     cand.add_argument("repo", nargs="?")

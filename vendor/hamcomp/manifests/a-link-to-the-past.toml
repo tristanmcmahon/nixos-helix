@@ -1,0 +1,40 @@
+id = "a-link-to-the-past"
+name = "The Legend of Zelda: A Link to the Past"
+platform = "snes"
+kind = "port"
+stability = "stable"
+tags = ["zelda", "adventure", "snesrev"]
+
+[upstream]
+repo = "snesrev/zelda3"
+
+# Built from source (pinned commit) against Helix's pinned Nixpkgs, behind a first-run
+# launcher that extracts the game's assets from the ROM (recipes/a-link-to-the-past.nix).
+[recipe]
+route = "nix"
+attr = "package"
+
+# The USA release, headerless: the one zelda3 accepts.
+[[rom]]
+name = "The Legend of Zelda: A Link to the Past"
+region = "US"
+sha1 = ["6d4f10a8b10e10dbe624cb23cf03b88bb8252973"]
+size = 1048576
+archive = ["SNES/Legend of Zelda, The - A Link to the Past (U)*"]
+
+# First run: the launcher extracts zelda3_assets.dat from the ROM copy into the save
+# directory (seconds), then starts the game. Later runs need no ROM.
+[runtime]
+entrypoint = "bin/a-link-to-the-past"
+args = ["{rom}"]
+rom_target = "zelda3.sfc"
+
+[smoke]
+seconds = 30
+window = "The Legend of Zelda: A Link to the Past"
+
+[controller]
+version = 1
+models = ["dualsense", "dualsense-edge"]
+deadzone = 0.1
+rumble = false
