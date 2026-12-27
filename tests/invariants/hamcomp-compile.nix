@@ -106,7 +106,9 @@ assert lib.hasSuffix "-hamcomp-compile-nix.conf" service.environment.NIX_USER_CO
 assert enabled.helix.hamcomp.compile.cores == 4;
 assert enabled.nix.daemonCPUSchedPolicy == "idle";
 # Hourly while idle.
-assert timer.OnCalendar == "hourly";
-assert !(timer ? OnUnitInactiveSec) && !(timer ? OnBootSec);
+# Monotonic, so suspended time doesn't count and no tick fires on wake; a start
+# skipped by the gaming Condition still re-arms it (checked on systemd 262).
+assert timer.OnBootSec == "30min";
+assert timer.OnUnitInactiveSec == "1h";
 assert timer.Unit == "hamcomp-compile.service";
 true
