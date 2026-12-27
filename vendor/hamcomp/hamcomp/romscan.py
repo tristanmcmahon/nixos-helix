@@ -79,7 +79,8 @@ def hash_file(path: Path, on_chunk=None) -> str | None:
                     return None
                 with archive.open(members[0]) as stream:
                     return sha1_stream(stream, on_chunk)
-        except ZIP_ERRORS:                      # one bad zip never stops a scan
+        except ZIP_CONTENT_ERRORS:              # a bad zip is unsupported; an I/O error stays an
+                                                # OSError, so the caller records it unreadable and retries
             return None
     with path.open("rb") as stream:
         return sha1_stream(stream, on_chunk)
@@ -144,7 +145,9 @@ def _display_dir(rel: str) -> str:
     if len(rel) <= PROGRESS_DIR_WIDTH:
         return rel
     return "..." + rel[-(PROGRESS_DIR_WIDTH - 3):]
-ZIP_ERRORS = (OSError, zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, zlib.error, lzma.LZMAError, UnicodeDecodeError)
+ZIP_CONTENT_ERRORS = (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, zlib.error,
+                      lzma.LZMAError, UnicodeDecodeError)
+ZIP_ERRORS = (OSError,) + ZIP_CONTENT_ERRORS
 
 
 def _skip_top(name: str) -> bool:

@@ -43,6 +43,7 @@ in
       share="${kart}/share/spaghettikart"
       mkdir -p "$dir"
       if [ "$(cat "$dir/.hamcomp-assets" 2>/dev/null)" != "${kart}" ]; then
+        chmod -R u+w "$dir/yamls" "$dir/meta" 2>/dev/null || true   # store copies are read-only, even half-done
         rm -rf -- "$dir/yamls" "$dir/meta"
         rm -f -- "$dir/spaghetti.o2r" "$dir/config.yml" "$dir/gamecontrollerdb.txt"   # read-only after a half-done copy
         cp -r "$share/yamls" "$share/meta" "$share/spaghetti.o2r" "$share/config.yml" "$share/gamecontrollerdb.txt" "$dir/"

@@ -70,7 +70,7 @@ in
       if [ ! -s "$dir/zelda3_assets.dat" ] || [ "$(cat "$dir/.hamcomp-assets" 2>/dev/null)" != "${zelda3}" ]; then
         work="$(mktemp -d)"
         pid=""
-        trap 'rm -rf -- "$work"' EXIT
+        trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf -- "$work"' EXIT
         # A stop during extraction stops restool too, and the EXIT trap removes the work tree.
         trap '[ -z "$pid" ] || kill -TERM "$pid" 2>/dev/null; exit 143' TERM INT HUP
         cp -r ${zelda3}/share/zelda3/assets ${zelda3}/share/zelda3/other "$work/"
