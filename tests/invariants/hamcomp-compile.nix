@@ -44,11 +44,11 @@ let
   timer = enabled.systemd.timers.hamcomp-compile.timerConfig;
 in
 # The owner enabled the service (charter hamComp/C11; "turn on the compile
-# timer", 2026-12-22) but not yet the timer: the attended first run comes first.
+# timer", 2026-12-22) and, after the attended first run, the timer (hamLife#700).
 assert config.helix.hamcomp.compile.enable;
 assert builtins.hasAttr "hamcomp-compile" config.systemd.services;
-assert !config.helix.hamcomp.compile.timer.enable;
-assert !(builtins.hasAttr "hamcomp-compile" config.systemd.timers);
+assert config.helix.hamcomp.compile.timer.enable;
+assert builtins.hasAttr "hamcomp-compile" config.systemd.timers;
 # Production satisfies every prerequisite: the arbiter, the workspace and the
 # vendored command, so none of the module's assertions refuses.
 assert config.helix.resources.enable && config.helix.hamcomp.workspace.enable;
