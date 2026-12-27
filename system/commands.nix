@@ -89,5 +89,9 @@ in
     helixHealth
     helixUpdate
     helixDeployIsolated
+    # Unprivileged sandboxing used across the Ham tooling (hamComp smoke, hamCade,
+    # dev shells). System-wide so every service and shell resolves the same
+    # /nix/store bwrap rather than depending on an incidental PATH entry.
+    pkgs.bubblewrap
   ];
 }
