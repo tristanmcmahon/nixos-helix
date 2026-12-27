@@ -709,37 +709,42 @@ def _run_child(argv, env, cwd) -> int:
             signal.signal(s, handler)
 
 
-def _candidate_run_tree(paths: Paths, game: str, manifest, saves_root: Path, *, dry_run: bool) -> Path:
-    """The latest staged candidate, ready to play before acceptance: it must have passed its headless smoke and still match its
-    digest, and it runs from a verified disposable copy (runcache), never in place, so nothing the game writes can change the
-    candidate that accept attests. The same entrypoint and saves checks as a published version; a dry run pins nothing."""
-    stage = latest_candidate(paths, game)
-    if stage is None:
-        raise GameError("not installed; run: hamcomp install " + game)
+def _smoke_passed(stage: Path) -> bool:
     try:
-        smoke_ok = json.loads((stage / "smoke.json").read_text()).get("status") == "PASS"
+        return json.loads((stage / "smoke.json").read_text()).get("status") == "PASS"
     except (OSError, ValueError, AttributeError):
-        smoke_ok = False
-    if not smoke_ok:
-        raise GameError("the staged candidate has no passing headless smoke; run: hamcomp install " + game)
+        return False
+
+
+def _candidate_run_tree(paths: Paths, game: str, manifest, saves_root: Path, *, dry_run: bool) -> Path:
+    """The newest staged candidate whose headless smoke passed, ready to play before acceptance. It runs from a verified disposable
+    copy (runcache; launch.stage_for_run checks it against the candidate's digest), never in place, so nothing the game writes can
+    change the candidate that accept attests. The same entrypoint and saves checks as a published version; a dry run pins nothing."""
+    if saves_root.is_symlink() or not saves_root.is_dir():
+        raise GameError("saves directory unavailable; refusing to create or fall back")
+    base = candidates_dir(paths, game)
+    staged = sorted((p for p in base.glob("*") if (p / "machine.json").is_file()),
+                    key=lambda p: (p / "machine.json").stat().st_mtime) if base.is_dir() else []
+    if not staged:
+        raise GameError("not installed; run: hamcomp install " + game)
+    passed = [p for p in staged if _smoke_passed(p)]
+    if not passed:
+        raise GameError(f"the staged candidate {staged[-1].name[:12]} has no passing headless smoke; run: hamcomp install " + game)
+    stage = passed[-1]
+    if not (stage / "tree" / manifest.entrypoint).is_file():
+        raise GameError("entrypoint missing")
     try:
-        if evidence.tree_digest(stage / "tree") != stage.name:
-            raise GameError("candidate failed digest verification")
-        tree = launch.stage_for_run(stage, paths.workspace / "runcache" / game)
+        tree = launch.stage_for_run(stage, paths.workspace / "runcache" / game)     # digest-verified copy (LaunchError if it differs)
     except (evidence.EvidenceError, publish.PublishError, OSError) as exc:
         raise GameError(f"staged candidate unreadable: {exc}") from exc
     exe = tree / manifest.entrypoint
-    if not exe.is_file():
-        raise GameError("entrypoint missing")
-    if saves_root.is_symlink() or not saves_root.is_dir():
-        raise GameError("saves directory unavailable; refusing to create or fall back")
     try:
         gone = runtime.missing(exe, gcroot_dir(game))
         if gone and not dry_run:
             runtime.pin(exe, gcroot_dir(game))
             gone = runtime.missing(exe, gcroot_dir(game))
-    except runtime.RuntimeError_ as exc:
-        raise GameError(str(exc)) from exc
+    except (runtime.RuntimeError_, subprocess.SubprocessError, OSError) as exc:
+        raise GameError(f"runtime libraries could not be pinned: {exc}") from exc
     if gone and not dry_run:
         raise GameError(f"runtime libraries are gone from the Nix store: {gone[:2]}")
     return tree
@@ -759,7 +764,9 @@ def _play_manifest(paths: Paths, game: str, spec, manifest, *, dry_run: bool):
             (checked.state / "saves" / game).mkdir(parents=True, exist_ok=True)
             try:
                 pointer = publish.read_pointer(library / game) if (library / game).is_dir() else None
-            except (publish.PublishError, ValueError, OSError) as exc:
+            except publish.PublishError as exc:
+                raise GameError(str(exc)) from exc
+            except (ValueError, OSError) as exc:
                 raise GameError(f"invalid version pointer: {exc}") from exc
             try:
                 if pointer:
