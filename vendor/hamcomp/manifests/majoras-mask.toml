@@ -1,0 +1,40 @@
+id = "majoras-mask"
+name = "The Legend of Zelda: Majora's Mask"
+platform = "n64"
+kind = "port"
+stability = "stable"
+tags = ["zelda", "adventure", "harbourmasters"]
+
+[upstream]
+repo = "HarbourMasters/2ship2harkinian"
+
+# 2 Ship 2 Harkinian 5.0.1 from Helix's pinned Nixpkgs, behind a first-run launcher
+# (recipes/majoras-mask.nix); no ROM in the store.
+[recipe]
+route = "nix"
+attr = "package"
+
+# US 1.0, the dump 2 Ship supports.
+[[rom]]
+name = "The Legend of Zelda: Majora's Mask"
+region = "US"
+sha1 = ["d6133ace5afaa0882cf214cf88daba39e266c078"]
+size = 33554432
+archive = ["N64/Legend of Zelda, The - Majora's Mask (U)*", "N64/Legend_of_Zelda_2_The_Majora's_Mask_(U)*"]
+
+# First run: the launcher hands the ROM copy to 2 Ship, which extracts mm.o2r into
+# the save directory (seconds), then asks once in-game whether to start.
+[runtime]
+entrypoint = "bin/majoras-mask"
+args = ["{rom}"]
+rom_target = "mm.z64"
+
+[smoke]
+seconds = 45
+window = "2 Ship 2 Harkinian"
+
+[controller]
+version = 1
+models = ["dualsense", "dualsense-edge"]
+deadzone = 0.1
+rumble = true

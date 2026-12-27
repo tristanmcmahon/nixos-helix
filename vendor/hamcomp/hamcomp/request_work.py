@@ -49,7 +49,7 @@ def plan(paths):
                 row["next"] = "none: screened out by provenance"
                 jobs[repo] = row
                 continue
-            if m and m.id in game.RECIPES:
+            if m and (m.id in game.RECIPES or (getattr(m, "route", None) == "nix" and getattr(m, "entrypoint", None))):
                 row["game"] = m.id
                 pointer = publish.read_pointer(state / "library" / m.id)
                 if pointer:

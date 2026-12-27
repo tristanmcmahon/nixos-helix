@@ -282,8 +282,8 @@ def snapshot(paths) -> Snapshot:
                 if ARCADE.search(identity["platform"] + " " + identity["title"]):
                     continue
                 note = identity["summary"] + "\nEvidence: " + identity["quote"]
-                for label, key in (("Maturity", "maturity"), ("Assets", "assets")):
-                    extra = identity.get(key)
+                for label, field in (("Maturity", "maturity"), ("Assets", "assets")):
+                    extra = identity.get(field)
                     if isinstance(extra, dict) and isinstance(extra.get("quote"), str):
                         note += f"\n{label} evidence: " + extra["quote"]
                 investigation = raw.get("investigation", {})

@@ -760,6 +760,26 @@ def _play_manifest(paths: Paths, game: str, spec, manifest, *, dry_run: bool):
             shutil.rmtree(rom_dir, ignore_errors=True)
 
 
+_CONTROLLER_ENV = ("SDL_JOYSTICK_HIDAPI_PS5", "SDL_JOYSTICK_HIDAPI_PS5_RUMBLE",
+                   "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD",
+                   "HAMCOMP_CONTROLLER_VERSION", "HAMCOMP_CONTROLLER_DEADZONE",
+                   "HAMCOMP_CONTROLLER_MODELS")
+
+
+def _direct_env(command_env: dict[str, str], manifest) -> dict[str, str]:
+    """Exec env for the source-route direct path.
+
+    The caller's play env, the definition's own run_env keys, and, when the
+    definition has a [controller] profile, the SDL_* keys it produces. The
+    direct path keeps the caller's HOME, so build_command's HOME and
+    XDG_DATA_HOME are never forwarded (unless the definition sets them itself).
+    A run_env value wins over a profile default because build_command applied it last.
+    """
+    keys = [k for k in _CONTROLLER_ENV if manifest.controller is not None and k in command_env]
+    keys += [k for k, _ in manifest.run_env]
+    return {**_play_env(), **{k: command_env[k] for k in keys}}
+
+
 def play(paths: Paths, game: str, *, dry_run: bool = False):
     """Verify, then run the game. Saves live on the NAS.
 
@@ -804,14 +824,14 @@ def play(paths: Paths, game: str, *, dry_run: bool = False):
         if pins:
             raise GameError(f"runtime libraries are gone from the Nix store: {pins[:2]}")
     savepath = saves_root / game
-    spec = launch.RuntimeSpec(manifest.entrypoint, manifest.run_args, manifest.run_env, None)
+    spec = launch.RuntimeSpec(manifest.entrypoint, manifest.run_args, manifest.run_env, None,
+                              manifest.controller)
     try:
         argv, command_env, _ = launch.build_command(spec, tree, savepath,
                                                     saves_root.parent / "data" / game)
     except launch.LaunchError as exc:
         raise GameError(str(exc)) from exc
-    # The direct path keeps the caller's HOME: only the definition's own env is added.
-    env = {**_play_env(), **{k: command_env[k] for k, _ in manifest.run_env}}
+    env = _direct_env(command_env, manifest)
     print(f"{game} {version[:12]} ({origin})\nsaves: {savepath}", file=sys.stderr)
     if dry_run:
         return argv

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import lzma
 import os
 import subprocess
 import time
@@ -39,14 +40,19 @@ def _swap32(block: bytes) -> bytes:
     return bytes(out)
 
 
-def sha1_stream(stream) -> str:
-    """SHA-1 of a stream, normalising N64 byte order to big-endian."""
+def sha1_stream(stream, on_chunk=None) -> str:
+    """SHA-1 of a stream, normalising N64 byte order to big-endian.
+
+    ``on_chunk`` (optional) is called after every chunk read, for progress only.
+    """
     head = stream.read(4)
     fix = {N64_V64: _swap16, N64_N64: _swap32}.get(head)
     digest = hashlib.sha1()
     buffer = head
     while True:
         data = stream.read(CHUNK)
+        if on_chunk is not None:
+            on_chunk()
         buffer += data
         # Swaps work on whole 4-byte groups, so carry any remainder forward.
         keep = len(buffer) % 4 if data else 0
@@ -59,7 +65,7 @@ def sha1_stream(stream) -> str:
             return digest.hexdigest()
 
 
-def hash_file(path: Path) -> str | None:
+def hash_file(path: Path, on_chunk=None) -> str | None:
     """Hash a ROM file or the sole member of a zip; None when unsupported."""
     if path.suffix.lower() == ".zip":
         try:
@@ -72,11 +78,11 @@ def hash_file(path: Path) -> str | None:
                 if len(members) != 1:
                     return None
                 with archive.open(members[0]) as stream:
-                    return sha1_stream(stream)
-        except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, zlib.error):
+                    return sha1_stream(stream, on_chunk)
+        except ZIP_ERRORS:                      # one bad zip never stops a scan
             return None
     with path.open("rb") as stream:
-        return sha1_stream(stream)
+        return sha1_stream(stream, on_chunk)
 
 
 def scan(roms: Path, cache_path: Path, *, logical_root: Path | None = None) -> dict[str, list[str]]:
@@ -128,7 +134,17 @@ UNSUPPORTED_EXTS = {".chd", ".rvz", ".wbfs", ".cso", ".gcz", ".7z", ".rar", ".lh
 SKIPPED_EXTS = {".png", ".jpg", ".mp4", ".txt", ".nfo", ".xml", ".dat", ".cfg", ".m3u",
                 ".cue", ".srm", ".nvm"}
 SAVE_EVERY = 200
-ZIP_ERRORS = (OSError, zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, zlib.error)
+PROGRESS_INTERVAL = 2.0  # seconds between progress callbacks
+PROGRESS_DIR_WIDTH = 60
+
+
+def _display_dir(rel: str) -> str:
+    """Directory relative to the archive root, truncated (keeping the tail) to ~60 chars."""
+    rel = "." if rel in ("", ".") else rel.replace(os.sep, "/")
+    if len(rel) <= PROGRESS_DIR_WIDTH:
+        return rel
+    return "..." + rel[-(PROGRESS_DIR_WIDTH - 3):]
+ZIP_ERRORS = (OSError, zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, zlib.error, lzma.LZMAError, UnicodeDecodeError)
 
 
 def _skip_top(name: str) -> bool:
@@ -144,8 +160,11 @@ def _zip_has_cartridge(path: str) -> bool:
         return False
 
 
-def _enumerate(roms: Path) -> tuple[list[dict], int, int]:
-    """(files to inventory, skipped count, total files seen). Read-only, no symlinks."""
+def _enumerate(roms: Path, tick=None) -> tuple[list[dict], int, int]:
+    """(files to inventory, skipped count, total files seen). Read-only, no symlinks.
+
+    ``tick(directory, seen, skipped)`` (optional) is called per directory, for progress only.
+    """
     found: list[dict] = []
     skipped = seen = 0
     for top in sorted(os.scandir(roms), key=lambda e: e.name):
@@ -153,8 +172,11 @@ def _enumerate(roms: Path) -> tuple[list[dict], int, int]:
             continue
         stack = [top.path]
         while stack:
+            current = stack.pop()
+            if tick is not None:
+                tick(current, seen, skipped)
             try:
-                with os.scandir(stack.pop()) as it:
+                with os.scandir(current) as it:
                     children = sorted(it, key=lambda e: e.name)
             except OSError:
                 continue
@@ -253,20 +275,55 @@ def _progress(files: dict, skipped: int, seen: int, bytes_hashed: int,
 
 
 def inventory(roms: Path, state: Path, cache_path: Path, budget_seconds: float = 600, *,
-              logical_root: Path | None = None, clock=time.monotonic) -> dict:
-    """Resumable, time-budgeted, read-only inventory of ``roms``; returns progress."""
+              logical_root: Path | None = None, clock=time.monotonic,
+              progress=None) -> dict:
+    """Resumable, time-budgeted, read-only inventory of ``roms``; returns progress.
+
+    ``progress`` (default None: silent) is called with a dict (examined, hashed, cached,
+    unsupported, skipped, unreadable, directory, elapsed, remaining) at most once per
+    PROGRESS_INTERVAL seconds of ``clock``, including mid-file while hashing. It never
+    affects what is scanned or recorded, and ``clock`` is only read extra when it is set.
+    """
     directory = state / "inventory"
     inv_path, prog_path = directory / "inventory.json", directory / "progress.json"
     previous = load_inventory(inv_path)["files"]
     cache = _read_json(cache_path)
     if not isinstance(cache, dict):
         cache = {}
-    found, skipped, seen = _enumerate(roms)
+    counts = {"hashed": 0, "cached": 0, "unsupported": 0, "unreadable": 0}
+    live = {"began": None, "started": None, "last": None, "dir": "", "examined": 0,
+            "skipped": 0}
+
+    def emit(force: bool = False) -> None:
+        now = clock()
+        if live["last"] is not None and now - live["last"] < PROGRESS_INTERVAL and not force:
+            return
+        live["last"] = now
+        elapsed = now - live["began"]
+        spent = 0.0 if live["started"] is None else now - live["started"]
+        progress({"examined": live["examined"], "hashed": counts["hashed"],
+                  "cached": counts["cached"], "unsupported": counts["unsupported"],
+                  "skipped": live["skipped"], "unreadable": counts["unreadable"],
+                  "directory": live["dir"], "elapsed": elapsed,
+                  "remaining": max(0.0, budget_seconds - spent)})
+
+    def tick(current: str, seen_now: int, skipped_now: int) -> None:
+        live["dir"] = _display_dir(os.path.relpath(current, roms))
+        live["examined"], live["skipped"] = seen_now, skipped_now
+        emit()
+
+    if progress is not None:
+        live["began"] = clock()
+        found, skipped, seen = _enumerate(roms, tick)
+        live["skipped"], live["examined"] = skipped, skipped
+    else:
+        found, skipped, seen = _enumerate(roms)
     existing = {f["rel"] for f in found}
     files: dict[str, dict] = {}
     visited: set[str] = set()
     state_box = {"bytes": 0, "deferred": None, "since": 0}
     started = clock()
+    live["started"] = started
     hashed_now = 0
 
     def save(final: bool) -> None:
@@ -291,6 +348,9 @@ def inventory(roms: Path, state: Path, cache_path: Path, budget_seconds: float =
         key = str(logical_root / rel) if logical_root else str(f["path"])
         prev = previous.get(rel)
         cached = cache.get(key)
+        reused = False
+        if progress is not None:
+            live["dir"] = _display_dir(os.path.dirname(rel))
         if f["err"]:
             rec.update(status="unreadable", error=f["err"])
         elif "." + f["ext"] in UNSUPPORTED_EXTS:
@@ -298,11 +358,13 @@ def inventory(roms: Path, state: Path, cache_path: Path, budget_seconds: float =
         elif (isinstance(prev, dict) and prev.get("status") == "hashed" and prev.get("sha1")
               and prev.get("size") == f["size"] and prev.get("mtime_ns") == f["mtime_ns"]):
             rec.update(status="hashed", sha1=prev["sha1"])
+            reused = True
         elif (isinstance(cached, dict) and "sha1" in cached and cached.get("size") == f["size"]
               and cached.get("mtime_ns") == f["mtime_ns"]
               and (cached["sha1"] is None or isinstance(cached["sha1"], str))):
             if cached["sha1"]:
                 rec.update(status="hashed", sha1=cached["sha1"])
+                reused = True
             else:
                 rec["status"] = "unsupported"
         else:
@@ -313,7 +375,10 @@ def inventory(roms: Path, state: Path, cache_path: Path, budget_seconds: float =
                 state_box["deferred"] = "budget"
                 break
             try:
-                digest = hash_file(f["path"])
+                if progress is None:
+                    digest = hash_file(f["path"])
+                else:
+                    digest = hash_file(f["path"], emit)
             except OSError as exc:
                 rec.update(status="unreadable", error=type(exc).__name__)
             else:
@@ -323,6 +388,10 @@ def inventory(roms: Path, state: Path, cache_path: Path, budget_seconds: float =
                 rec.update(status="hashed" if digest else "unsupported", sha1=digest)
         files[rel] = rec
         visited.add(rel)
+        if progress is not None:
+            counts["cached" if reused else rec["status"]] += 1
+            live["examined"] += 1
+            emit()
         state_box["since"] += 1
         if state_box["since"] >= SAVE_EVERY:
             state_box["since"] = 0

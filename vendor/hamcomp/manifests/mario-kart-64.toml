@@ -1,0 +1,43 @@
+id = "mario-kart-64"
+name = "Mario Kart 64"
+platform = "n64"
+kind = "port"
+stability = "stable"
+tags = ["racing", "mario", "harbourmasters"]
+
+[upstream]
+repo = "HarbourMasters/SpaghettiKart"
+
+# SpaghettiKart 1.0.0 from Helix's pinned Nixpkgs, behind a first-run launcher
+# (recipes/mario-kart-64.nix); no ROM in the store.
+[recipe]
+route = "nix"
+attr = "package"
+
+[[rom]]
+name = "Mario Kart 64"
+region = "US"
+sha1 = ["579c48e211ae952530ffc8738709f078d5dd215e"]
+size = 12582912
+archive = ["N64/Mario Kart 64 (U)*"]
+
+# First run: SpaghettiKart asks once "No O2R files found. Generate one now?"; answer
+# Yes and it finds the linked ROM copy by its hash and builds mk64.o2r in the save
+# directory. Later runs start straight into the game.
+[runtime]
+entrypoint = "bin/mario-kart-64"
+args = ["{rom}"]
+rom_target = "mk64.z64"
+
+# On a fresh install the first window is that one-time question, which an unattended
+# smoke cannot answer: the smoke proves the game starts, links, reaches asset
+# generation with the ROM in place, and stays up. Gameplay is the owner's first play.
+[smoke]
+seconds = 30
+window = "No O2R Files"
+
+[controller]
+version = 1
+models = ["dualsense", "dualsense-edge"]
+deadzone = 0.1
+rumble = true
