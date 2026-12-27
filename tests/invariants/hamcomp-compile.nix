@@ -44,11 +44,11 @@ let
   timer = enabled.systemd.timers.hamcomp-compile.timerConfig;
 in
 # The owner enabled the service (charter hamComp/C11; "turn on the compile
-# timer", 2026-12-22) but not yet the timer: the attended first run comes first.
+# timer", 2026-12-22) and, after the attended first run, the timer (hamLife#700).
 assert config.helix.hamcomp.compile.enable;
 assert builtins.hasAttr "hamcomp-compile" config.systemd.services;
-assert !config.helix.hamcomp.compile.timer.enable;
-assert !(builtins.hasAttr "hamcomp-compile" config.systemd.timers);
+assert config.helix.hamcomp.compile.timer.enable;
+assert builtins.hasAttr "hamcomp-compile" config.systemd.timers;
 # Production satisfies every prerequisite: the arbiter, the workspace and the
 # vendored command, so none of the module's assertions refuses.
 assert config.helix.resources.enable && config.helix.hamcomp.workspace.enable;
@@ -106,6 +106,9 @@ assert lib.hasSuffix "-hamcomp-compile-nix.conf" service.environment.NIX_USER_CO
 assert enabled.helix.hamcomp.compile.cores == 4;
 assert enabled.nix.daemonCPUSchedPolicy == "idle";
 # Hourly while idle.
+# Monotonic, so suspended time doesn't count and no tick fires on wake; a start
+# skipped by the gaming Condition still re-arms it (checked on systemd 262).
+assert timer.OnBootSec == "30min";
 assert timer.OnUnitInactiveSec == "1h";
 assert timer.Unit == "hamcomp-compile.service";
 true
