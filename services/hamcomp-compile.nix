@@ -110,6 +110,10 @@ in
         # The owner's PATH as an attended `hamcomp install` sees it: nix-build,
         # nix-shell, nix-store, bwrap and python3 are reached through it.
         path = [
+          # Named explicitly: hamComp's smoke isolates the game with a bwrap that
+          # must resolve into /nix/store. Neither profile below is guaranteed to
+          # carry it (2026-12-28: compile failed "bubblewrap is not in the Nix store").
+          pkgs.bubblewrap
           "/run/wrappers"
           "/etc/profiles/per-user/${helix.user}"
           "/run/current-system/sw"
