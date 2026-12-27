@@ -164,9 +164,14 @@ in
       timers.hamcomp-compile = lib.mkIf cfg.timer.enable {
         description = "Schedule hamComp unattended compile (hourly, only while the arbiter is idle)";
         wantedBy = [ "timers.target" ];
+        # A wall-clock schedule, not OnBootSec/OnUnitInactiveSec: a start skipped by the
+        # gaming Condition never makes the unit go inactive, so an inactivity-relative timer
+        # would stop re-arming after one tick during a game; and an already-elapsed OnBootSec
+        # would fire at once when the timer is first activated by a switch. A tick while a
+        # run is still going is a no-op.
         timerConfig = {
-          OnBootSec = "30min";
-          OnUnitInactiveSec = "1h";
+          OnCalendar = "hourly";
+          Persistent = false;
           RandomizedDelaySec = "5min";
           Unit = "hamcomp-compile.service";
         };

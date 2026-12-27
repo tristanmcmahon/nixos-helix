@@ -106,6 +106,7 @@ assert lib.hasSuffix "-hamcomp-compile-nix.conf" service.environment.NIX_USER_CO
 assert enabled.helix.hamcomp.compile.cores == 4;
 assert enabled.nix.daemonCPUSchedPolicy == "idle";
 # Hourly while idle.
-assert timer.OnUnitInactiveSec == "1h";
+assert timer.OnCalendar == "hourly";
+assert !(timer ? OnUnitInactiveSec) && !(timer ? OnBootSec);
 assert timer.Unit == "hamcomp-compile.service";
 true

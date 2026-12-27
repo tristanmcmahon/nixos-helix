@@ -108,9 +108,9 @@ in
         bloodborne.enable = true;
       };
       # The unattended compile service (services/hamcomp-compile.nix; owner
-      # decision 4, and "turn on the compile timer" of 2026-12-22). The timer
-      # follows the owner's attended first run (Operation Arcade, DAOT VI,
-      # hamLife#700), which qualified it.
+      # decision 4, and "turn on the compile timer" of 2026-12-22). The timer is
+      # enabled only after the owner's attended first run of the service
+      # (Operation Arcade, DAOT VI, hamLife#700).
       compile = {
         enable = true;
         timer.enable = true;
