@@ -197,7 +197,9 @@ def _init_trust(paths: Paths):
     return trust.load(tdir)
 
 
-SANDBOX_QUERY = ("nix", "config", "show", "sandbox")
+# `nix config` is a nix-command subcommand: Helix (like stock Nix) leaves that experimental feature
+# off, and the query then fails, which would read as "no sandbox". Enable it for this one call.
+SANDBOX_QUERY = ("nix", "--extra-experimental-features", "nix-command", "config", "show", "sandbox")
 
 
 def _sandbox_ok() -> bool:
