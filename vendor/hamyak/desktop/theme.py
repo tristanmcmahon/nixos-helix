@@ -51,6 +51,7 @@ QFrame#rail QLabel {background:transparent}
 QLabel#sectionLabel {font-size:13px;color:%(textSecondary)s;font-weight:600}
 QSplitter#messagingSplit::handle {background:%(textMuted)s}
 QSplitter#messagingSplit::handle:hover {background:%(accent)s}
+QSplitter#messagingSplit::handle:pressed {background:%(accentBright)s}
 QFrame#conversationHeader {background:%(surfaceRaised)s;border-bottom:1px solid %(border)s}
 QFrame#conversationHeader QLabel {background:transparent}
 QFrame#conversationHeader QLabel#profileAvatar {background:%(selection)s}
@@ -60,11 +61,16 @@ QFrame#conversationHeader QPushButton#quiet {font-size:14px;padding:3px 8px;min-
 QPushButton#quiet {background:transparent;border:1px solid transparent;color:%(textSecondary)s}
 QPushButton#quiet:focus {border-color:%(accent)s}
 QPushButton#quiet:hover {background:%(surfaceHover)s;color:%(text)s}
+QPushButton#quiet:pressed {background:%(selection)s;color:%(selectionInk)s}
 QPushButton#quiet:disabled {color:%(textMuted)s}
 QPushButton#findChat {background:%(surfaceRaised)s;border:1px solid %(textMuted)s;color:%(textSecondary)s;text-align:left;padding:7px 10px}
 QPushButton#findChat:hover {background:%(surfaceHover)s;color:%(text)s}
-QPushButton#manage {background:transparent;border:0;color:%(textMuted)s;text-align:left;padding:6px 10px}
+QPushButton#findChat:pressed {background:%(selection)s;color:%(selectionInk)s}
+QPushButton#findChat:focus {border-color:%(accent)s}
+QPushButton#manage {background:transparent;border:1px solid transparent;color:%(textMuted)s;text-align:left;padding:5px 9px}
 QPushButton#manage:hover {background:%(surfaceHover)s;color:%(text)s}
+QPushButton#manage:pressed {background:%(selection)s;color:%(selectionInk)s}
+QPushButton#manage:focus {border-color:%(accent)s}
 QMenu {background:%(surfaceRaised)s;border:1px solid %(border)s;padding:4px}
 QMenu::item {padding:7px 22px 7px 10px}
 QMenu::item:selected {background:%(selection)s;color:%(selectionInk)s}
@@ -81,6 +87,7 @@ QListWidget::item:focus {border-left:2px solid %(accentBright)s}
 QListWidget::item:hover:!selected {background:%(surfaceHover)s}
 QPushButton {background:%(surfaceRaised)s;border:1px solid %(textMuted)s;border-radius:0px;padding:5px 9px}
 QPushButton:hover {background:%(surfaceHover)s}
+QPushButton:pressed {background:%(selection)s;color:%(selectionInk)s}
 QPushButton:disabled {color:%(textMuted)s}
 QPushButton:focus {border-color:%(accent)s}
 QPushButton#primary {background:%(selection)s;color:%(selectionInk)s;border:1px solid %(accentBright)s}
@@ -89,7 +96,8 @@ QPushButton#primary:hover {background:%(accentDeep)s;color:%(primaryHoverInk)s}
 QPushButton#primary:pressed {background:%(accent)s;color:%(primaryPressedInk)s}
 QPushButton#primary:disabled {color:%(textMuted)s}
 QPushButton#primary:disabled {background:%(background)s;color:%(textMuted)s;border:1px solid %(textMuted)s}
-QTextBrowser {border:0;background:%(background)s;padding:8px;selection-background-color:%(selection)s;selection-color:%(selectionInk)s}
+QTextBrowser {border:1px solid transparent;background:%(background)s;padding:8px;selection-background-color:%(selection)s;selection-color:%(selectionInk)s}
+QTextBrowser:focus {border:1px solid %(accent)s}
 QTextEdit#messageComposer {background:%(surface)s;border:1px solid %(textMuted)s;border-radius:2px;padding:8px;font-size:16px}
 QTextEdit#messageComposer:focus {border-color:%(accent)s}
 QTextEdit#messageComposer:disabled {background:%(background)s;color:%(textMuted)s}
@@ -102,5 +110,6 @@ QScrollBar::handle:horizontal {background:%(textMuted)s;min-width:24px;border-ra
 QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal {width:0}
 QScrollBar::add-page:horizontal,QScrollBar::sub-page:horizontal {background:none}
 QScrollBar::handle:hover {background:%(textSecondary)s}
+QScrollBar::handle:pressed {background:%(accent)s}
 QToolTip {background:%(surfaceRaised)s;color:%(text)s;border:1px solid %(border)s;padding:4px}
 """ % c

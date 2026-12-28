@@ -321,6 +321,45 @@ def _direct_row(r):
             "sources": [s for s in (r.get("sources") or ()) if s in ("register", "github")], "reason": None}
 
 
+PHASES = ("delegated", "awaiting_integration", "integrated_not_in_use", "in_use", "unknown")
+
+
+def phases(rows):
+    """Partition collection rows into ordered lists by phase. Pure; malformed rows (non-dicts) are skipped, never raised on.
+
+    Delegated rows appear only under 'delegated'; every other row lands in exactly one other list.
+    """
+    out = {k: [] for k in PHASES}
+    try:
+        items = list(rows or ())
+    except TypeError:
+        return out
+    for r in items:
+        if not isinstance(r, dict) or not r:
+            continue
+        use = r.get("in_use")
+        state = use.get("state") if isinstance(use, dict) else None
+        merged = r.get("merged")
+        if r.get("accepted") == "delegated":
+            out["delegated"].append(r)
+        elif merged is False:
+            out["awaiting_integration"].append(r)
+        elif merged is True and state == "merged_not_in_use":
+            out["integrated_not_in_use"].append(r)
+        elif state == "in_use":
+            out["in_use"].append(r)
+        else:
+            out["unknown"].append(r)
+    return out
+
+
+def phase_line(rows):
+    """One sentence of phase counts, e.g. 'Awaiting merge: 1 - merged, not yet in use: 2 - in use: 3 - delegated: 0 - unknown: 1'."""
+    p = phases(rows)
+    return "Awaiting merge: %d - merged, not yet in use: %d - in use: %d - delegated: %d - unknown: %d" % (
+        len(p["awaiting_integration"]), len(p["integrated_not_in_use"]), len(p["in_use"]), len(p["delegated"]), len(p["unknown"]))
+
+
 def _returned(item, export):
     card = product(item, export)
     card["feedback"] = _text(item.get("feedback"), 400)

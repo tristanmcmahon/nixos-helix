@@ -329,6 +329,8 @@ def parse(data: dict, source: str = "manifest") -> Manifest:
     entrypoint, run_args, run_env, rom_target = _parse_runtime(data, source)
     smoke = _parse_smoke(data, source, entrypoint, rom_target, run_args)
     controller = _parse_controller(data, source)
+    if controller is not None and entrypoint is None:
+        raise ManifestError(f"{source}: [controller] needs [runtime] entrypoint")
     return Manifest(
         id=pid,
         name=_require(data, "name", str, source),

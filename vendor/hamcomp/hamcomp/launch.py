@@ -108,6 +108,8 @@ def build_command(spec: RuntimeSpec, tree: Path, save_dir: Path, data_dir: Path,
         env["SDL_JOYSTICK_HIDAPI_PS5"] = "1"
         env["SDL_JOYSTICK_HIDAPI_PS5_RUMBLE"] = "1" if spec.controller.rumble else "0"
         env["SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD"] = "0"
+        env["SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS"] = "1"
+        env["SDL_JOYSTICK_HIDAPI_STEAM"] = "0"
         env["HAMCOMP_CONTROLLER_VERSION"] = str(int(spec.controller.version))
         env["HAMCOMP_CONTROLLER_DEADZONE"] = format(spec.controller.deadzone, "g")
         env["HAMCOMP_CONTROLLER_MODELS"] = ",".join(spec.controller.models)
