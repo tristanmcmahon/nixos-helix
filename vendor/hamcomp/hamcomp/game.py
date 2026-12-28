@@ -709,6 +709,47 @@ def _run_child(argv, env, cwd) -> int:
             signal.signal(s, handler)
 
 
+def _smoke_passed(stage: Path) -> bool:
+    try:
+        return json.loads((stage / "smoke.json").read_text()).get("status") == "PASS"
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _candidate_run_tree(paths: Paths, game: str, manifest, saves_root: Path, *, dry_run: bool) -> Path:
+    """The newest staged candidate whose headless smoke passed, ready to play before acceptance. It runs from a verified disposable
+    copy (runcache; launch.stage_for_run checks it against the candidate's digest), never in place, so nothing the game writes can
+    change the candidate that accept attests. The same entrypoint and saves checks as a published version; a dry run pins nothing."""
+    if saves_root.is_symlink() or not saves_root.is_dir():
+        raise GameError("saves directory unavailable; refusing to create or fall back")
+    base = candidates_dir(paths, game)
+    staged = sorted((p for p in base.glob("*") if (p / "machine.json").is_file()),
+                    key=lambda p: (p / "machine.json").stat().st_mtime) if base.is_dir() else []
+    if not staged:
+        raise GameError("not installed; run: hamcomp install " + game)
+    passed = [p for p in staged if _smoke_passed(p)]
+    if not passed:
+        raise GameError(f"the staged candidate {staged[-1].name[:12]} has no passing headless smoke; run: hamcomp install " + game)
+    stage = passed[-1]
+    if not (stage / "tree" / manifest.entrypoint).is_file():
+        raise GameError("entrypoint missing")
+    try:
+        tree = launch.stage_for_run(stage, paths.workspace / "runcache" / game)     # digest-verified copy (LaunchError if it differs)
+    except (evidence.EvidenceError, publish.PublishError, OSError) as exc:
+        raise GameError(f"staged candidate unreadable: {exc}") from exc
+    exe = tree / manifest.entrypoint
+    try:
+        gone = runtime.missing(exe, gcroot_dir(game))
+        if gone and not dry_run:
+            runtime.pin(exe, gcroot_dir(game))
+            gone = runtime.missing(exe, gcroot_dir(game))
+    except (runtime.RuntimeError_, subprocess.SubprocessError, OSError) as exc:
+        raise GameError(f"runtime libraries could not be pinned: {exc}") from exc
+    if gone and not dry_run:
+        raise GameError(f"runtime libraries are gone from the Nix store: {gone[:2]}")
+    return tree
+
+
 def _play_manifest(paths: Paths, game: str, spec, manifest, *, dry_run: bool):
     """Copy the ROM in, run the game as a child, remove the copy however it ends."""
     base = Path(os.environ.get("XDG_RUNTIME_DIR") or paths.workspace)
@@ -722,10 +763,23 @@ def _play_manifest(paths: Paths, game: str, spec, manifest, *, dry_run: bool):
             saves_root = (NAS_STATE if paths.production else paths.state) / "saves"
             (checked.state / "saves" / game).mkdir(parents=True, exist_ok=True)
             try:
-                resolved = launch.resolve(library, saves_root, game, paths.manifests,
-                                          rom_dir=rom_dir)
-                tree = launch.stage_for_run(library / game / "versions" / resolved.version,
-                                            paths.workspace / "runcache" / game)
+                pointer = publish.read_pointer(library / game) if (library / game).is_dir() else None
+            except publish.PublishError as exc:
+                raise GameError(str(exc)) from exc
+            except (ValueError, OSError) as exc:
+                raise GameError(f"invalid version pointer: {exc}") from exc
+            try:
+                if pointer:
+                    resolved = launch.resolve(library, saves_root, game, paths.manifests,
+                                              rom_dir=rom_dir)
+                    version, origin = resolved.version, "published"
+                    tree = launch.stage_for_run(library / game / "versions" / version,
+                                                paths.workspace / "runcache" / game)
+                else:
+                    # Not published yet: play the latest staged candidate, as a source-route game does, so the owner
+                    # can play it before accepting (accept requires saves from a real play).
+                    tree = _candidate_run_tree(paths, game, manifest, saves_root, dry_run=dry_run)
+                    version, origin = tree.name, "candidate (awaiting your acceptance)"
                 argv, env, cwd = launch.build_command(
                     spec, tree, saves_root / game, launch.data_dir_for(saves_root, game), rom_dir)
             except launch.LaunchError as exc:
@@ -735,7 +789,7 @@ def _play_manifest(paths: Paths, game: str, spec, manifest, *, dry_run: bool):
             if not sources:
                 raise GameError(f"needs {first.name} ({first.region}, sha1 {first.sha1[0]}); "
                                 "no matching file in the ROM archive. Nothing was downloaded.")
-            print(f"{game} {resolved.version[:12]} (published)\nsaves: {saves_root / game}",
+            print(f"{game} {version[:12]} ({origin})\nsaves: {saves_root / game}",
                   file=sys.stderr)
             if dry_run:
                 print(" ".join(argv), file=sys.stderr)
@@ -764,6 +818,7 @@ def _play_manifest(paths: Paths, game: str, spec, manifest, *, dry_run: bool):
 
 _CONTROLLER_ENV = ("SDL_JOYSTICK_HIDAPI_PS5", "SDL_JOYSTICK_HIDAPI_PS5_RUMBLE",
                    "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD",
+                   "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "SDL_JOYSTICK_HIDAPI_STEAM",
                    "HAMCOMP_CONTROLLER_VERSION", "HAMCOMP_CONTROLLER_DEADZONE",
                    "HAMCOMP_CONTROLLER_MODELS")
 

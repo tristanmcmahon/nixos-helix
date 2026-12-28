@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QPushButton,
 
 from .. import batchdesk
 from .theme import INK, TONE, Type
-from .views import limitation_lines
+from .views import limitation_lines, selection_summary
 
 STALE_VERIFICATION = "contained verification"     # a brief's presentation-time verification sentence, superseded by item.verification
 
@@ -75,14 +75,29 @@ class Summary(QWidget):
                            % batchdesk.MAX_BATCH)
         self.hint.setWordWrap(True)
         self.layout_.addWidget(self.hint)
+        self.ticked = QLabel(selection_summary([], []))     # per-Ham counts and missing evidence of the ticked arrivals
+        self.ticked.setObjectName("ticked_summary")
+        self.ticked.setTextFormat(Qt.TextFormat.PlainText)
+        self.ticked.setWordWrap(True)
+        self.layout_.addWidget(self.ticked)
         self.selection = QLabel(batchdesk.NOTHING)
         self.selection.setObjectName("selection")
         self.selection.setTextFormat(Qt.TextFormat.PlainText)
         self.selection.setWordWrap(True)
         self.layout_.addWidget(self.selection)
+        self.briefing = QLabel()
+        self.briefing.setObjectName("briefing")
+        self.briefing.setTextFormat(Qt.TextFormat.PlainText)
+        self.briefing.setWordWrap(True)
+        self.briefing.setVisible(False)
+        self.layout_.addWidget(self.briefing)
         self.area = QScrollArea()
         self.area.setWidgetResizable(True)
         self.layout_.addWidget(self.area, 1)
+
+    def set_briefing(self, lines):
+        self.briefing.setText("\n".join(lines or []))
+        self.briefing.setVisible(bool(lines))
 
     def populate(self, cards, scale):
         if cards == self.cards and self.area.widget() is not None:
@@ -162,6 +177,7 @@ class Summary(QWidget):
         self.hint.setFont(fonts.font("body", s))
         self.all.setFont(fonts.font("small", s))
         self.selection.setFont(fonts.font("small", s))
+        self.ticked.setFont(fonts.font("small", s))
         self.why_off.setFont(fonts.font("small", s))
         self.why_off.setStyleSheet("color: " + TONE["warn"])
         self.setStyleSheet("""
@@ -203,6 +219,7 @@ class Summary(QWidget):
         self.all.setText("Select all eligible (%d)" % len(eligible))
         self.all.setEnabled(bool(eligible))
         self.all.setChecked(bool(eligible) and all(self.rows[k][0].isChecked() for k in eligible))
+        self.ticked.setText(selection_summary(self.cards, [k[0] for k in self.checked()]))
         self.review.setText("Review selected  ·  %d" % n)
         self.review.setEnabled(n > 0)
         sel = batchdesk.selection(self.cards, self.ticks(), self.acceptance)

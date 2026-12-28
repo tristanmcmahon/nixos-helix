@@ -56,6 +56,7 @@ class Window(QMainWindow):
         self.zoom = float(self.prefs.value("view/zoom", 1.0))
         self.grouping = self.prefs.value("collection/grouping", "ham")
         self.scale = 1.0
+        self.last_visit = self._read_last_visit()
         self.setWindowTitle("hamBay — The Acceptance Bay")
         self.setMinimumSize(720, 480)
         self._build()
@@ -68,6 +69,17 @@ class Window(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.timer.start(REFRESH_MS)
+
+    def _read_last_visit(self):
+        """The stored last-visit epoch, read once; missing or non-numeric is None."""
+        try:
+            v = self.prefs.value("last_visit")
+            if v is None or isinstance(v, bool):
+                return None
+            v = float(v)
+            return v if v == v and v not in (float("inf"), float("-inf")) else None
+        except Exception:
+            return None
 
     # ------------------------------------------------------------------------------------------- build
     def _build(self):
@@ -134,6 +146,9 @@ class Window(QMainWindow):
         self.identity_button = QPushButton("Exact identity")
         self.identity_button.setProperty("role", "quiet")
         self.identity_button.clicked.connect(self.detail.toggle_identity)
+        self.queue_label = QLabel("")
+        self.queue_label.setStyleSheet("color: %s;" % theme.INK["faint"])
+        self.queue_label.setVisible(False)
         self.hints = QLabel("A accept   R return   D defer   O open   I identity   Esc back")
         self.hints.setStyleSheet("color: %s;" % theme.INK["faint"])
         self.record_button = QPushButton("Review signed decision…")
@@ -150,6 +165,7 @@ class Window(QMainWindow):
         for w in (self.back, self.open_change, self.identity_button):
             b.addWidget(w)
         b.addStretch(1)
+        b.addWidget(self.queue_label)
         b.addWidget(self.hints)
         b.addStretch(1)
         for w in (self.record_button, self.defer_button, self.return_button, self.accept_button):
@@ -271,6 +287,7 @@ class Window(QMainWindow):
         self.summary.acceptance = cat.get("batch_acceptance")
         self.summary.populate(self.arrivals(), self.scale)
         self.summary.set_acceptance(cat.get("batch_acceptance"))
+        self.summary.set_briefing(views.briefing_lines(self.cat, self.last_visit))
         old = [w.card["id"] for w in self.shelf.cards]
         was = self.selected
         queued_next = None
@@ -282,6 +299,7 @@ class Window(QMainWindow):
             queued_next = model.next_in_queue(self.queue_ids, self.queue_done, was)
             if all(cid in self.queue_done for cid in self.queue_ids):
                 self.queue_ids, self.queue_done = [], []
+                self.update_queue_line()
         self.selected = model.reselect(old, ids, self.selected or self.prefs.value("view/selected"))
         if queued_next is not None and was is not None and was not in ids:
             self.selected = queued_next
@@ -312,6 +330,15 @@ class Window(QMainWindow):
             self.detail.set_card(card, self.clock())
             self.prefs.setValue("view/selected", cid)
             self.record_button.setVisible(has_pending(card))
+        self.update_queue_line()
+
+    def update_queue_line(self):
+        """Queue progress is shown only on the detail page while a queue is running; cleared otherwise (and when it ends)."""
+        line = ""
+        if self.queue_ids and self.page == "detail":
+            line = model.queue_progress(self.queue_ids, self.queue_done, self.selected)["line"]
+        self.queue_label.setText(line)
+        self.queue_label.setVisible(bool(line))
 
     # ------------------------------------------------------------------------------------------- pages
     def inspect_summary(self, cid):
@@ -333,6 +360,7 @@ class Window(QMainWindow):
     def go_back(self):
         if self.page == "detail":
             self.queue_ids, self.queue_done = [], []     # leaving the item ends the queue
+            self.update_queue_line()
         self.show_page(self.origin if self.page == "detail" else "summary")
 
     def show_page(self, page):
@@ -378,6 +406,7 @@ class Window(QMainWindow):
                 extra = "Press F5 to try again. Nothing is shown as empty unless hamLife says it is empty."
             self.state_plate.set_state(mode, detail, extra, caution=mode == "empty" and getattr(self, "disagree", False))
             self.stack.setCurrentIndex(3)
+        self.update_queue_line()
 
     def move(self, k):
         if self.page != "arrivals":
@@ -488,6 +517,7 @@ class Window(QMainWindow):
                 self.show_page("detail")
         else:
             self.queue_ids, self.queue_done = [], []
+            self.update_queue_line()
             self.show_page(self.origin)
 
     # ------------------------------------------------------------------------------------------- scale
@@ -521,4 +551,8 @@ class Window(QMainWindow):
 
     def closeEvent(self, e):
         self.prefs.setValue("window/geometry", self.saveGeometry())
+        try:
+            self.prefs.setValue("last_visit", float(self.clock()))
+        except Exception:
+            pass
         super().closeEvent(e)

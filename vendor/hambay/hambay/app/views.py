@@ -75,6 +75,46 @@ def evidence_badge(card):
     return ("Review %s no CI recorded" % verdict, "warn")
 
 
+NOTHING_SELECTED = "Nothing selected. A tick never signs."
+
+
+def selection_summary(cards, ticked_ids):
+    """One plain-ASCII line saying exactly what the ticked arrivals would put in front of the owner (pure; never raises).
+    Unknown ids are ignored, duplicate ids count once, a missing Ham is 'Unknown', Hams are listed sorted by name.
+    Evidence follows evidence_badge: no review verdict, or a falsy ci, is counted as missing."""
+    try:
+        ids = set()
+        if isinstance(ticked_ids, (list, tuple, set, frozenset)):
+            ids = {i for i in ticked_ids if isinstance(i, str)}
+        seen, per_ham, no_review, no_ci = set(), {}, 0, 0
+        for card in (cards if isinstance(cards, (list, tuple)) else []):
+            if not isinstance(card, dict):
+                continue
+            cid = card.get("id")
+            if not isinstance(cid, str) or cid not in ids or cid in seen:
+                continue
+            seen.add(cid)
+            ham = card.get("ham")
+            ham = ham.strip() if isinstance(ham, str) else ""
+            ham = ham or "Unknown"
+            per_ham[ham] = per_ham.get(ham, 0) + 1
+            q = card.get("qualification")
+            q = q if isinstance(q, dict) else {}
+            r = q.get("review")
+            verdict = r.get("verdict") if isinstance(r, dict) else None
+            if not (isinstance(verdict, str) and verdict):
+                no_review += 1
+            if not q.get("ci"):
+                no_ci += 1
+        if not seen:
+            return NOTHING_SELECTED
+        hams = ", ".join("%s %d" % (h, per_ham[h]) for h in sorted(per_ham))
+        text = "%d selected: %s. %d without review, %d without CI. Each still needs your signature." % (len(seen), hams, no_review, no_ci)
+        return text.encode("ascii", "replace").decode("ascii")
+    except Exception:
+        return NOTHING_SELECTED
+
+
 NO_MEDIA = "No screenshots or recorded demos are attached to this arrival"
 
 
@@ -531,6 +571,65 @@ def collection_rows(cat):
     return sorted(list(cat.get("collection") or []) + list(cat.get("direct") or []), key=lambda r: (-(r["at"] or 0), str(r["id"])))
 
 
+BRIEFING_UNAVAILABLE = "Briefing unavailable: the inbox was not read"
+
+
+def _num(v):
+    """A finite real number or None (bools and non-numbers are not epochs)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    return v if v == v and v not in (float("inf"), float("-inf")) else None
+
+
+def briefing_lines(cat, last_visit, now=None):
+    """Plain-ASCII morning briefing lines (pure; never raises). ``now`` is accepted for symmetry and is not needed."""
+    try:
+        if not isinstance(cat, dict) or cat.get("state") == "unavailable":
+            return [BRIEFING_UNAVAILABLE]
+
+        def rows(key):
+            v = cat.get(key)
+            return [r for r in v if isinstance(r, dict)] if isinstance(v, list) else []
+
+        last = _num(last_visit)
+        out = []
+        if last is None:
+            out.append("First visit: nothing to compare against")
+        else:
+            new = sum(1 for r in rows("arrivals") if _num(r.get("presented_at")) is not None and r["presented_at"] > last)
+            out.append("%d new since your last visit" % new)
+
+        def state(r):
+            use = r.get("in_use")
+            return use.get("state") if isinstance(use, dict) else None
+
+        coll = rows("collection") + rows("direct")
+        in_use = sum(1 for r in coll if state(r) == "in_use")
+        waiting = sum(1 for r in coll if state(r) == "merged_not_in_use")
+        returned = len(rows("returned"))
+        deferred = rows("deferred")
+        if in_use:
+            out.append("%d accepted capabilities in use now" % in_use)
+        if waiting:
+            out.append("%d merged, not yet in use" % waiting)
+        if returned:
+            out.append("%d returned for work" % returned)
+        if deferred:
+            line = "%d deferred" % len(deferred)
+            untils = sorted(str(r["until"]) for r in deferred if r.get("until"))
+            if untils:
+                line += " (earliest until %s)" % untils[0]
+            out.append(line)
+        return [ln.encode("ascii", "replace").decode("ascii") for ln in out]
+    except Exception:
+        return [BRIEFING_UNAVAILABLE]
+
+
+def phase_line(rows):
+    """Pure phase-count sentence for the collection (implemented in catalog so it is testable without Qt)."""
+    return catalog.phase_line(rows)
+
+
 class CollectionCanvas(Canvas):
     """Accepted history: Ham display cases, newest first, each row saying accepted / merged / installed truthfully."""
 
@@ -588,10 +687,9 @@ class CollectionCanvas(Canvas):
             head += " · %d direct changes you merged" % len(direct)
         paint.line(p, x, y, head, self.f("title"), c("ivory"), w)
         y += self.u(46)
-        states = [(r_.get("in_use") or {}).get("state") for r_ in caps + direct]
-        paint.text(p, x, y, w, "In use on Helix: %d · merged, not yet in use: %d · unknown: %d. hamLife judges this from the Helix revision's "
+        paint.text(p, x, y, w, "%s. hamLife judges this from the Helix revision's "
                    "vendored pins and the dev checkouts; direct changes are labelled and are never signed acceptances."
-                   % (states.count("in_use"), states.count("merged_not_in_use"), states.count("unknown")), self.f("small"), c("dim"), leading=1.3)
+                   % phase_line(list(caps) + list(direct)), self.f("small"), c("dim"), leading=1.3)
         y = self.u(150)
         self.rows_at = []
         waiting = self.waiting()
