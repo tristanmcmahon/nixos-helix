@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import sys
 
-from . import candidates, manifest, match, romscan
+from . import asset_roots, candidates, manifest, match, romscan
 from .sources import github
 from .paths import Paths, default_paths, ROM_MOUNT, DISCOVERY_MOUNT
 from .storage import checked_state, storage_check, StorageError
@@ -232,8 +232,9 @@ def _playable_count(paths: Paths, reasons: dict):
             cache = {}
         logical = ROM_MOUNT if paths.production else None
         index: dict[str, list[str]] = {}
-        for path in sorted(paths.roms.rglob("*")):
-            if path.is_symlink() or not path.is_file() or path.suffix.lower() not in romscan.ROM_SUFFIXES:
+        for _collection, found in asset_roots.walk(paths.roms):
+            path = Path(found.path)
+            if path.suffix.lower() not in romscan.ROM_SUFFIXES:
                 continue
             info = path.stat()
             entry = cache.get(str(logical / path.relative_to(paths.roms)) if logical else str(path))

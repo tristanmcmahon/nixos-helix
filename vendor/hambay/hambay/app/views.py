@@ -5,7 +5,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import QHBoxLayout, QScrollArea, QSizePolicy, QWidget
 
-from .. import catalog
+from .. import batchdesk, catalog
 from . import art, paint
 from .theme import TONE, Type, c
 
@@ -581,6 +581,37 @@ def _num(v):
     return v if v == v and v not in (float("inf"), float("-inf")) else None
 
 
+_HELD_CATEGORIES = (
+    ("verification not proven", ("verification unknown", "verification is for another head", "not verified")),
+    ("mergeability not observed", ("mergeability not observed",)),
+    ("not mergeable", ("GitHub reports it not mergeable", "not mergeable")),
+)
+
+
+def _held_lines(arrivals):
+    """Briefing lines for held arrivals: a total, then a count per reason category (fixed order). Empty when none are held."""
+    total, held = 0, 0
+    counts = [0] * len(_HELD_CATEGORIES)
+    for card in arrivals:
+        if not isinstance(card, dict):
+            continue
+        total += 1
+        reasons = [r for r in batchdesk.holds(card) if isinstance(r, str)]
+        if not reasons:
+            continue
+        held += 1
+        for i, (_, prefixes) in enumerate(_HELD_CATEGORIES):
+            if any(r.startswith(p) for r in reasons for p in prefixes):
+                counts[i] += 1
+    if not held:
+        return []
+    lines = ["%d arrival%s awaiting you, %d held" % (total, "" if total == 1 else "s", held)]
+    for (name, _), n in zip(_HELD_CATEGORIES, counts):
+        if n:
+            lines.append("%s: %d" % (name, n))
+    return lines
+
+
 def briefing_lines(cat, last_visit, now=None):
     """Plain-ASCII morning briefing lines (pure; never raises). ``now`` is accepted for symmetry and is not needed."""
     try:
@@ -598,6 +629,7 @@ def briefing_lines(cat, last_visit, now=None):
         else:
             new = sum(1 for r in rows("arrivals") if _num(r.get("presented_at")) is not None and r["presented_at"] > last)
             out.append("%d new since your last visit" % new)
+        out.extend(_held_lines(rows("arrivals")))
 
         def state(r):
             use = r.get("in_use")

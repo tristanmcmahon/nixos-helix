@@ -67,22 +67,29 @@ QPushButton#findChat {background:%(surfaceRaised)s;border:1px solid %(textMuted)
 QPushButton#findChat:hover {background:%(surfaceHover)s;color:%(text)s}
 QPushButton#findChat:pressed {background:%(selection)s;color:%(selectionInk)s}
 QPushButton#findChat:focus {border-color:%(accent)s}
+QPushButton#findChat:disabled {background:%(background)s;color:%(textMuted)s;border:1px solid %(border)s}
 QPushButton#manage {background:transparent;border:1px solid transparent;color:%(textMuted)s;text-align:left;padding:5px 9px}
 QPushButton#manage:hover {background:%(surfaceHover)s;color:%(text)s}
 QPushButton#manage:pressed {background:%(selection)s;color:%(selectionInk)s}
 QPushButton#manage:focus {border-color:%(accent)s}
+QPushButton#manage:disabled {background:transparent;color:%(textMuted)s;border:1px solid transparent}
 QMenu {background:%(surfaceRaised)s;border:1px solid %(border)s;padding:4px}
 QMenu::item {padding:7px 22px 7px 10px}
 QMenu::item:selected {background:%(selection)s;color:%(selectionInk)s}
+QMenu::item:disabled {color:%(textMuted)s;background:transparent}
 QMenu::separator {height:1px;background:%(border)s;margin:4px 6px}
 QLabel#brand {font-size:18px;font-weight:600;color:%(accent)s}
 QLabel#heading {font-size:16px;font-weight:600}
 QLabel#muted {color:%(textSecondary)s;font-size:14px}
 QLineEdit,QTextEdit {background:%(surface)s;border:1px solid %(textMuted)s;border-radius:2px;padding:8px;selection-background-color:%(selection)s;selection-color:%(selectionInk)s}
+QLineEdit,QTextEdit {placeholder-text-color:%(textSecondary)s}
+QLineEdit:disabled,QTextEdit#messageComposer:disabled {placeholder-text-color:%(textMuted)s}
 QLineEdit:focus {border-color:%(accent)s}
+QLineEdit:disabled {background:%(background)s;color:%(textMuted)s;border:1px solid %(border)s}
 QListWidget {background:transparent;border:0;outline:0}
 QListWidget::item {padding:8px 9px;border-radius:0px;border-left:2px solid transparent;color:%(textSecondary)s}
 QListWidget::item:selected {background:%(selection)s;color:%(selectionInk)s;border-left:2px solid %(accent)s}
+QListWidget::item:selected:!active {background:%(surfaceHover)s;color:%(text)s;border-left:2px solid %(accent)s}
 QListWidget::item:focus {border-left:2px solid %(accentBright)s}
 QListWidget::item:hover:!selected {background:%(surfaceHover)s}
 QPushButton {background:%(surfaceRaised)s;border:1px solid %(textMuted)s;border-radius:0px;padding:5px 9px}

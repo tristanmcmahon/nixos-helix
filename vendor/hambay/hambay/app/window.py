@@ -217,6 +217,7 @@ class Window(QMainWindow):
         key("G", self.toggle_grouping)
         key("F5", self.refresh)
         key("Ctrl+R", self.refresh)
+        key("Ctrl+F", self.focus_search)
         key("Ctrl+=", lambda: self.set_zoom(self.zoom * 1.1))
         key("Ctrl++", lambda: self.set_zoom(self.zoom * 1.1))
         key("Ctrl+-", lambda: self.set_zoom(self.zoom / 1.1))
@@ -433,6 +434,12 @@ class Window(QMainWindow):
             return
         if self.page == "arrivals" and self.current() is not None and not self.busy:
             self.show_page("detail")
+
+    def focus_search(self):
+        """Ctrl+F: focus the desk search, only while the summary page is current. Never decides, signs, ticks or refreshes."""
+        if self.page != "summary" or self.stack.currentWidget() is not self.summary:
+            return
+        self.summary.focus_search()
 
     def toggle_identity(self):
         if self.page == "detail":
