@@ -39,7 +39,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from typing import Any
+from typing import Any, Callable
 
 SNAPSHOT_SCHEMA = "helix-environment.snapshot/v1"
 DECISION_SCHEMA = "helix-environment.decision/v1"
@@ -61,6 +61,8 @@ HWMON = pathlib.Path("/sys/class/hwmon")
 CAPS = (360, 330, 300, 275, 250)
 UNIT_MIN_W, UNIT_MAX_W = 250, 360
 ACTUATION_UNIT = "helix-gpu-power-limit@{}.service"
+# The one designated card the actuation unit targets (nvidia-smi -i 0). The knob refuses anything else.
+DESIGNATED_GPU = "NVIDIA GeForce RTX 5080"
 
 # Provisional, UNCALIBRATED profile caps. Balanced and Quiet must be nominated by the
 # measured calibration (increment 2: >=97% and >=90% of baseline FPS); until then
@@ -662,7 +664,8 @@ def build_snapshot(source: Any, deadline: float = DEADLINE_S) -> dict[str, Any]:
                         "applied": raw["commissioning"].get("applied"),
                         "commissioned_channels": [r.get("channel") for r in raw["commissioning"].get("results", [])]}},
         "control_owner": owners,
-        "knob": {k: knob.get(k) for k in ("mode", "requested_w", "applied_w", "override_until", "previous_w", "updated_at")} if knob else None,
+        "knob": dict({k: knob.get(k) for k in ("mode", "requested_w", "applied_w", "override_until", "previous_w", "updated_at")},
+                     in_effect=knob.get("applied_w") is not None and knob.get("applied_w") == requested) if knob else None,
         "providers": meta,
         "issues": issues,
         "elapsed_s": round(time.monotonic() - started, 3),
@@ -939,6 +942,137 @@ def load_knob(path: pathlib.Path | None = None) -> dict[str, Any] | None:
         return None
 
 
+# ---------------------------------------------------------------- knob actuation adapter (attended activation only)
+
+def save_knob(state: dict[str, Any], path: pathlib.Path | None = None) -> None:
+    path = path or KNOB_STATE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
+    tmp.replace(path)
+
+
+def journal(entry: dict[str, Any], path: pathlib.Path | None = None) -> None:
+    path = path or KNOB_JOURNAL
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = path.read_text().splitlines() if path.exists() else []
+    lines = (lines + [json.dumps(entry, sort_keys=True)])[-JOURNAL_LIMIT:]
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("\n".join(lines) + "\n")
+    tmp.replace(path)
+
+
+def read_limit(runner: Callable[..., Any]) -> tuple[float | None, float | None]:
+    out = runner(["nvidia-smi", "--query-gpu=power.limit,enforced.power.limit", "--format=csv,noheader,nounits"])
+    parts = [p.strip() for p in out.splitlines()[0].split(",")]
+    return _num(parts[0]), _num(parts[1]) if len(parts) > 1 else None
+
+
+def _default_runner(args: list[str]) -> str:
+    return _run(args, 30)
+
+
+def plan_knob(snap: dict[str, Any], mode: str, watts: int | None, knob: dict[str, Any] | None) -> dict[str, Any]:
+    """Resolve a knob request to a unit instance, or a refusal. Pure."""
+    gpu = snap["gpu"]
+    knob = knob or {}
+    if not gpu.get("available"):
+        return {"refused": "GPU telemetry unavailable; refusing on unsupported or missing hardware"}
+    if gpu.get("name") != DESIGNATED_GPU:
+        return {"refused": f"GPU {gpu.get('name')!r} is not the designated {DESIGNATED_GPU}; refusing"}
+    caps = allowed_caps(gpu)
+    if not caps:
+        return {"refused": "card's limit range does not overlap the approved caps 250-360 W"}
+    if mode == "adaptive":
+        return {"refused": "Adaptive is shadow-only until qualified; use `helix-environment watch --shadow`"}
+    if mode == "target-fps":
+        return {"refused": "Target FPS needs a qualified frame-time source; not available yet"}
+    if mode == "stock":
+        return {"instance": "default", "target_w": val(gpu["limit_default_w"]), "why": "card's verified default"}
+    if mode == "restore":
+        prev = knob.get("previous_w")
+        if prev is None:
+            return {"refused": "no previous limit was recorded by the knob; nothing to restore (try stock)"}
+        if knob.get("device") not in (None, gpu.get("name")):
+            return {"refused": f"recorded state belongs to {knob.get('device')!r}, not this GPU; never reapplied elsewhere"}
+        if float(prev).is_integer() and UNIT_MIN_W <= prev <= UNIT_MAX_W:
+            return {"instance": f"{int(prev):03d}", "target_w": prev, "why": "limit recorded before the knob's first change"}
+        return {"instance": "default", "target_w": val(gpu["limit_default_w"]),
+                "why": f"recorded {prev} W is outside the unit's {UNIT_MIN_W}-{UNIT_MAX_W} W; restoring the card default"}
+    if mode == "manual":
+        if watts is None or watts not in caps:
+            return {"refused": f"manual needs --watts, one of {caps}"}
+        return {"instance": f"{watts:03d}", "target_w": watts, "why": "owner's fixed cap"}
+    if mode in PROFILE_CAPS:
+        target = clamp_cap(PROFILE_CAPS[mode], caps)
+        return {"instance": f"{target:03d}", "target_w": target, "why": f"{mode} (provisional, uncalibrated cap)"}
+    return {"refused": f"unknown mode {mode}"}
+
+
+def knob_set(snap: dict[str, Any], mode: str, watts: int | None, apply: bool, expires_s: float | None,
+             runner: Callable[[list[str]], str] = _default_runner, state_path: pathlib.Path | None = None,
+             journal_path: pathlib.Path | None = None, now: float | None = None) -> dict[str, Any]:
+    """Dry-run by default. With ``apply``: record prior state, start the root unit, read back, record.
+
+    ADAPTER for the separately reviewed actuation unit (nixos-helix branch
+    gpu/power-limit-profile, not part of this change): ``systemctl start
+    helix-gpu-power-limit@<NNN|default>.service``, which polkit lets the owner start.
+    """
+    now = now if now is not None else time.time()
+    knob = load_knob(state_path) or {"schema": KNOB_SCHEMA}
+    plan = plan_knob(snap, mode, watts, knob)
+    result: dict[str, Any] = {"mode": mode, "plan": plan, "applied": False}
+    if "refused" in plan:
+        return result
+    command = ["systemctl", "start", ACTUATION_UNIT.format(plan["instance"])]
+    result["command"] = command
+    if not apply:
+        result["note"] = "dry run: nothing executed, no state written (add --apply to act)"
+        return result
+    before_req, before_enf = read_limit(runner)
+    if knob.get("previous_w") is None and mode != "restore":
+        knob["previous_w"] = before_req  # the verified owner state before the knob's first change
+        knob["device"] = snap["gpu"].get("name")
+    entry = {"at": now, "mode": mode, "command": command, "before_w": [before_req, before_enf]}
+    try:
+        runner(command)
+    except Exception as error:  # noqa: BLE001
+        entry["outcome"] = f"failed: {error}"
+        journal(entry, journal_path)
+        result["error"] = str(error)
+        return result
+    after_req, after_enf = read_limit(runner)
+    expected = plan["target_w"]
+    verified = after_req is not None and expected is not None and abs(after_req - float(expected)) < 0.5
+    entry.update({"after_w": [after_req, after_enf], "verified": verified})
+    entry["outcome"] = "verified" if verified else "readback mismatch"
+    journal(entry, journal_path)
+    knob.update({
+        "mode": mode,
+        "requested_w": int(expected) if expected is not None else None,
+        "applied_w": after_req,
+        "override_until": (now + expires_s) if expires_s else None,
+        "updated_at": now,
+        "last_action": entry,
+    })
+    if mode in ("stock", "restore") and verified:
+        knob["previous_w"] = None if mode == "restore" else knob.get("previous_w")
+    save_knob(knob, state_path)
+    result.update({"applied": True, "verified": verified, "readback_w": [after_req, after_enf]})
+    return result
+
+
+def knob_release(state_path: pathlib.Path | None = None) -> dict[str, Any]:
+    """End an override in the shared state. Writes no hardware; the current limit stays as is."""
+    knob = load_knob(state_path)
+    if not knob:
+        return {"released": False, "note": "no knob state"}
+    knob["override_until"] = 0
+    knob["mode"] = "released"
+    save_knob(knob, state_path)
+    return {"released": True, "note": "override released; the current limit is unchanged and automation stays off (shadow only)"}
+
+
 # ---------------------------------------------------------------- rendering
 
 def fmt(s: dict[str, Any] | None, digits: int = 0) -> str:
@@ -1014,8 +1148,10 @@ def render_knob(snap: dict[str, Any], knob: dict[str, Any] | None, decision: dic
     override = "none" if not knob.get("mode") or knob.get("mode") == "released" else (
         "until released" if until is None else ("expired" if until <= time.time() else
                                                 _dt.datetime.fromtimestamp(until).strftime("until %H:%M")))
+    stale = knob.get("applied_w") is not None and knob.get("applied_w") != val(g["limit_requested_w"])
     return "\n".join([
-        f"Mode       {knob.get('mode') or 'stock (no knob state)'}   override: {override}",
+        f"Mode       {knob.get('mode') or 'stock (no knob state)'}   override: {override}"
+        + ("   NOT IN EFFECT: the limit changed outside the knob (reboot restores the default)" if stale else ""),
         f"Watts      requested {fmt(g['limit_requested_w'])}, enforced {fmt(g['limit_enforced_w'])}, measured {fmt(g['board_power_w'])}"
         f" (GPU board), headroom {headroom}",
         f"Thermal    GPU {fmt(g['temperature_c'])}, CPU {fmt(snap['cpu']['temperature_c'], 1)}",
@@ -1047,6 +1183,15 @@ def main(argv: list[str] | None = None) -> int:
     ksub = k.add_subparsers(dest="action", required=True)
     ks = ksub.add_parser("status")
     ks.add_argument("--json", action="store_true")
+    # [knob-actuation-cli]
+    kset = ksub.add_parser("set")
+    kset.add_argument("mode", choices=PROFILES)
+    kset.add_argument("--watts", type=int)
+    kset.add_argument("--expires", type=float, help="override expiry in minutes")
+    kset.add_argument("--apply", action="store_true", help="actually start the root actuation unit")
+    kset.add_argument("--json", action="store_true")
+    ksub.add_parser("release")
+    # [/knob-actuation-cli]
     args = parser.parse_args(argv)
 
     def source_for(fixture: pathlib.Path | None) -> Any:
@@ -1095,6 +1240,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  t+{d['t'] - decisions[0]['t']:>5.0f}s  {d['headline']}")
         return 0
     if args.command == "knob":
+        if args.action == "release":  # [knob-actuation-cli]
+            print(json.dumps(knob_release(), indent=2))
+            return 0
         snap = build_snapshot(LiveSource())
         knob = load_knob()
         if args.action == "status":
@@ -1107,6 +1255,9 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(render_knob(snap, knob, decision))
             return 0
+        result = knob_set(snap, args.mode, args.watts, args.apply, args.expires * 60 if args.expires else None)
+        print(json.dumps(result, indent=2))
+        return 0 if "refused" not in result["plan"] and not result.get("error") else 1
     return 2
 
 
