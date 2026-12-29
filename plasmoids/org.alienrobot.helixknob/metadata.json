@@ -1,0 +1,13 @@
+{
+  "KPlugin": {
+    "Id": "org.alienrobot.helixknob",
+    "Name": "Helix Power Knob (prototype)",
+    "Description": "GPU power profile, watts, headroom and why: shadow/dry-run prototype",
+    "Version": "0.1.0",
+    "License": "MIT",
+    "Category": "System Information",
+    "Icon": "speedometer"
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}
