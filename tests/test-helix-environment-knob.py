@@ -352,14 +352,20 @@ if definitions:
     for opt, want in (("minWatts", he.UNIT_MIN_W), ("maxWatts", he.UNIT_MAX_W)):
         m = re.search(opt + r"\s*=\s*lib\.mkOption\s*\{[^}]*?default\s*=\s*(\d+)\s*;", svc, re.S)
         assert m and int(m.group(1)) == want, f"{opt} default must equal the knob's {want} W"
+    # Every assignment of minWatts/maxWatts outside tests/vendor must be the option declaration itself, so no
+    # mkForce, mkMerge, nested set or comment-dodging override can widen the range the owner may set.
     for f in ROOT.rglob("*.nix"):
         rel = f.relative_to(ROOT).as_posix()
-        if rel.startswith(("vendor/", "tests/")) or "helix-gpu-power-limit@" in f.read_text(errors="replace"):
+        if rel.startswith((".git/", "vendor/", "tests/")):
             continue
-        assert not re.search(r"gpuPowerLimit\.(minWatts|maxWatts)|gpuPowerLimit\s*=\s*\{[^}]*(minWatts|maxWatts)",
-                             f.read_text(errors="replace"), re.S), f"{rel} overrides the power-limit range"
-    assert re.search(r"-lt \$\{toString cfg\.minWatts\}", svc) and re.search(r"-gt \$\{toString cfg\.maxWatts\}", svc), \
-        "the unit's script must itself refuse watts outside minWatts..maxWatts"
+        for m in re.finditer(r"\b(minWatts|maxWatts)\s*=(?!=)\s*(\S+)", f.read_text(errors="replace")):
+            assert m.group(2) == "lib.mkOption", f"{rel} sets {m.group(1)} = {m.group(2)}: the power-limit range is fixed"
+    # The script's own refusal must be live code, directly before the only nvidia-smi -pl call.
+    flat = " ".join(svc.split())
+    assert ('esac if [ "$want" -lt ${toString cfg.minWatts} ] || [ "$want" -gt ${toString cfg.maxWatts} ]; then echo '
+            '"helix-gpu-power-limit: $want W is outside ${toString cfg.minWatts}-${toString cfg.maxWatts} W" >&2 exit 2 '
+            'fi ${nvidiaSmi} -i 0 -pl "$want"') in flat, \
+        "the unit's script must itself refuse watts outside minWatts..maxWatts, right before nvidia-smi -pl"
     # Polkit: exactly one rule names the unit, and it is exactly the reviewed rule (whitespace-insensitive), so a
     # broader grant (another verb, YES outside the checks, no user or action check, unanchored match) fails.
     # Any intentional change to the rule must be re-reviewed and updated here.
@@ -369,6 +375,8 @@ if definitions:
                    ' && subject.user == "${helix.user}") { var unit = action.lookup("unit"); var verb ='
                    ' action.lookup("verb"); if (unit && /^helix-gpu-power-limit@(default|[0-9]{3})\\.service$/'
                    '.test(unit) && verb == "start") { return polkit.Result.YES; } } });')
+    # Out of scope by design: an unrelated addRule that grants a user everything without naming this unit is a
+    # tree-wide polkit policy question, not part of this contract.
     assert rules == [POLKIT_RULE], "the polkit rule for the unit differs from the reviewed start-only rule"
     assert (he.ACTUATION_CONTRACT["type"], he.ACTUATION_CONTRACT["remain_after_exit"],
             he.ACTUATION_CONTRACT["verb"]) == ("oneshot", False, "start")
