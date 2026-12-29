@@ -6,14 +6,35 @@ Commissioning (owner direction, 2026-12-24): Select all takes only the eligible 
 mergeable). Holds are marked on their row and excluded by default; the owner may tick one deliberately. Every disabled action says
 why, right beside its button. Items are named "hamTunes #49 — <title>"."""
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QPushButton,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
-from .. import batchdesk
+from .. import batchdesk, model
 from .theme import INK, TONE, Type
 from .views import limitation_lines, selection_summary
 
-STALE_VERIFICATION = "contained verification"     # a brief's presentation-time verification sentence, superseded by item.verification
+NO_MATCH = "No arrival matches the search."
+STALE_VERIFICATION ="contained verification"     # a brief's presentation-time verification sentence, superseded by item.verification
+
+
+NO_CANDIDATE_REASON = "needs your physical evidence; cannot be batch-accepted"
+
+
+def has_no_candidate(card):
+    """True for a card with no code candidate to verify or merge: a physical-qualification sitting, or an owner-decision card that
+    carries no pull request. Pure: the headless tests read this definition without importing Qt."""
+    if not isinstance(card, dict):
+        return False
+    if card.get("reason") == "physical_qualification":
+        return True
+    ident = card.get("identity") if isinstance(card.get("identity"), dict) else {}
+    return card.get("lane") == "owner_decision" and not isinstance(ident.get("pr"), int)
+
+
+def hold_reasons(card):
+    """batchdesk.holds(card), except that a card with no candidate gets the one honest reason and nothing about verification
+    or mergeability. Code-candidate cards keep batchdesk.holds exactly."""
+    return [NO_CANDIDATE_REASON] if has_no_candidate(card) else batchdesk.holds(card)
 
 
 def key(card):
@@ -43,7 +64,9 @@ class Summary(QWidget):
         self.placed = {}
         self.unticked = []       # [(name, reason)] unticked by the last refresh
         self.last_reviewed = None
-        self.cards = []
+        self.cards = []          # the displayed order
+        self.feed = []           # the cards as last given to populate, in feed order
+        self.scale = 1.0
         self.limits = []
         self.layout_ = QVBoxLayout(self)
         top = QHBoxLayout()
@@ -54,7 +77,34 @@ class Summary(QWidget):
         self.all.setToolTip("Ticks every item that can join a batch, is verified for its reviewed head and is mergeable. Holds stay unticked.")
         self.all.clicked.connect(self.select_all)
         top.addWidget(self.all)
-        self.review = QPushButton()
+        self.group_note = ""     # why the last group tick ticked nothing
+        tip = "Ticks the matching eligible items only; holds are never ticked by a group action and existing ticks stay. Ticking never signs."
+        self.by_ham = QComboBox()
+        self.by_ham.setAccessibleName("Tick by Ham")
+        self.by_ham.setToolTip(tip)
+        self.by_ham.activated.connect(lambda i: self.tick_group(ham=self.by_ham.itemData(i), combo=self.by_ham))
+        top.addWidget(self.by_ham)
+        self.by_risk = QComboBox()
+        self.by_risk.setAccessibleName("Tick by risk class")
+        self.by_risk.setToolTip(tip)
+        self.by_risk.activated.connect(lambda i: self.tick_group(risk=self.by_risk.itemData(i), combo=self.by_risk))
+        top.addWidget(self.by_risk)
+        self.sort = QComboBox()
+        self.sort.setAccessibleName("Sort arrivals")
+        self.sort.setToolTip("Orders the arrivals on the desk. Ticks are kept. Sorting never signs.")
+        for text, mode in (("Feed order", None), ("Newest first", "newest"), ("By Ham", "ham"),
+                           ("By risk class (A, B, C)", "risk"), ("Eligible first", "eligible")):
+            self.sort.addItem(text, mode)
+        self.sort.currentIndexChanged.connect(self.resort)
+        top.addWidget(self.sort)
+        self.recommended = QPushButton("Tick recommended")
+        self.recommended.setToolTip("Ticks the eligible items whose independent review is FIT and whose CI passed; existing ticks "
+                                    "stay and holds are never ticked. Ticking never signs.")
+        self.recommended.setEnabled(False)
+        self.recommended.clicked.connect(lambda _=False: self.tick_recommended())
+        top.addWidget(self.recommended)
+        self.fill_groups()
+        self.review =QPushButton()
         self.review.setProperty("role", "accept")
         self.review.clicked.connect(self.review_next)
         top.addWidget(self.review)
@@ -71,7 +121,8 @@ class Summary(QWidget):
         self.layout_.addWidget(self.why_off)
         self.hint = QLabel("Tick items to review them one at a time, or to accept up to %d with one signature on the batch review "
                            "screen, where you confirm each class C item individually. Select all ticks only eligible items; a hold "
-                           "(verification not proven now, or not mergeable) says why and can be ticked deliberately. Ticking never signs."
+                           "(verification not proven now, or not mergeable) says why and can be ticked deliberately. Ticking never signs. "
+                           "Ctrl+F searches."
                            % batchdesk.MAX_BATCH)
         self.hint.setWordWrap(True)
         self.layout_.addWidget(self.hint)
@@ -91,28 +142,58 @@ class Summary(QWidget):
         self.briefing.setWordWrap(True)
         self.briefing.setVisible(False)
         self.layout_.addWidget(self.briefing)
+        self.widgets = {}        # row key -> the row widget, shown or hidden by the search; rows are never rebuilt by it
+        self.search = QLineEdit()
+        self.search.setAccessibleName("Search arrivals")
+        self.search.setPlaceholderText("Search arrivals by Ham, title or id")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.apply_search)
+        self.layout_.addWidget(self.search)
         self.area = QScrollArea()
         self.area.setWidgetResizable(True)
         self.layout_.addWidget(self.area, 1)
+
+    def focus_search(self):
+        """Give the search box focus and select its text. Changes no tick and decides nothing."""
+        self.search.setFocus()
+        self.search.selectAll()
 
     def set_briefing(self, lines):
         self.briefing.setText("\n".join(lines or []))
         self.briefing.setVisible(bool(lines))
 
     def populate(self, cards, scale):
-        if cards == self.cards and self.area.widget() is not None:
+        self.scale = scale           # always current, so a later re-sort never rebuilds the rows at a stale scale
+        if cards == self.feed and self.area.widget() is not None:
             self.rescale(scale)
             return
+        self.feed = cards
+        self.lay_out(scale)
+
+    def ordered(self):
+        """The feed in the displayed order. Feed order, and any non-list feed, pass through untouched."""
+        mode = self.sort.currentData()
+        if mode is None or not isinstance(self.feed, list):
+            return self.feed
+        return model.sort_cards(self.feed, mode)
+
+    def resort(self, *_):
+        """Re-lay out the rows in the chosen order. Ticks, placement and scroll position are preserved; no signal is emitted."""
+        self.lay_out(self.scale)
+
+    def lay_out(self, scale):
+        cards = self.ordered()
         checked = self.checked()
         placed = dict(self.placed)
         pos = self.area.verticalScrollBar().value()
-        self.cards, self.rows, self.limits = cards, {}, []
+        self.cards, self.rows, self.limits, self.widgets = cards, {}, [], {}
         self.placed, self.unticked = {}, []
+        self.fill_groups()
         body = QWidget()
         rows = QVBoxLayout(body)
         rows.setContentsMargins(0, 0, 0, 0)
         for card in cards:
-            held = batchdesk.holds(card)
+            held = hold_reasons(card)
             alone = batchdesk.not_batchable(card)
             row = QWidget()
             row.setObjectName("held" if held or alone else "arrival")
@@ -146,7 +227,8 @@ class Summary(QWidget):
             words.addWidget(status)
             flag = None              # created only when there is something to say: hiding labels disturbs the window's focus chain
             if alone or held:
-                flag = QLabel(("Cannot join a batch: %s" % alone) if alone else "HOLD, excluded by default: %s" % "; ".join(held))
+                flag = QLabel(("Cannot join a batch: %s" % alone) if alone and not has_no_candidate(card)
+                              else "HOLD, excluded by default: %s" % "; ".join(held))
                 flag.setObjectName("hold")
                 flag.setTextFormat(Qt.TextFormat.PlainText)
                 flag.setWordWrap(True)
@@ -161,6 +243,8 @@ class Summary(QWidget):
             button.clicked.connect(lambda _, cid=card["id"]: self.inspect.emit(cid))
             line.addWidget(button)
             rows.addWidget(row)
+            self.widgets[key(card)] = row
+            row.setVisible(model.matches(card, self.search.text()))
             self.rows[key(card)] = tick, title, why, status, flag
         rows.addStretch()
         self.area.setWidget(body)
@@ -215,7 +299,10 @@ class Summary(QWidget):
         n, total = len(self.checked()), len(self.rows)
         eligible = self.eligible_keys()
         held = sum(1 for k in self.rows if not batchdesk.eligible(self._card(k)))
-        self.heading.setText("%d awaiting review  ·  %d eligible  ·  %d held" % (total, len(eligible), held))
+        head = "%d awaiting review  ·  %d eligible  ·  %d held" % (total, len(eligible), held)
+        if self.searching():
+            head += "  ·  %d shown" % len(self.shown())
+        self.heading.setText(head)
         self.all.setText("Select all eligible (%d)" % len(eligible))
         self.all.setEnabled(bool(eligible))
         self.all.setChecked(bool(eligible) and all(self.rows[k][0].isChecked() for k in eligible))
@@ -226,6 +313,9 @@ class Summary(QWidget):
         self.batch.setText("Review batch  ·  %d" % len(sel["members"]))
         self.batch.setEnabled(sel["error"] is None)
         off = []
+        self.recommended.setEnabled(total > 0)
+        if total == 0:
+            off.append("Tick recommended is off: there are no arrivals.")
         if not eligible:
             off.append("Select all eligible is off: no item is batchable, verified now and mergeable.")
         if n == 0:
@@ -235,8 +325,25 @@ class Summary(QWidget):
         self.why_off.setText("  ".join(off))
         self.why_off.setVisible(bool(off))
         note = "".join("Unticked: %s (%s). " % u for u in self.unticked)
+        note += self.group_note
+        if self.rows and self.searching() and not self.shown():
+            note += NO_MATCH + " "
         self.selection.setText(note + batchdesk.summary_line(self.cards, self.ticks(), self.acceptance))
         self.selection.setStyleSheet("color: %s" % (TONE["warn"] if sel["blocked"] or sel["held"] or self.unticked else INK["ivory2"]))
+
+    def searching(self):
+        return bool(self.search.text().strip())
+
+    def shown(self):
+        """The keys of the rows the search leaves visible (all of them when no search is active)."""
+        return [k for k in self.rows if model.matches(self._card(k), self.search.text())]
+
+    def apply_search(self, _text=None):
+        """Show or hide the existing row widgets; ticks live on the rows, so hidden ticked rows stay ticked and counted."""
+        text = self.search.text()
+        for k, row in self.widgets.items():
+            row.setVisible(model.matches(self._card(k), text))
+        self.count()
 
     def _placed(self, k, on):
         """Record how a tick was placed, at the moment it is placed."""
@@ -245,6 +352,57 @@ class Summary(QWidget):
         else:
             self.placed.pop(k, None)
         self.unticked = []
+        self.group_note = ""
+
+    def fill_groups(self):
+        """Rebuild the group entries from the current cards. Ticks live on the rows, so they are untouched."""
+        cards = [c for c in self.cards if isinstance(c, dict)]
+        hams = []
+        for c in cards:
+            if isinstance(c.get("ham"), str) and c["ham"] not in hams:
+                hams.append(c["ham"])
+        classes = [r for r in ("A", "B", "C", "unknown") if model.ids_where(cards, risk=r)]
+        for combo, title, entries in ((self.by_ham, "Tick by Ham", [(h, h) for h in hams]),
+                                      (self.by_risk, "Tick by risk class",
+                                       [("Class " + r if r != "unknown" else "Class not published", r) for r in classes])):
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItem(title, None)
+            for text, data in entries:
+                combo.addItem(text, data)
+            combo.setCurrentIndex(0)
+            combo.setEnabled(bool(cards) and bool(entries))
+            combo.blockSignals(False)
+
+    def tick_group(self, ham=None, risk=None, combo=None):
+        """Tick the eligible rows matching a Ham and/or risk class, keeping existing ticks. Held rows are never ticked. Never a signature."""
+        if combo is not None:
+            combo.setCurrentIndex(0)
+        if ham is None and risk is None:
+            return
+        ids = set(model.ids_where(self.cards, ham=ham, risk=risk))
+        eligible = set(self.eligible_keys())
+        matched = [k for k in self.rows if k[0] in ids]
+        todo = [k for k in matched if k in eligible]
+        for k in todo:
+            self.rows[k][0].setChecked(True)
+        what = ham if ham is not None else "class " + risk
+        self.group_note = ""
+        if matched and not todo:
+            self.group_note = "Nothing ticked: every %s item is held, and a group tick never ticks a hold. " % what
+        elif not matched:
+            self.group_note = "Nothing ticked: no %s items. " % what
+        self.count()
+
+    def tick_recommended(self):
+        """Tick the recommended rows (eligible, review fit, CI passed), keeping existing ticks. Holds are never ticked. Never a signature."""
+        ids = set(model.recommended_ids(self.cards))
+        eligible = set(self.eligible_keys())
+        todo = [k for k in self.rows if k[0] in ids and k in eligible and model.recommended_ids([self._card(k)])]
+        for k in todo:
+            self.rows[k][0].setChecked(True)
+        self.group_note = "" if todo else "Nothing ticked: no arrival is recommended (eligible, review fit, CI passed). "
+        self.count()
 
     def select_all(self, checked):
         """Tick every eligible arrival, or untick everything. Holds are never ticked by Select all. Never a signature."""

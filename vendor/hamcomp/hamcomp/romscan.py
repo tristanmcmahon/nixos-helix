@@ -18,6 +18,8 @@ import zlib
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
+from . import asset_roots
+
 CHUNK = 1 << 20
 ROM_SUFFIXES = {".z64", ".v64", ".n64", ".sfc", ".smc", ".gba", ".gb", ".gbc", ".nds",
                 ".nes", ".iso", ".bin", ".md", ".gen", ".zip"}
@@ -87,7 +89,7 @@ def hash_file(path: Path, on_chunk=None) -> str | None:
 
 
 def scan(roms: Path, cache_path: Path, *, logical_root: Path | None = None) -> dict[str, list[str]]:
-    """Return {sha1: [paths]} for the archive, hashing only new or changed files."""
+    """Return {sha1: [paths]} for the registered hash collections, hashing only new or changed files."""
     try:
         cache = json.loads(cache_path.read_text())
     except (OSError, json.JSONDecodeError):
@@ -95,8 +97,9 @@ def scan(roms: Path, cache_path: Path, *, logical_root: Path | None = None) -> d
     if not isinstance(cache, dict):
         cache = {}
     fresh: dict[str, dict] = {}
-    for path in sorted(roms.rglob("*")):
-        if path.is_symlink() or not path.is_file() or path.suffix.lower() not in ROM_SUFFIXES:
+    for _collection, entry in asset_roots.walk(roms):
+        path = Path(entry.path)
+        if path.suffix.lower() not in ROM_SUFFIXES:
             continue
         stat = path.stat()
         key = str(logical_root / path.relative_to(roms)) if logical_root else str(path)
@@ -127,9 +130,6 @@ def scan(roms: Path, cache_path: Path, *, logical_root: Path | None = None) -> d
 # --- Persistent, budgeted, resumable inventory -------------------------------
 
 HELIX_RESOURCES = "/run/current-system/sw/bin/helix-resources"
-SKIP_TOP_NAMES = {"naomi", "atomiswave", "neo-geo"}
-CARTRIDGE_EXTS = {".z64", ".v64", ".n64", ".sfc", ".smc", ".nes", ".pce", ".gb", ".gbc",
-                  ".gba", ".md", ".gen"}
 UNSUPPORTED_EXTS = {".chd", ".rvz", ".wbfs", ".cso", ".gcz", ".7z", ".rar", ".lha", ".pbp",
                     ".nsp", ".xci", ".pkg", ".cdi"}
 SKIPPED_EXTS = {".png", ".jpg", ".mp4", ".txt", ".nfo", ".xml", ".dat", ".cfg", ".m3u",
@@ -150,71 +150,32 @@ ZIP_CONTENT_ERRORS = (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOF
 ZIP_ERRORS = (OSError,) + ZIP_CONTENT_ERRORS
 
 
-def _skip_top(name: str) -> bool:
-    low = name.lower()
-    return low.startswith("mame") or low in SKIP_TOP_NAMES
-
-
-def _zip_has_cartridge(path: str) -> bool:
-    try:
-        with zipfile.ZipFile(path) as archive:
-            return any(PurePosixPath(n).suffix.lower() in CARTRIDGE_EXTS for n in archive.namelist())
-    except ZIP_ERRORS:
-        return False
-
-
 def _enumerate(roms: Path, tick=None) -> tuple[list[dict], int, int]:
-    """(files to inventory, skipped count, total files seen). Read-only, no symlinks.
+    """(files to inventory, skipped count, total files seen) from the registered hash collections only
+    (asset_roots). Read-only, no symlinks; nothing outside those folders is opened.
 
     ``tick(directory, seen, skipped)`` (optional) is called per directory, for progress only.
     """
     found: list[dict] = []
-    skipped = seen = 0
-    for top in sorted(os.scandir(roms), key=lambda e: e.name):
-        if _skip_top(top.name) or not top.is_dir(follow_symlinks=False):
+    counts = {"seen": 0, "skipped": 0}
+    on_dir = None if tick is None else (lambda d: tick(d, counts["seen"], counts["skipped"]))
+    for collection, entry in asset_roots.walk(roms, on_dir):
+        counts["seen"] += 1
+        ext = os.path.splitext(entry.name)[1].lower()
+        if ext in SKIPPED_EXTS:
+            counts["skipped"] += 1
             continue
-        stack = [top.path]
-        while stack:
-            current = stack.pop()
-            if tick is not None:
-                tick(current, seen, skipped)
-            try:
-                with os.scandir(current) as it:
-                    children = sorted(it, key=lambda e: e.name)
-            except OSError:
-                continue
-            for entry in children:
-                try:
-                    if entry.is_dir(follow_symlinks=False):
-                        stack.append(entry.path)
-                        continue
-                    if not entry.is_file(follow_symlinks=False):
-                        continue
-                except OSError:
-                    continue
-                seen += 1
-                ext = os.path.splitext(entry.name)[1].lower()
-                if ext in SKIPPED_EXTS:
-                    skipped += 1
-                    continue
-                item = {"path": Path(entry.path), "platform": top.name, "ext": ext.lstrip("."),
-                        "rel": Path(entry.path).relative_to(roms).as_posix(),
-                        "size": 0, "mtime_ns": 0, "err": None}
-                try:
-                    info = entry.stat(follow_symlinks=False)
-                    item["size"], item["mtime_ns"] = info.st_size, info.st_mtime_ns
-                except OSError as exc:
-                    item["err"] = type(exc).__name__
-                found.append(item)
-    cartridge = {f["platform"] for f in found if "." + f["ext"] in CARTRIDGE_EXTS}
-    for f in found:
-        if f["platform"] not in cartridge and f["ext"] == "zip" and not f["err"] \
-                and _zip_has_cartridge(str(f["path"])):
-            cartridge.add(f["platform"])
-    for f in found:
-        f["cartridge"] = f["platform"] in cartridge
-    found.sort(key=lambda f: (not f["cartridge"], f["size"], f["rel"]))
-    return found, skipped, seen
+        item = {"path": Path(entry.path), "platform": collection.directory, "ext": ext.lstrip("."),
+                "rel": Path(entry.path).relative_to(roms).as_posix(),
+                "size": 0, "mtime_ns": 0, "err": None}
+        try:
+            info = entry.stat(follow_symlinks=False)
+            item["size"], item["mtime_ns"] = info.st_size, info.st_mtime_ns
+        except OSError as exc:
+            item["err"] = type(exc).__name__
+        found.append(item)
+    found.sort(key=lambda f: (f["size"], f["rel"]))
+    return found, counts["skipped"], counts["seen"]
 
 
 def _read_json(path: Path):

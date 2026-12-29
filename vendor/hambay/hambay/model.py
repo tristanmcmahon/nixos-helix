@@ -5,6 +5,8 @@ import re
 import unicodedata
 from datetime import datetime, timezone
 
+from . import batchdesk
+
 STALE_AFTER_SECONDS = 3600
 MAX_TEXT = 200
 MAX_ID = 100
@@ -307,6 +309,123 @@ def _ids(values):
             seen.add(v)
             out.append(v)
     return out
+
+
+def ids_where(cards, ham=None, risk=None):
+    """Ordered unique card ids matching a Ham name (exact, case-sensitive) and/or a risk class ('A','B','C','unknown').
+    'unknown' means no published class. Non-dict cards and non-string ids are skipped; no filters returns []; never raises."""
+    try:
+        if ham is None and risk is None:
+            return []
+        if not isinstance(cards, (list, tuple)):
+            return []
+        out, seen = [], set()
+        for c in cards:
+            if not isinstance(c, dict):
+                continue
+            cid = c.get("id")
+            if not isinstance(cid, str) or cid in seen:
+                continue
+            if ham is not None and c.get("ham") != ham:
+                continue
+            if risk is not None:
+                batch = c.get("batch")
+                cls = batch.get("class") if isinstance(batch, dict) else None
+                cls = cls if cls in ("A", "B", "C") else "unknown"
+                if cls != risk:
+                    continue
+            seen.add(cid)
+            out.append(cid)
+        return out
+    except Exception:
+        return []
+
+
+def matches(card, text):
+    """Case-insensitive substring match of text over the card's ham, title, id and why/headline. Empty or whitespace text matches
+    every dict card; a non-dict card never matches. Never raises."""
+    try:
+        if not isinstance(card, dict):
+            return False
+        needle = text.strip().casefold() if isinstance(text, str) else ""
+        if not needle:
+            return True
+        return any(isinstance(card.get(f), str) and needle in card[f].casefold()
+                   for f in ("ham", "title", "id", "why", "headline"))
+    except Exception:
+        return False
+
+
+SORT_MODES = ("newest", "ham", "risk", "eligible")
+
+
+def _num(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value else None
+
+
+def _sort_key(card, mode):
+    cid = card.get("id")
+    cid = cid if isinstance(cid, str) else ""
+    if mode == "newest":
+        at = _num(card.get("presented_at"))
+        return (at is None, -(at or 0), cid)
+    if mode == "ham":
+        ham = card.get("ham")
+        return (not isinstance(ham, str), ham if isinstance(ham, str) else "", cid)
+    if mode == "risk":
+        batch = card.get("batch")
+        cls = batch.get("class") if isinstance(batch, dict) else None
+        return ("A", "B", "C").index(cls) if cls in ("A", "B", "C") else 3, cid
+    try:
+        ok = bool(batchdesk.eligible(card))
+    except Exception:
+        ok = False
+    return (not ok, cid)
+
+
+def sort_cards(cards, mode):
+    """A new list of the cards in a display order: 'newest' (presented_at descending, then id), 'ham' (ham name, then id), 'risk'
+    (batch class A, B, C, unknown, then id) or 'eligible' (eligible first, then id). Stable; non-dict cards go last. An unknown
+    mode returns the cards in their given order; a non-list input returns []. Never mutates its input, never raises."""
+    try:
+        if not isinstance(cards, list):
+            return []
+        if mode not in SORT_MODES:
+            return list(cards)
+        dicts = [c for c in cards if isinstance(c, dict)]
+        rest = [c for c in cards if not isinstance(c, dict)]
+        return sorted(dicts, key=lambda c: _sort_key(c, mode)) + rest
+    except Exception:
+        return list(cards) if isinstance(cards, list) else []
+
+
+def recommended_ids(cards):
+    """Ordered unique ids of cards that are eligible (batchdesk.eligible), whose qualification review verdict is exactly 'fit'
+    and whose qualification ci is truthy. Non-dict cards, missing qualification/review and non-string ids are skipped; never raises."""
+    try:
+        if not isinstance(cards, (list, tuple)):
+            return []
+        out, seen = [], set()
+        for c in cards:
+            try:
+                if not isinstance(c, dict):
+                    continue
+                cid = c.get("id")
+                if not isinstance(cid, str) or cid in seen:
+                    continue
+                q = c.get("qualification")
+                review = q.get("review") if isinstance(q, dict) else None
+                if not isinstance(review, dict) or review.get("verdict") != "fit" or not q.get("ci"):
+                    continue
+                if not batchdesk.eligible(c):
+                    continue
+            except Exception:
+                continue
+            seen.add(cid)
+            out.append(cid)
+        return out
+    except Exception:
+        return []
 
 
 def select(card_ids, current, key, page=5):

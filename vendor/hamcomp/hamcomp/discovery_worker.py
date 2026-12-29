@@ -113,12 +113,21 @@ def load_state(directory: Path) -> dict:
         raise WorkerError("invalid worker state")
     if "capacity" in data and not isinstance(data["capacity"], dict):
         raise WorkerError("invalid worker state")
-    for key, entry in data["candidates"].items():
-        if (not REPO.fullmatch(key) or not isinstance(entry, dict)
+    bad = []
+    for key, entry in list(data["candidates"].items()):
+        if (not isinstance(key, str) or not REPO.fullmatch(key) or not isinstance(entry, dict)
                 or not isinstance(entry.get("repo"), str)
                 or entry["repo"].lower() != key
                 or not isinstance(entry.get("note"), str)):
-            raise WorkerError("invalid candidate record")
+            bad.append(key)
+    if bad:
+        # Quarantine: drop and count malformed records so one bad entry cannot halt discovery.
+        for key in bad:
+            del data["candidates"][key]
+        cap = _capacity(data)
+        cap["invalid"] += len(bad)
+        cap["invalid_keys"] = (cap["invalid_keys"]
+                               + [str(key)[:100] for key in bad])[-MAX_SKIPPED_REPOS:]
     return data
 
 
@@ -197,11 +206,12 @@ def _make_room(entries: dict):
 
 def _capacity(state: dict) -> dict:
     cap = state.setdefault("capacity", {})
-    for name in ("skipped", "evicted"):
-        if not isinstance(cap.get(name), int):
+    for name in ("skipped", "evicted", "invalid"):
+        if not isinstance(cap.get(name), int) or isinstance(cap.get(name), bool):
             cap[name] = 0
-    if not isinstance(cap.get("skipped_repos"), list):
-        cap["skipped_repos"] = []
+    for name in ("skipped_repos", "invalid_keys"):
+        if not isinstance(cap.get(name), list):
+            cap[name] = []
     return cap
 
 

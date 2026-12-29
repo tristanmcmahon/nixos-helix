@@ -1,4 +1,46 @@
 """CONTRACT ACCOUNTING
+R1: MET | desktop/theme.py:stylesheet (findChat:disabled textMuted, border) | RailDisabledTests.test_find_chat_disabled_rule
+R2: MET | desktop/theme.py:stylesheet (manage:disabled textMuted, transparent background) | RailDisabledTests.test_manage_disabled_rule
+R3: MET | desktop/theme.py:stylesheet (disabled after hover, pressed, focus) | RailDisabledTests.test_disabled_after_hover_and_pressed
+R4: MET | desktop/theme.py:stylesheet (existing palette keys only) | RailDisabledTests.test_formats_without_keyerror_and_hotdog
+R5: MET | existing tests untouched; DECORATIVE and PAIRS gained entries for the new rules | RailDisabledTests.test_existing_rules_kept
+Note: tests were written without being run (no execution available).
+
+Earlier accounting (inbox hover work), kept as is:
+R1: MET | extension/inbox.css:--hover in :root | InboxHoverTests.test_hover_property_differs
+R2: MET | extension/inbox.css:.entry:hover:not(.active) | InboxHoverTests.test_hover_rule_uses_var_hover
+R3: MET | extension/inbox.css:.entry.active (unchanged) | InboxHoverTests.test_active_rule_keeps_accent
+R4: MET | extension/inbox.css (rule appended at end) | InboxHoverTests.test_hover_rule_after_generic_button_hover
+R5: MET | extension/inbox.css (append only) | InboxHoverTests.test_braces_balance_and_selectors_kept
+Note: tests were written without being run (no execution available).
+
+Earlier accounting (placeholder work), kept as is:
+R1: MET | desktop/theme.py:stylesheet | PlaceholderColourTests.test_default_placeholder_rule
+R2: MET | desktop/theme.py:stylesheet | PlaceholderColourTests.test_default_disabled_placeholder_rule
+R3: MET | desktop/theme.py:stylesheet | PlaceholderColourTests.test_custom_palette_uses_own_values
+R4: MET | desktop/theme.py:stylesheet (existing rules untouched) | PlaceholderColourTests.test_existing_rules_still_present
+R5: MET | tests/test_plane_theme.py:contrast | PlaceholderColourTests.test_text_secondary_contrast_on_surface
+Note: tests were written without being run (no execution available).
+
+Earlier accounting (inactive selection work), kept as is:
+R1: MET | desktop/theme.py:stylesheet (surfaceHover falls back to background) | InactiveSelectionTests.test_bright_surface_fallback_formats_and_passes
+R2: MET | desktop/theme.py:stylesheet | InactiveSelectionTests.test_rule_exists_after_selected
+R3: MET | desktop/theme.py:stylesheet | InactiveSelectionTests.test_rule_exists_after_selected
+R4: MET | desktop/theme.py:stylesheet | InactiveSelectionTests.test_keeps_2px_accent_left_border
+R5: MET | desktop/theme.py:stylesheet | InactiveSelectionTests.test_text_contrast_on_all_palettes
+R6: MET | desktop/theme.py:stylesheet (selected and focus lines untouched) | InactiveSelectionTests.test_selected_and_focus_rules_unchanged
+Note: tests were written without being run (no execution available).
+
+Earlier accounting for the disabled menu line edit work, kept as is:
+R1: MET | tests/test_plane_theme.py:DisabledMenuLineEditTests | DisabledMenuLineEditTests.test_bright_surface_fallback_formats
+R2: MET | desktop/theme.py:stylesheet | DisabledMenuLineEditTests.test_default_rules_present
+R3: MET | desktop/theme.py:stylesheet | DisabledMenuLineEditTests.test_default_rules_present
+R4: MET | tests/test_plane_theme.py:PAIRS (textMuted on background 4.5, same as composer-disabled) | DisabledMenuLineEditTests.test_disabled_contrast_all_palettes
+R5: MET | desktop/theme.py:stylesheet | DisabledMenuLineEditTests.test_line_edit_disabled_after_focus
+R6: MET | desktop/theme.py:stylesheet (palette roles only) | DisabledMenuLineEditTests.test_no_placeholder_or_hex_added
+Note: tests were written without being run (no execution available).
+
+Earlier accounting (earlier work), kept as is:
 R1: MET | tests/test_plane_theme.py:HandlePressedTests | HandlePressedTests.test_hotdog_keeps_background_and_accent_and_no_placeholders
 R2: MET | decomposition note only (hamYak/C2); no code needed | n/a
 R3: MET | desktop/theme.py:stylesheet | HandlePressedTests.test_pressed_rules_exist_after_hover_on_all_palettes
@@ -160,6 +202,8 @@ PAIRS = [
     ("selectionInk", "selection", 4.5, "QListWidget::item:selected"),
     ("accent", "background", 3.0, "QListWidget::item:selected"),
     ("textSecondary", "surfaceHover", 4.5, "QListWidget::item:hover:!selected"),
+    ("text", "surfaceHover", 4.5, "QListWidget::item:selected:!active"),
+    ("accent", "background", 3.0, "QListWidget::item:selected:!active"),
     ("text", "surfaceRaised", 4.5, "QPushButton"),
     ("textMuted", "background", 3.0, "QPushButton"),
     ("text", "surfaceHover", 4.5, "QPushButton:hover"),
@@ -186,6 +230,9 @@ PAIRS = [
     ("textMuted", "background", 3.0, "QScrollBar::handle:horizontal"),
     ("textMuted", "background", 3.0, "QSplitter#messagingSplit::handle"),
     ("textSecondary", "background", 3.0, "QScrollBar::handle:hover"),
+    ("textMuted", "background", 4.5, "QLineEdit:disabled"),
+    ("textMuted", "background", 4.5, "QPushButton#findChat:disabled"),
+    ("textMuted", "background", 4.5, "QPushButton#manage:disabled"),
 ]
 
 # Borders that identify no control, keyed by stylesheet selector.
@@ -195,6 +242,8 @@ DECORATIVE = {
     "QMenu": "menu border frames a popup that is already raised",
     "QMenu::separator": "menu separator is a divider between items",
     "QToolTip": "tooltip border frames transient help text",
+    "QLineEdit:disabled": "disabled field is inert; its quiet border need not identify a control",
+    "QPushButton#findChat:disabled": "disabled button is inert; its quiet border need not identify a control",
 }
 
 _SENTINELS = {role: "#%02X%02X%02X" % (1 + i, 2 + i, 3 + i)
@@ -265,7 +314,9 @@ class PaletteLegibilityTests(unittest.TestCase):
         self.assertGreater(disabled, pressed)
         composer = css.index("QTextEdit#messageComposer {")
         focus = css.index("QTextEdit#messageComposer:focus {")
-        cdis = css.index("QTextEdit#messageComposer:disabled {")
+        # rindex: the placeholder rule "QLineEdit:disabled,QTextEdit#messageComposer:disabled {"
+        # also contains this text, earlier in the sheet; the colour rule is the last match.
+        cdis = css.rindex("QTextEdit#messageComposer:disabled {")
         self.assertGreater(cdis, composer)
         self.assertGreater(cdis, focus)
 
@@ -391,6 +442,89 @@ class DisabledSendTests(unittest.TestCase):
             self.assertNotIn(bg, ("#FFFF00", "#FF0000"), sel)
 
 
+class DisabledMenuLineEditTests(unittest.TestCase):
+    def test_default_rules_present(self):
+        rules = _rules(stylesheet(DEFAULT))
+        self.assertEqual(rules["QMenu::item:disabled"][-1]["color"], DEFAULT["textMuted"])
+        self.assertEqual(rules["QMenu::item:disabled"][-1]["background"], "transparent")
+        self.assertEqual(rules["QLineEdit:disabled"][-1]["background"], DEFAULT["background"])
+
+    def test_rules_on_all_palettes(self):
+        for name, p in PALETTES.items():
+            with self.subTest(theme=name):
+                css = stylesheet(p)
+                self.assertIn("QMenu::item:disabled {color:%s;background:transparent}" % p["textMuted"], css)
+                self.assertIn("QLineEdit:disabled {background:%s;color:%s;border:1px solid %s}"
+                              % (p["background"], p["textMuted"], p["border"]), css)
+                self.assertGreater(css.index("QMenu::item:disabled {"),
+                                   css.index("QMenu::item:selected {"))
+
+    def test_line_edit_disabled_after_focus(self):
+        css = stylesheet(DEFAULT)
+        self.assertGreater(css.index("QLineEdit:disabled {"), css.index("QLineEdit:focus {"))
+
+    def test_disabled_contrast_all_palettes(self):
+        composer = [m for f, b, m, s in PAIRS if s == "QTextEdit#messageComposer:disabled"]
+        line = [m for f, b, m, s in PAIRS if s == "QLineEdit:disabled"]
+        self.assertEqual(composer, line)
+        for name, p in PALETTES.items():
+            c = _effective(p)
+            rule = _rules(stylesheet(p))["QLineEdit:disabled"][-1]
+            with self.subTest(theme=name):
+                self.assertGreaterEqual(contrast(rule["color"], rule["background"]), line[0], name)
+                self.assertGreaterEqual(contrast(c["textMuted"], c["background"]), line[0], name)
+
+    def test_bright_surface_fallback_formats(self):
+        bright = dict(DEFAULT, surface="#FFFF00", surfaceRaised="#FF0000", surfaceHover="#000000")
+        css = stylesheet(bright)
+        self.assertNotIn("%(", css)
+        self.assertIn("QLineEdit:disabled {background:%s;" % bright["background"], css)
+        self.assertNotIn("%(", stylesheet(PALETTES["hotdog"]))
+
+    def test_no_placeholder_or_hex_added(self):
+        for name, p in PALETTES.items():
+            self.assertNotIn("%(", stylesheet(p), name)
+        source = inspect.getsource(theme.stylesheet)
+        for line in source.splitlines():
+            if line.startswith(("QMenu::item:disabled", "QLineEdit:disabled")):
+                self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\b", line), line)
+
+
+class RailDisabledTests(unittest.TestCase):
+    def test_find_chat_disabled_rule(self):
+        css = stylesheet(DEFAULT)
+        self.assertIn("QPushButton#findChat:disabled {background:%s;color:%s;border:1px solid %s}"
+                      % (DEFAULT["background"], DEFAULT["textMuted"], DEFAULT["border"]), css)
+
+    def test_manage_disabled_rule(self):
+        css = stylesheet(DEFAULT)
+        self.assertIn("QPushButton#manage:disabled {background:transparent;color:%s;"
+                      "border:1px solid transparent}" % DEFAULT["textMuted"], css)
+
+    def test_disabled_after_hover_and_pressed(self):
+        for name, p in PALETTES.items():
+            css = stylesheet(p)
+            for sel in ("findChat", "manage"):
+                dis = css.index("QPushButton#%s:disabled {" % sel)
+                with self.subTest(theme=name, sel=sel):
+                    self.assertGreater(dis, css.index("QPushButton#%s:hover {" % sel))
+                    self.assertGreater(dis, css.index("QPushButton#%s:pressed {" % sel))
+                    self.assertGreater(dis, css.index("QPushButton#%s:focus {" % sel))
+
+    def test_formats_without_keyerror_and_hotdog(self):
+        self.assertNotIn("%(", stylesheet(DEFAULT))
+        bright = dict(DEFAULT, surface="#FFFF00", surfaceRaised="#FF0000", surfaceHover="#000000")
+        css = stylesheet(bright)
+        self.assertNotIn("%(", css)
+        self.assertIn("QPushButton#findChat:disabled {background:%s;" % bright["background"], css)
+
+    def test_existing_rules_kept(self):
+        css = stylesheet(DEFAULT)
+        for sel in ("findChat", "manage"):
+            self.assertIn("QPushButton#%s:hover {background:%s;color:%s}"
+                          % (sel, DEFAULT["surfaceHover"], DEFAULT["text"]), css)
+
+
 class GenericPressedTests(unittest.TestCase):
     RULE = "QPushButton:pressed {background:%s;color:%s}"
 
@@ -427,6 +561,39 @@ class GenericPressedTests(unittest.TestCase):
 
     def test_default_formats_without_keyerror(self):
         self.assertNotIn("%(", stylesheet(DEFAULT))
+
+
+class InactiveSelectionTests(unittest.TestCase):
+    SEL = "QListWidget::item:selected:!active"
+
+    def test_rule_exists_after_selected(self):
+        css = stylesheet(DEFAULT)
+        self.assertIn(self.SEL + " {", css)
+        self.assertGreater(css.index(self.SEL + " {"), css.index("QListWidget::item:selected {"))
+        self.assertLess(css.index(self.SEL + " {"), css.index("QListWidget::item:focus {"))
+
+    def test_keeps_2px_accent_left_border(self):
+        line = next(l for l in stylesheet(DEFAULT).splitlines() if l.startswith(self.SEL + " {"))
+        self.assertIn("border-left:2px solid %s" % DEFAULT["accent"], line)
+
+    def test_text_contrast_on_all_palettes(self):
+        for name, palette in PALETTES.items():
+            c = _effective(palette)
+            self.assertGreaterEqual(contrast(c["text"], c["surfaceHover"]), 4.5, name)
+
+    def test_bright_surface_fallback_formats_and_passes(self):
+        bright = dict(DEFAULT, surface="#FFFF00", surfaceRaised="#FF0000", surfaceHover="#000000")
+        css = stylesheet(bright)
+        self.assertNotIn("%(", css)
+        line = next(l for l in css.splitlines() if l.startswith(self.SEL + " {"))
+        self.assertIn("background:%s;" % bright["background"], line)
+        self.assertGreaterEqual(contrast(bright["text"], bright["background"]), 4.5)
+
+    def test_selected_and_focus_rules_unchanged(self):
+        css = stylesheet(DEFAULT)
+        self.assertIn("QListWidget::item:selected {background:%s;color:%s;border-left:2px solid %s}"
+                      % (DEFAULT["selection"], contrast_ink(DEFAULT["selection"]), DEFAULT["accent"]), css)
+        self.assertIn("QListWidget::item:focus {border-left:2px solid %s}" % DEFAULT["accentBright"], css)
 
 
 class HandlePressedTests(unittest.TestCase):
@@ -467,6 +634,98 @@ class HandlePressedTests(unittest.TestCase):
         self.assertNotIn("%(", css)
         self.assertIn("QScrollBar:vertical {background:%s;" % p["background"], css)
         self.assertIn("QScrollBar::handle:pressed {background:%s}" % p["accent"], css)
+
+
+class PlaceholderColourTests(unittest.TestCase):
+    def test_default_placeholder_rule(self):
+        rules = _rules(stylesheet(DEFAULT))
+        found = [sel for sel, bodies in rules.items()
+                 if "QLineEdit" in sel and "QTextEdit" in sel
+                 and any(b.get("placeholder-text-color") == "#AEB8B1" for b in bodies)]
+        self.assertTrue(found)
+        self.assertIn("placeholder-text-color:#AEB8B1", stylesheet(DEFAULT))
+
+    def test_default_disabled_placeholder_rule(self):
+        css = stylesheet(DEFAULT)
+        sel = "QLineEdit:disabled,QTextEdit#messageComposer:disabled"
+        self.assertEqual(_rules(css)[sel][-1]["placeholder-text-color"], "#7E8981")
+        self.assertGreater(css.index(sel + " {"), css.index("QLineEdit,QTextEdit {placeholder"))
+
+    def test_custom_palette_uses_own_values(self):
+        p = dict(DEFAULT, textSecondary="#123456", textMuted="#654321")
+        css = stylesheet(p)
+        self.assertNotIn("%(", css)
+        self.assertIn("QLineEdit,QTextEdit {placeholder-text-color:#123456}", css)
+        self.assertIn("QLineEdit:disabled,QTextEdit#messageComposer:disabled "
+                      "{placeholder-text-color:#654321}", css)
+        for name, pal in PALETTES.items():
+            with self.subTest(theme=name):
+                out = stylesheet(pal)
+                self.assertNotIn("%(", out)
+                self.assertIn("QLineEdit,QTextEdit {placeholder-text-color:%s}"
+                              % pal["textSecondary"], out)
+                self.assertIn("{placeholder-text-color:%s}" % pal["textMuted"], out)
+
+    def test_existing_rules_still_present(self):
+        css = stylesheet(DEFAULT)
+        self.assertIn("QLineEdit:focus {border-color:", css)
+        self.assertIn("QLineEdit,QTextEdit {background:", css)
+        self.assertIn("QTextEdit#messageComposer {background:", css)
+
+    def test_text_secondary_contrast_on_surface(self):
+        # WCAG 2 relative luminance and contrast ratio, computed independently.
+        def lin(v):
+            v /= 255
+            return v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
+
+        def lum(h):
+            r, g, b = (lin(x) for x in bytes.fromhex(h[1:]))
+            return .2126 * r + .7152 * g + .0722 * b
+        a, b = lum(DEFAULT["textSecondary"]), lum(DEFAULT["surface"])
+        ratio = (max(a, b) + .05) / (min(a, b) + .05)
+        self.assertGreaterEqual(ratio, 4.5)
+
+    def test_bright_surface_fallback_keeps_text_secondary(self):
+        p = PALETTES["hotdog"]
+        css = stylesheet(p)
+        self.assertIn("QLineEdit,QTextEdit {placeholder-text-color:%s}" % p["textSecondary"], css)
+
+
+class InboxHoverTests(unittest.TestCase):
+    CSS = (Path(__file__).resolve().parents[1] / "extension" / "inbox.css").read_text(encoding="utf-8")
+    GENERIC = "button:hover:not(:disabled){background:var(--accent)}"
+    RULE = ".entry:hover:not(.active){background:var(--hover)}"
+
+    def _var(self, name):
+        m = re.search(r"--%s:(#[0-9a-fA-F]{6})[;}]" % name, self.CSS)
+        self.assertIsNotNone(m, name)
+        return m.group(1).lower()
+
+    def test_hover_property_differs(self):
+        hover = self._var("hover")
+        self.assertNotEqual(hover, self._var("accent"))
+        self.assertNotEqual(hover, self._var("panel"))
+
+    def test_hover_rule_uses_var_hover(self):
+        self.assertEqual(self.CSS.count(self.RULE), 1)
+        self.assertIn(".entry:not(.active) button.open:hover:not(:disabled){background:transparent}", self.CSS)
+
+    def test_active_rule_keeps_accent(self):
+        self.assertIn(".entry.active{background:var(--accent)}", self.CSS)
+
+    def test_hover_rule_after_generic_button_hover(self):
+        self.assertIn(self.GENERIC, self.CSS)
+        self.assertGreater(self.CSS.index(self.RULE), self.CSS.index(self.GENERIC))
+        self.assertGreater(
+            self.CSS.index(".entry:not(.active) button.open:hover:not(:disabled)"),
+            self.CSS.index(self.GENERIC))
+
+    def test_braces_balance_and_selectors_kept(self):
+        self.assertEqual(self.CSS.count("{"), self.CSS.count("}"))
+        for sel in (".entry.active{", ".entry button.open{", ".remove{", "button:disabled{",
+                    "button:focus-visible,input:focus-visible{", "#adopt{", "[hidden]{",
+                    ".entry .protocol:empty{"):
+            self.assertIn(sel, self.CSS)
 
 
 class PlaneThemeTests(unittest.TestCase):

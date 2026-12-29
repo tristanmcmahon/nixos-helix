@@ -11,6 +11,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import asset_roots
+
 SHA1 = re.compile(r"^[0-9a-f]{40}$")
 ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -178,6 +180,17 @@ def _relative_path(value, where: str, *, glob: bool = False) -> str:
     return value
 
 
+def _archive_glob(value, where: str) -> str:
+    """A ROM archive glob confined to ONE registered hash collection (asset_roots): its first part is that folder's
+    exact name, with no wildcard, and it never recurses ('**'). So locating a ROM never opens another collection."""
+    value = _relative_path(value, where, glob=True)
+    folders = {c.directory for c in asset_roots.hashable()}
+    if value.split("/")[0] not in folders or "**" in value:
+        raise ManifestError(f"{where}: '{value}' must start with a registered hash collection "
+                            f"({', '.join(sorted(folders))}) and must not use '**'")
+    return value
+
+
 def _string_list(table: dict, key: str, where: str) -> tuple[str, ...]:
     value = table.get(key, [])
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
@@ -299,7 +312,7 @@ def parse(data: dict, source: str = "manifest") -> Manifest:
         if size is not None and (not isinstance(size, int) or isinstance(size, bool)
                                  or not 4 <= size <= 64 * 1024 * 1024 or size % 4):
             raise ManifestError(f"{where}: size must be a positive multiple of 4, at most 64 MiB")
-        archive = tuple(_relative_path(g, f"{where}.archive", glob=True)
+        archive = tuple(_archive_glob(g, f"{where}.archive")
                         for g in _string_list(entry, "archive", where))
         roms.append(
             RomRequirement(

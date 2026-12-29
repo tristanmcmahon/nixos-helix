@@ -224,6 +224,19 @@ def sorted_entries(entries, order="Popularity", ready_only=False, query=""):
     return sorted(rows, key=key)
 
 
+def _installable(paths, m) -> bool:
+    """sm64ex, or a Nix-route manifest game with an entrypoint and its recipes/ID.nix."""
+    if m is None:
+        return False
+    if m.id in game.RECIPES:
+        return True
+    try:
+        return bool(m.route == "nix" and m.entrypoint
+                    and game.manifest_game(paths, m.id) is not None)
+    except (OSError, ValueError):
+        return False
+
+
 def snapshot(paths) -> Snapshot:
     warnings, library, rows = [], [], []
     manifests, errors = manifest.load_dir(paths.manifests)
@@ -308,14 +321,16 @@ def snapshot(paths) -> Snapshot:
             if not m:
                 assets = _assets_label(identity.get("assets"))
                 maturity = _maturity_label(identity.get("maturity"), raw.get("updated_at"))
-            if m and m.id in game.RECIPES:
+            if _installable(paths, m):
                 status = "Supported recipe"
                 if storage_ready:
                     try:
                         # Only the existing deterministic matcher; never infer
                         # asset availability from filenames or an LLM.
                         with checked_state(paths, roms=True) as rom_paths:
-                            game.find_rom(m.id, rom_paths.roms)
+                            # Nix games carry their ROM facts in the manifest.
+                            game.find_rom(m.id, rom_paths.roms,
+                                          manifest=None if m.id in game.RECIPES else m)
                         assets = "Ready to compile"
                     except (game.GameError, OSError, RuntimeError, ValueError):
                         assets = "Assets not verified"
