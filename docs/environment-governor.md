@@ -118,26 +118,54 @@ helix-environment knob set manual --watts 275 --apply
 helix-environment knob set restore --apply          # back to the limit recorded before the knob's first change
 helix-environment knob set stock --apply            # the card's own default (helix-gpu-power-limit@default)
 helix-environment knob release                      # end the override in state only; the limit is unchanged
+helix-environment knob forget                       # clear the knob record (state only)
 ```
+
+The knob is an **owner override, separate from the shadow engine**: the engine only proposes, and nothing runs
+the adapter except an explicit `knob set ... --apply` typed or hotkey-bound by the owner.
 
 `--apply` is a thin adapter over the separately owned root unit `helix-gpu-power-limit@<NNN|default>.service`
 (nixos-helix branch `gpu/power-limit-profile`, another session's work; **not part of this change and not yet
-merged**). That unit is a root oneshot running `nvidia-smi -i 0 -pl N` for a whole-watt N within
-`helix.gpuPowerLimit.minWatts`/`maxWatts` (250/360 by default), or the card default for `default`; polkit lets
-the owner `start` it and nothing else. It has no state file and the limit is volatile: boot restores the default.
-Until that unit exists, `--apply` fails at `systemctl start` with a unit-not-found error and changes nothing.
+merged**). Its contract is **assumed** until that unit lands and is reviewed:
 
-The adapter itself never sets a limit. On `--apply` it:
+- a root oneshot running `nvidia-smi -i 0 -pl N` for a whole-watt N within `helix.gpuPowerLimit.minWatts` and
+  `maxWatts` (250 and 360 by default), or the card default for `default`;
+- `RemainAfterExit=no`, because `systemctl start` on a still-active instance would be a silent no-op. The knob
+  test checks this as soon as the unit file is in the tree;
+- polkit lets the owner `start` it and nothing else;
+- no state file, and the limit is volatile: boot restores the default.
 
-1. refuses Adaptive and Target FPS (shadow only), an unapproved Manual cap, a missing GPU, any card other than
-   the designated RTX 5080, a limit range that misses 250-360 W, and a Restore with no or another device's record;
-2. reads the current limit and, on the knob's first change, records it and the device name as the previous owner
-   state in `~/.local/state/helix/environment/knob.json` (the single state the CLI, applet and hotkeys share);
-3. runs exactly `systemctl start helix-gpu-power-limit@<NNN|default>.service`;
-4. reads back `power.limit,enforced.power.limit` and records `verified` or `readback mismatch`, never claiming
-   success without the readback;
-5. appends the request, prior state, readback and outcome to `~/.local/state/helix/environment/journal.jsonl`
-   (bounded to 500 lines).
+Until the unit exists, `--apply` fails at `systemctl start` (recorded as `failed`) and changes nothing.
+
+The adapter itself never sets a limit. On `--apply`, holding an flock on
+`~/.local/state/helix/environment/knob.lock` so that `set`, `release` and `forget` never race, it:
+
+1. refuses:
+   - Adaptive and Target FPS (shadow only);
+   - an unapproved Manual cap or a non-positive or non-finite `--expires`;
+   - a missing GPU, a card other than the RTX 5080, or a limit range that misses 250-360 W;
+   - more than one NVIDIA GPU;
+   - a record bound to a different card, or a record with no device binding (`knob forget` starts afresh);
+2. reads the current limit and the card identity with `nvidia-smi -i 0`, the same index the unit uses. The
+   identity is stored only as a salted SHA-256 prefix, never the UUID. If the read fails, nothing is changed;
+3. records the previous owner state in `knob.json`, the one state the CLI, applet and hotkeys share. It records it
+   on the knob's first change, and again whenever the knob's own change is no longer in effect (a reboot or another
+   setter), so Restore returns to the true previous state. Restore refuses when the knob is not in effect, because
+   the current limit already is the owner state;
+4. **before acting**, saves that state with a `pending` marker and journals the request with outcome `pending`;
+5. runs exactly `systemctl start --no-ask-password helix-gpu-power-limit@<NNN|default>.service`;
+6. reads back `power.limit,enforced.power.limit` and the identity, and records one outcome:
+   - `verified`;
+   - `readback mismatch`;
+   - `unverified` when the readback failed;
+   - `unknown` when systemctl timed out after 30 s;
+   - `failed` when systemctl refused.
+
+   For `unverified` and `unknown` the `pending` marker stays, and the next command reconciles it against the
+   readback. Exit status: 0 only for a dry run or `verified`; 3 when applied but not verified; 1 for refusals and
+   errors;
+7. appends to `~/.local/state/helix/environment/journal.jsonl` (bounded to 500 lines). All writes use unique
+   temporary files and an atomic rename.
 
 An override lasts until release or its displayed expiry; expiry ends the override in state only and never
 silently changes the limit (automation is shadow only). If the card's limit no longer matches the knob's record,
@@ -145,7 +173,8 @@ for example after a reboot, `knob status` marks the knob NOT IN EFFECT and the o
 
 **KDE control (prototype).** `plasmoids/org.alienrobot.helixknob` shows mode, requested and enforced watts,
 measured GPU board draw, headroom, override status, why and undo, by running `helix-environment knob status
---json` every five seconds. Its profile buttons run `knob set <mode>` **without** `--apply` and show the plan.
+--json`. It polls every 5 seconds while its popup is open and every 60 seconds otherwise, because each call
+takes a full read-only snapshot. Its profile buttons run `knob set <mode>` **without** `--apply` and show the plan.
 It is deliberately not in `desktop/plasmoids.nix`. Hotkeys are KDE custom shortcuts the owner binds to the same
 CLI (for example Meta+Alt+Q for `helix-environment knob set quiet --apply --expires 120` and Meta+Alt+R for
 `helix-environment knob set restore --apply`), so all three share one state file.
@@ -153,7 +182,10 @@ CLI (for example Meta+Alt+Q for `helix-environment knob set quiet --apply --expi
 ### Attended activation (owner steps, in order)
 
 1. Review, merge and attended-activate the actuation unit PR (`gpu/power-limit-profile`) on its own terms. Then
-   check it with `systemctl cat helix-gpu-power-limit@.service`.
+   check it with `systemctl cat helix-gpu-power-limit@.service`: it must be `Type=oneshot` with
+   `RemainAfterExit=no`, and polkit must allow the owner `start` only. If the unit differs from the assumed
+   contract (for example `RemainAfterExit=yes`), stop and adjust the adapter, using `restart` only if polkit allows
+   it. Then change `ACTUATION_CONTRACT` from `assumed` to `verified` in a reviewed commit.
 2. Merge the read-only snapshot PR, then this one. No service, timer or configuration import is added by either.
 3. Outside a game: run `helix-environment knob status`, then `helix-environment knob set quiet` (a dry run: check
    the printed unit). Then run `helix-environment knob set quiet --apply` and expect `"verified": true` and a
