@@ -141,7 +141,9 @@ class LiveSource:
                 data = json.load(response)
             return {"netdata": data}
         except (OSError, ValueError) as error:
-            return {"netdata_error": str(error), "proc_stat": [_proc_stat(), (time.sleep(0.25), _proc_stat())[1]]}
+            first = _proc_stat()
+            time.sleep(0.25)
+            return {"netdata_error": str(error), "proc_stat": [first, _proc_stat()]}
 
     def hwmon(self) -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -516,9 +518,8 @@ def build_snapshot(source: Any, deadline: float = DEADLINE_S) -> dict[str, Any]:
     started = time.monotonic()
     raw, meta = gather(source, deadline)
     now = source.now()
-    ages = (raw.get("_ages") or {}) if isinstance(raw.get("_ages"), dict) else {}
-    fixture_ages = getattr(source, "raw", {}).get("ages", {}) if isinstance(source, FixtureSource) else {}
-    ages = {**ages, **fixture_ages}
+    # Live reads are taken now; a fixture may declare sample ages to exercise staleness.
+    ages = source.raw.get("ages", {}) if isinstance(source, FixtureSource) else {}
 
     arb = raw.get("arbiter")
     if arb:
