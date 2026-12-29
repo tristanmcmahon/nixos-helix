@@ -339,6 +339,11 @@ for f in ROOT.rglob("*"):
         definitions.append((rel, text))
 if definitions:
     unit_text = "\n".join(t for _, t in definitions)
+    # Outside tests, only the unit's own module may name it: no host override, concrete @NNN unit or drop-in.
+    outside = [r for r, _ in definitions if not r.startswith("tests/")]
+    assert len(outside) == 1 and re.search(r"systemd\.services\.\"helix-gpu-power-limit@\"\s*=\s*\{",
+                                           dict(definitions)[outside[0]]), \
+        f"only the unit's own module may name it outside tests: {outside}"
     # Service checks: only the file(s) that define the template unit itself (an attribute set), not invariants
     # that compare against it.
     svc = "\n".join(t for _, t in definitions if re.search(r"systemd\.services\.\"helix-gpu-power-limit@\"\s*=\s*\{", t))
@@ -367,7 +372,7 @@ if definitions:
             'fi ${nvidiaSmi} -i 0 -pl "$want"') in flat, \
         "the unit's script must itself refuse watts outside minWatts..maxWatts, right before nvidia-smi -pl"
     # ...and the unit runs only that script: one -pl call in the whole definition, no other Exec* hook.
-    assert len(re.findall(r"\s-pl\b", svc)) == 1, "exactly one nvidia-smi -pl call"
+    assert len(re.findall(r"\s(?:-pl\b|--power-limit\b)", svc)) == 1, "exactly one nvidia-smi -pl / --power-limit call"
     sc = re.search(r"serviceConfig = \{(.*?)\};", flat)
     assert sc and 'ExecStart = "${setLimit}/bin/helix-gpu-power-limit-set %i";' in sc.group(1), \
         "ExecStart must be the range-checking script"
