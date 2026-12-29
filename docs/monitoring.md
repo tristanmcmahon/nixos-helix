@@ -27,7 +27,12 @@ Launch **Helix Monitor** from Plasma or run:
 helix-monitor           # the Netdata parent on Infernalnexus
 helix-monitor fans      # CoolerControl
 helix-monitor status    # coolercontrold and netdata
+helix-monitor environment   # read-only power/cooling snapshot and shadow governor
 ```
+
+`helix-monitor environment` runs `helix-environment`; see
+[environment-governor.md](environment-governor.md). It reads this stack (Netdata,
+hwmon, the commissioning report) and never writes fan or GPU settings.
 
 The parent dashboard shows both `infernalnexus` and `helix`. If the NAS is
 offline, the child keeps collecting locally and resumes streaming when it
