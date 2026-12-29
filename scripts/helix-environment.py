@@ -57,6 +57,25 @@ KNOB_STATE = STATE_DIR / "environment/knob.json"
 KNOB_JOURNAL = STATE_DIR / "environment/journal.jsonl"
 JOURNAL_LIMIT = 500
 REVISION_FILE = pathlib.Path("/run/current-system/etc/helix/configuration-revision")
+# The GPU power limit is volatile, so a knob record only describes the boot it was made in.
+BOOT_ID_FILE = pathlib.Path("/proc/sys/kernel/random/boot_id")
+
+
+def read_boot_id() -> str | None:
+    try:
+        return BOOT_ID_FILE.read_text().strip() or None
+    except OSError:
+        return None
+
+
+def knob_in_effect(knob: dict[str, Any], requested: float | None, boot_id: str | None) -> bool:
+    """The knob's own change still holds: same boot (the limit is volatile) and the same limit on the card.
+
+    A record from another boot, or one whose boot cannot be confirmed, is never in effect.
+    """
+    if knob.get("applied_w") is None or requested is None or knob.get("applied_w") != requested:
+        return False
+    return knob.get("boot_id") is not None and boot_id is not None and knob.get("boot_id") == boot_id
 NETDATA = "http://127.0.0.1:19999"
 COOLERCONTROL = "http://127.0.0.1:11987"
 HWMON = pathlib.Path("/sys/class/hwmon")
@@ -230,6 +249,9 @@ class LiveSource:
     def knob(self) -> dict[str, Any] | None:
         return load_knob()
 
+    def boot_id(self) -> str | None:
+        return read_boot_id()
+
 
 def _run(args: list[str], timeout: float, check: bool = True) -> str:
     result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
@@ -282,10 +304,11 @@ class FixtureSource:
     def commissioning(self): return self._get("commissioning")
     def revision(self): return self._get("revision")
     def knob(self): return self._get("knob")
+    def boot_id(self): return self._get("boot_id")
 
 
 PROVIDERS = ("arbiter", "nvidia", "cpu_util", "cpu_cores", "hwmon", "cpufreq", "coolercontrol", "commissioning",
-             "revision", "knob")
+             "revision", "knob", "boot_id")
 
 
 def gather(source: Any, deadline: float = DEADLINE_S) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -623,7 +646,7 @@ def build_snapshot(source: Any, deadline: float = DEADLINE_S) -> dict[str, Any]:
     requested, default = val(gpu["limit_requested_w"]), val(gpu["limit_default_w"])
     if requested is None:
         limit_owner = "unknown (limit unreadable)"
-    elif knob.get("applied_w") is not None and knob.get("applied_w") == requested:
+    elif knob_in_effect(knob, requested, raw.get("boot_id")):
         limit_owner = f"owner knob ({knob.get('mode', 'manual')})"
     elif default is not None and requested == default:
         limit_owner = "driver default (stock)"
@@ -670,7 +693,7 @@ def build_snapshot(source: Any, deadline: float = DEADLINE_S) -> dict[str, Any]:
                         "commissioned_channels": [r.get("channel") for r in raw["commissioning"].get("results", [])]}},
         "control_owner": owners,
         "knob": dict({k: knob.get(k) for k in ("mode", "requested_w", "applied_w", "override_until", "previous_w", "updated_at", "pending")},
-                     in_effect=knob.get("applied_w") is not None and knob.get("applied_w") == requested) if knob else None,
+                     in_effect=knob_in_effect(knob, requested, raw.get("boot_id"))) if knob else None,
         "providers": meta,
         "issues": issues,
         "elapsed_s": round(time.monotonic() - started, 3),
@@ -1070,7 +1093,7 @@ def plan_knob(snap: dict[str, Any], mode: str, watts: int | None, knob: dict[str
 def knob_set(snap: dict[str, Any], mode: str, watts: int | None, apply: bool, expires_s: float | None,
              runner: Callable[[list[str]], str] | None = None, state_path: pathlib.Path | None = None,
              journal_path: pathlib.Path | None = None, now: float | None = None,
-             lock_wait: float = LOCK_WAIT_S) -> dict[str, Any]:
+             lock_wait: float = LOCK_WAIT_S, boot_id: str | None = None) -> dict[str, Any]:
     """Dry run by default. ``apply`` is the owner's explicit action; see the contract above.
 
     Outcomes: ``verified``; ``readback mismatch``; ``unverified`` (readback failed); ``unknown`` (systemctl timed
@@ -1093,7 +1116,7 @@ def knob_set(snap: dict[str, Any], mode: str, watts: int | None, apply: bool, ex
     try:
         with knob_lock(state_path.with_name("knob.lock"), lock_wait):
             return _apply_locked(snap, mode, watts, expires_s, runner or _default_runner, state_path,
-                                 journal_path or state_path.with_name("journal.jsonl"), now, result)
+                                 journal_path or state_path.with_name("journal.jsonl"), now, result, boot_id or read_boot_id())
     except KnobBusy as error:
         result["outcome"], result["error"] = "busy", str(error)
         return result
@@ -1101,7 +1124,7 @@ def knob_set(snap: dict[str, Any], mode: str, watts: int | None, apply: bool, ex
 
 def _apply_locked(snap: dict[str, Any], mode: str, watts: int | None, expires_s: float | None,
                   runner: Callable[[list[str]], str], state_path: pathlib.Path, journal_path: pathlib.Path,
-                  now: float, result: dict[str, Any]) -> dict[str, Any]:
+                  now: float, result: dict[str, Any], boot_id: str | None) -> dict[str, Any]:
     knob = load_knob(state_path) or {"schema": KNOB_SCHEMA}
     result["plan"] = plan = plan_knob(snap, mode, watts, knob)  # re-planned under the lock, on fresh state
     if "refused" in plan:
@@ -1122,10 +1145,14 @@ def _apply_locked(snap: dict[str, Any], mode: str, watts: int | None, expires_s:
     if knob.get("device_id") and knob["device_id"] != pre["device_id"]:
         result["plan"] = {"refused": "the knob record belongs to a different GPU; it is never reapplied elsewhere"}
         return result
+    if boot_id is None:
+        result["plan"] = {"refused": "cannot read the boot id, so the knob record cannot be tied to this boot; refusing"}
+        return result
     pending = knob.pop("pending", None)
-    if pending and pre["requested_w"] is not None and abs(pre["requested_w"] - float(pending.get("target_w") or -1)) < 0.5:
-        knob["applied_w"] = pre["requested_w"]  # an earlier start whose outcome was unknown did take effect
-    in_effect = knob.get("applied_w") is not None and knob.get("applied_w") == pre["requested_w"]
+    if pending and pending.get("boot_id") == boot_id and pre["requested_w"] is not None \
+            and abs(pre["requested_w"] - float(pending.get("target_w") or -1)) < 0.5:
+        knob["applied_w"] = pre["requested_w"]  # an earlier start, this boot, whose outcome was unknown did take effect
+    in_effect = knob_in_effect(knob, pre["requested_w"], boot_id)
     if mode == "restore":
         if not in_effect:
             result["plan"] = {"refused": f"the knob is not in effect (the limit is {pre['requested_w']} W, set by a reboot"
@@ -1134,12 +1161,13 @@ def _apply_locked(snap: dict[str, Any], mode: str, watts: int | None, expires_s:
             return result
     elif knob.get("previous_w") is None or not in_effect:
         # The true previous owner state is whatever holds now: first change, or the knob's own change is gone.
-        knob.update({"previous_w": pre["requested_w"], "device_id": pre["device_id"], "previous_captured_at": now})
+        knob.update({"previous_w": pre["requested_w"], "device_id": pre["device_id"], "previous_captured_at": now,
+                     "boot_id": boot_id})
     target = plan["target_w"]
     entry = {"at": now, "mode": mode, "command": command, "before_w": [pre["requested_w"], pre["enforced_w"]],
              "previous_w": knob.get("previous_w"), "target_w": target, "outcome": "pending"}
     # Persist the prior state and intent BEFORE acting, so a crash or timeout never loses what Restore needs.
-    knob["pending"] = {"at": now, "mode": mode, "target_w": target}
+    knob["pending"] = {"at": now, "mode": mode, "target_w": target, "boot_id": boot_id}
     save_knob(knob, state_path)
     journal(entry, journal_path)
     try:
@@ -1175,6 +1203,7 @@ def _apply_locked(snap: dict[str, Any], mode: str, watts: int | None, expires_s:
         "applied_w": after["requested_w"] if after else None,
         "override_until": (now + expires_s) if expires_s else None,
         "updated_at": now,
+        "boot_id": boot_id,
         "last_action": entry,
     })
     if mode == "restore" and verified:
@@ -1281,10 +1310,12 @@ def render_knob(snap: dict[str, Any], knob: dict[str, Any] | None, decision: dic
     override = "none" if not knob.get("mode") or knob.get("mode") == "released" else (
         "until released" if until is None else ("expired" if until <= time.time() else
                                                 _dt.datetime.fromtimestamp(until).strftime("until %H:%M")))
-    stale = knob.get("applied_w") is not None and knob.get("applied_w") != val(g["limit_requested_w"])
+    in_effect = (snap.get("knob") or {}).get("in_effect")
+    stale = knob.get("applied_w") is not None and (in_effect is False or (
+        in_effect is None and knob.get("applied_w") != val(g["limit_requested_w"])))
     return "\n".join([
         f"Mode       {knob.get('mode') or 'stock (no knob state)'}   override: {override}"
-        + ("   NOT IN EFFECT: the limit changed outside the knob (reboot restores the default)" if stale else "")
+        + ("   NOT IN EFFECT: the limit changed outside the knob, or the record is from an earlier boot" if stale else "")
         + ("   LAST ACTION OUTCOME UNKNOWN: compare the watts below with the request" if knob.get("pending") else ""),
         f"Watts      requested {fmt(g['limit_requested_w'])}, enforced {fmt(g['limit_enforced_w'])}, measured {fmt(g['board_power_w'])}"
         f" (GPU board), headroom {headroom}",

@@ -150,7 +150,9 @@ The adapter itself never sets a limit. On `--apply`, holding an flock on
    identity is stored only as a salted SHA-256 prefix, never the UUID. If the read fails, nothing is changed;
 3. records the previous owner state in `knob.json`, the one state the CLI, applet and hotkeys share. It records it
    on the knob's first change, and again whenever the knob's own change is no longer in effect (a reboot or another
-   setter), so Restore returns to the true previous state. Restore refuses when the knob is not in effect, because
+   setter), so Restore returns to the true previous state. Because the limit is volatile, every record carries the
+   kernel boot id (`/proc/sys/kernel/random/boot_id`). A record or pending marker from another boot is never in
+   effect, even if the watts happen to match, and an unreadable boot id refuses. Restore refuses when the knob is not in effect, because
    the current limit already is the owner state;
 4. **before acting**, saves that state with a `pending` marker and journals the request with outcome `pending`;
 5. runs exactly `systemctl start --no-ask-password helix-gpu-power-limit@<NNN|default>.service`;
@@ -183,7 +185,8 @@ CLI (for example Meta+Alt+Q for `helix-environment knob set quiet --apply --expi
 
 1. Review, merge and attended-activate the actuation unit PR (`gpu/power-limit-profile`) on its own terms. Then
    check it with `systemctl cat helix-gpu-power-limit@.service`: it must be `Type=oneshot` with
-   `RemainAfterExit=no`, and polkit must allow the owner `start` only. If the unit differs from the assumed
+   `RemainAfterExit=no`, and polkit must allow the owner `start` only. The knob test searches the whole tree for a
+   definition of `helix-gpu-power-limit@` and enforces these as soon as one exists. If the unit differs from the assumed
    contract (for example `RemainAfterExit=yes`), stop and adjust the adapter, using `restart` only if polkit allows
    it. Then change `ACTUATION_CONTRACT` from `assumed` to `verified` in a reviewed commit.
 2. Merge the read-only snapshot PR, then this one. No service, timer or configuration import is added by either.

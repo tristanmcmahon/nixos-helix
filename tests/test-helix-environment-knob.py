@@ -46,8 +46,9 @@ class FakeGPU:
     """nvidia-smi readback and systemctl start for one card. Records every call."""
 
     def __init__(self, limit=360.0, uuid=UUID, count=1, takes_effect=True, start_error=None, readback_error=False,
-                 start_delay=0.0):
+                 start_delay=0.0, uuid_after=None):
         self.limit, self.uuid, self.count = limit, uuid, count
+        self.uuid_after = uuid_after  # a different card answers after the start (GPU reset/reorder)
         self.takes_effect, self.start_error, self.readback_error = takes_effect, start_error, readback_error
         self.start_delay = start_delay
         self.started = False
@@ -59,7 +60,8 @@ class FakeGPU:
         if args == he.DEVICE_QUERY:
             if self.readback_error and self.started:
                 raise RuntimeError("nvidia-smi: driver not responding")
-            return f"{self.limit:.2f}, {self.limit:.2f}, {self.uuid}, {self.count}"
+            uuid = self.uuid_after if (self.started and self.uuid_after) else self.uuid
+            return f"{self.limit:.2f}, {self.limit:.2f}, {uuid}, {self.count}"
         if args[:3] == ["systemctl", "start", "--no-ask-password"]:
             time.sleep(self.start_delay)
             self.started = True
@@ -264,11 +266,87 @@ with tempfile.TemporaryDirectory() as tmp:
     assert run(["knob", "set", "quiet", "--apply"], FakeGPU())[0] == 0
     assert run(["knob", "status", "--json"], never)[0] == 0
 
-# --- assumed unit contract: RemainAfterExit must be no, or `start` on a still-active instance is a no-op
-unit = ROOT / "services/gpu-power-limit.nix"
-if unit.exists():
-    text = unit.read_text()
-    assert not re.search(r"RemainAfterExit\s*=\s*(true|\"?yes\"?)", text), "start would be a no-op on an active instance"
+# --- boot binding: the limit is volatile, so a record from another boot is never in effect
+# Scenario: an external 300 W, then Manual 360 W, then a reboot to the 360 W default. Without the boot id the
+# record (applied 360 == current 360) would look in effect and Restore would wrongly set 300 W.
+with tempfile.TemporaryDirectory() as tmp:
+    state, log = paths(tmp)
+    gpu = FakeGPU(limit=300.0)
+    r = he.knob_set(snap, "manual", 360, True, None, runner=gpu, state_path=state, journal_path=log, boot_id="boot-A")
+    assert r["verified"] and he.load_knob(state)["previous_w"] == 300.0 and he.load_knob(state)["boot_id"] == "boot-A"
+    rebooted = FakeGPU(limit=360.0)  # reboot restored the default
+    r = he.knob_set(snap, "restore", None, True, None, runner=rebooted, state_path=state, journal_path=log, boot_id="boot-B")
+    assert "not in effect" in r["plan"]["refused"] and not rebooted.starts(), r
+    # same boot: Restore does return to 300
+    r = he.knob_set(snap, "restore", None, True, None, runner=FakeGPU(limit=360.0), state_path=state, journal_path=log,
+                    boot_id="boot-A")
+    assert r["verified"] and r["readback_w"] == [300.0, 300.0], r
+    # after a reboot the next change re-captures the current limit as the previous state
+    he.knob_set(snap, "manual", 360, True, None, runner=FakeGPU(limit=300.0), state_path=state, journal_path=log, boot_id="boot-A")
+    r = he.knob_set(snap, "quiet", None, True, None, runner=FakeGPU(limit=360.0), state_path=state, journal_path=log, boot_id="boot-C")
+    k = he.load_knob(state)
+    assert r["verified"] and k["previous_w"] == 360.0 and k["boot_id"] == "boot-C"
+    # a pending marker from another boot is never reconciled as having taken effect
+    he.save_knob({"schema": he.KNOB_SCHEMA, "previous_w": 360.0, "device_id": he.device_id(UUID), "boot_id": "boot-C",
+                  "pending": {"target_w": 300, "boot_id": "boot-C"}}, state)
+    r = he.knob_set(snap, "restore", None, True, None, runner=FakeGPU(limit=300.0), state_path=state, journal_path=log, boot_id="boot-D")
+    assert "not in effect" in r["plan"]["refused"], r
+    # no readable boot id: refuse rather than guess
+    with patch.object(he, "read_boot_id", lambda: None):
+        r = he.knob_set(snap, "quiet", None, True, None, runner=FakeGPU(), state_path=state, journal_path=log)
+    assert "boot id" in r["plan"]["refused"], r
+    # the snapshot view agrees
+    raw = copy.deepcopy(gpu_raw)
+    raw["knob"] = {"schema": he.KNOB_SCHEMA, "mode": "manual", "applied_w": 360.0, "requested_w": 360, "boot_id": "boot-A"}
+    raw["boot_id"] = "boot-B"
+    s3 = snap_of(raw)
+    assert s3["knob"]["in_effect"] is False and s3["control_owner"]["gpu_power_limit"] == "driver default (stock)"
+    assert "NOT IN EFFECT" in he.render_knob(s3, raw["knob"], he.decide(s3, "manual", None, 0))
+    raw["boot_id"] = "boot-A"
+    assert snap_of(raw)["knob"]["in_effect"] is True
+
+# --- M24: a Restore that is not verified keeps previous_w
+for failing in (dict(takes_effect=False), dict(readback_error=True)):
+    with tempfile.TemporaryDirectory() as tmp:
+        state, log = paths(tmp)
+        he.knob_set(snap, "quiet", None, True, None, runner=FakeGPU(), state_path=state, journal_path=log, boot_id="b")
+        r = he.knob_set(snap, "restore", None, True, None, runner=FakeGPU(limit=300.0, **failing), state_path=state,
+                        journal_path=log, boot_id="b")
+        assert r["applied"] and not r["verified"], (failing, r)
+        assert he.load_knob(state)["previous_w"] == 360.0, failing
+
+# --- M14: a different card answering the readback is never verified
+with tempfile.TemporaryDirectory() as tmp:
+    state, log = paths(tmp)
+    r = he.knob_set(snap, "quiet", None, True, None, runner=FakeGPU(uuid_after="GPU-other-card"), state_path=state,
+                    journal_path=log, boot_id="b")
+    assert r["applied"] and not r["verified"] and r["outcome"] == "readback mismatch", r
+
+# --- unit contract: find any definition of the actuation unit anywhere in the tree, not at one guessed path
+OWN = {"scripts/helix-environment.py", "tests/test-helix-environment-knob.py", "tests/test-helix-environment.py",
+       "docs/environment-governor.md", "plasmoids/org.alienrobot.helixknob/README.md",
+       "plasmoids/org.alienrobot.helixknob/contents/ui/main.qml"}
+definitions = []
+for f in ROOT.rglob("*"):
+    rel = f.relative_to(ROOT).as_posix()
+    if not f.is_file() or rel.startswith((".git/", "vendor/")) or rel in OWN or f.stat().st_size > 2_000_000:
+        continue
+    try:
+        text = f.read_text()
+    except (UnicodeDecodeError, OSError):
+        continue
+    if "helix-gpu-power-limit@" in text and f.suffix in (".nix", ".rules", ".service", ".js", ".conf", ".pkla"):
+        definitions.append((rel, text))
+if definitions:
+    unit_text = "\n".join(t for _, t in definitions)
+    assert not re.search(r"RemainAfterExit\s*=\s*(true|\"?yes\"?)", unit_text), \
+        "RemainAfterExit=yes makes `systemctl start` a no-op on a still-active instance"
+    assert re.search(r"%[iI]", unit_text), "the unit must take its watts from the instance name (%i)"
+    assert re.search(r"(minWatts|maxWatts|\[0-9\]\{3\}|default)", unit_text), "instance format must be bounded NNN|default"
+    assert re.search(r"lookup\(\s*\"verb\"\s*\)\s*==\s*\"start\"", unit_text), "polkit must allow the start verb only"
+    assert not re.search(r"\"(restart|stop|reload|try-restart|reload-or-restart)\"", unit_text) or \
+        re.search(r"verb\"\s*\)\s*!==?\s*\"start\"", unit_text), "polkit scope must not grant other verbs"
+    print("helix-environment knob: actuation unit found in", ", ".join(r for r, _ in definitions), "- contract checked")
 else:
     assert he.ACTUATION_CONTRACT == {"status": "assumed", "type": "oneshot", "remain_after_exit": False, "verb": "start"}
     print("helix-environment knob: actuation unit not in tree; contract is ASSUMED (RemainAfterExit=no)")
@@ -276,6 +354,10 @@ else:
 # --- the KDE prototype can never apply, and does not poll a full snapshot every 5 s while collapsed
 qml = (ROOT / "plasmoids/org.alienrobot.helixknob/contents/ui/main.qml").read_text()
 assert "--apply" not in qml
+# M20: the preview builds exactly this command, and it is the only `knob set` in the code (comments excluded)
+code = "\n".join(line.split("//", 1)[0] for line in qml.splitlines())
+assert '"helix-environment knob set " + mode + " --json"' in code
+assert code.count("knob set") == 1, code.count("knob set")
 assert re.search(r"interval:\s*root\.expanded\s*\?\s*5000\s*:\s*60000", qml), "poll fast only while expanded"
 
 print("helix-environment knob: all offline tests passed")
