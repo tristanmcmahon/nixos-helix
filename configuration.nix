@@ -62,6 +62,7 @@ in
     ./services/helix-ci-platform.nix
     ./services/helix-ci.nix
     ./services/helix-ci-shadow.nix
+    ./services/gpu-power-limit.nix
     ./services/openssh.nix
 
     # Feature profiles. Each declares a helix.<feature>.enable option; the
@@ -88,6 +89,11 @@ in
     hamCade.enable = true;
     monitoring.enable = true;
     benchmark.enable = true;
+
+    # Owner-startable NVIDIA power limit, 250-360 W, for the unattended power
+    # profile and the environment governor (services/gpu-power-limit.nix,
+    # docs/gpu-power-limit.md). Volatile: every boot restores the card default.
+    gpuPowerLimit.enable = true;
 
     # Gaming-first arbitration of local inference (docs/resource-arbitration.md). Production-on: the owner's engineering factory
     # starts work only when `helix-resources status` is exactly idle, so without the arbiter local engineering stops and
