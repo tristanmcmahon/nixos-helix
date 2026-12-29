@@ -74,6 +74,13 @@ NETDATA_STALE_S = 15.0
 SAMPLE_STALE_S = 15.0
 SETTLE_S = 120.0  # thermal settling: no second proposal within this long of a (simulated) change
 GPU_TEMP_PROTECT_C = 83.0
+# A lower cap only matters if board power is above it. Adaptive needs draw at least this far above the
+# proposed step, in this many consecutive samples, before it models a step (a transient sw_power_cap
+# event alone is not evidence that a cap binds).
+BINDING_MARGIN_W = 10.0
+BINDING_SAMPLES = 3
+# A single saturated core with the GPU below 90% suggests a main-thread-bound game even when total CPU is low.
+CORE_BUSY_PCT = 90.0
 CPU_TEMP_HOT_C = 90.0
 
 # NVML clocks event (throttle) reason bits.
@@ -115,6 +122,10 @@ def val(s: dict[str, Any] | None) -> Any:
 
 # ---------------------------------------------------------------- sources
 
+# Loopback probes (Netdata, CoolerControl) never go through an environment proxy.
+LOOPBACK = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 class LiveSource:
     """Raw, read-only access to Helix. Every method may raise; the caller bounds it."""
 
@@ -137,7 +148,7 @@ class LiveSource:
     def cpu_util(self) -> dict[str, Any]:
         url = f"{NETDATA}/api/v1/data?chart=system.cpu&after=-10&points=1&group=average&format=json"
         try:
-            with urllib.request.urlopen(url, timeout=min(self.timeout, 1.5)) as response:
+            with LOOPBACK.open(url, timeout=min(self.timeout, 1.5)) as response:
                 data = json.load(response)
             return {"netdata": data}
         except (OSError, ValueError) as error:
@@ -169,13 +180,28 @@ class LiveSource:
                 freqs.append(int(f.read_text()))
             except (OSError, ValueError):
                 pass
-        psi = pathlib.Path("/proc/pressure/cpu").read_text()
+        try:
+            psi: str | None = pathlib.Path("/proc/pressure/cpu").read_text()
+        except OSError:
+            psi = None  # a kernel without PSI must not blank the frequency reading
         return {"khz": freqs, "psi": psi}
+
+    def cpu_cores(self) -> list[float]:
+        """Busy percent per core over a 0.25 s /proc/stat delta (Netdata's total hides one saturated core)."""
+        first = _proc_stat_cores()
+        time.sleep(0.25)
+        second = _proc_stat_cores()
+        out = []
+        for a, b in zip(first, second):
+            total = sum(b[:8]) - sum(a[:8])
+            idle = (b[3] + b[4]) - (a[3] + a[4])
+            out.append(round(100.0 * (total - idle) / total, 1) if total > 0 else 0.0)
+        return out
 
     def coolercontrol(self) -> dict[str, Any]:
         unit = _run(["systemctl", "is-active", "coolercontrold.service"], self.timeout, check=False)
         try:
-            with urllib.request.urlopen(f"{COOLERCONTROL}/health", timeout=min(self.timeout, 1.5)) as response:
+            with LOOPBACK.open(f"{COOLERCONTROL}/health", timeout=min(self.timeout, 1.5)) as response:
                 return {"unit": unit, "http": response.status}
         except urllib.error.HTTPError as error:
             return {"unit": unit, "http": error.code}
@@ -210,6 +236,12 @@ def _proc_stat() -> list[int]:
         return [int(x) for x in handle.readline().split()[1:]]
 
 
+def _proc_stat_cores() -> list[list[int]]:
+    with open("/proc/stat") as handle:
+        return [[int(x) for x in line.split()[1:]] for line in handle
+                if line.startswith("cpu") and line[3:4].isdigit()]
+
+
 class FixtureSource:
     """Replays raw provider readings from a fixture; ``None`` or an error marker means unavailable.
 
@@ -238,13 +270,15 @@ class FixtureSource:
     def cpu_util(self): return self._get("cpu_util")
     def hwmon(self): return self._get("hwmon")
     def cpufreq(self): return self._get("cpufreq")
+    def cpu_cores(self): return self._get("cpu_cores")
     def coolercontrol(self): return self._get("coolercontrol")
     def commissioning(self): return self._get("commissioning")
     def revision(self): return self._get("revision")
     def knob(self): return self._get("knob")
 
 
-PROVIDERS = ("arbiter", "nvidia", "cpu_util", "hwmon", "cpufreq", "coolercontrol", "commissioning", "revision", "knob")
+PROVIDERS = ("arbiter", "nvidia", "cpu_util", "cpu_cores", "hwmon", "cpufreq", "coolercontrol", "commissioning",
+             "revision", "knob")
 
 
 def gather(source: Any, deadline: float = DEADLINE_S) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -372,7 +406,7 @@ def _hw(hwmon: dict[str, Any] | None, name: str) -> dict[str, Any] | None:
 
 
 def parse_cpu(hwmon: dict[str, Any] | None, cpufreq: dict[str, Any] | None, util: dict[str, Any],
-              age_s: float | None) -> dict[str, Any]:
+              age_s: float | None, cores: list[float] | None = None) -> dict[str, Any]:
     k10 = _hw(hwmon, "k10temp")
     stale = age_s is not None and age_s > SAMPLE_STALE_S
     temps: dict[str, Any] = {}
@@ -396,6 +430,8 @@ def parse_cpu(hwmon: dict[str, Any] | None, cpufreq: dict[str, Any] | None, util
                 psi = sig(float(line.split("avg10=")[1].split()[0]), "%", "/proc/pressure/cpu some avg10")
     return {
         "utilisation_pct": util,
+        "busiest_core_pct": sig(max(cores), "%", "/proc/stat per-core 0.25 s delta (busiest core)") if cores
+        else unavailable("/proc/stat per-core", "per-core load unavailable", "%"),
         **temps,
         "frequency_mhz": freq,
         "pressure_some_avg10": psi,
@@ -429,19 +465,19 @@ def parse_fans(hwmon: dict[str, Any] | None, report: dict[str, Any] | None, gpu:
             else:
                 identity = "not in commissioning report"
             if str(enable) == "1" and channel in commissioned and applied:
-                owner = "CoolerControl (commissioned profile)" if cooler.get("unit") == "active" \
+                owner = "CoolerControl (inferred: commissioned channel in manual duty)" if cooler.get("unit") == "active" \
                     else "unknown: manual duty but coolercontrold not active"
             elif str(enable) == "1":
-                owner = "unknown software writer"
+                owner = "unknown software writer (inferred from manual duty)"
             elif str(enable) == "5":
-                owner = "board firmware"
+                owner = "board firmware (inferred from pwm mode)"
             else:
                 owner = "unknown"
             fans.append({
                 "channel": f"nct6798/{channel}",
                 "rpm": sig(rpm, "RPM", f"hwmon nct6798 {channel}_input") if rpm is not None
                 else unavailable(f"hwmon nct6798 {channel}_input", "unreadable", "RPM"),
-                "spinning": bool(rpm),
+                "spinning": None if rpm is None else rpm > 0,
                 "duty_pct": round(duty * 100 / 255) if duty is not None else None,
                 "mode": mode,
                 "owner": owner,
@@ -477,20 +513,24 @@ def parse_cooler(raw: dict[str, Any] | None, meta: dict[str, Any]) -> dict[str, 
 
 
 def classify(arbiter: str | None, cpu: float | None, gpu: float | None, gpu_power: float | None,
-             gpu_limit: float | None, reasons: list[str] | None) -> dict[str, Any]:
+             gpu_limit: float | None, reasons: list[str] | None, busiest_core: float | None = None) -> dict[str, Any]:
     basis: list[str] = []
     if arbiter == "gaming":
         basis.append("arbiter reports gaming")
     if cpu is None and gpu is None:
         return {"value": "unknown", "confidence": "none", "basis": basis + ["no CPU or GPU load signal"]}
+    # Only measured board power decides "at the cap"; a software power-cap event alone does not.
     at_cap = None
     if gpu_power is not None and gpu_limit:
-        at_cap = gpu_power >= 0.9 * gpu_limit or "sw_power_cap" in (reasons or [])
+        at_cap = gpu_power >= 0.9 * gpu_limit
     gpu_busy = gpu is not None and gpu >= 60
     cpu_busy = cpu is not None and cpu >= 50
+    core_bound = busiest_core is not None and busiest_core >= CORE_BUSY_PCT and (gpu is None or gpu < 90)
     if gpu is None or cpu is None:
         basis.append("one of CPU/GPU load unavailable")
-    if gpu_busy and cpu_busy:
+    if arbiter == "gaming" and core_bound:
+        value = "gaming-cpu-limited"
+    elif gpu_busy and cpu_busy:
         value = "mixed"
     elif gpu_busy:
         value = "gpu-bound" if at_cap else "gpu-heavy"  # unknown cap relation is not "bound"
@@ -504,13 +544,22 @@ def classify(arbiter: str | None, cpu: float | None, gpu: float | None, gpu_powe
         value = "gaming-cpu-limited" if value == "cpu-heavy" else "gaming-light"
     if cpu is not None:
         basis.append(f"CPU {cpu:.0f}%")
+    if busiest_core is not None:
+        basis.append(f"busiest core {busiest_core:.0f}%")
     if gpu is not None:
         basis.append(f"GPU {gpu:.0f}%")
     if at_cap is not None:
         basis.append("GPU at its power cap" if at_cap else "GPU below its power cap")
     elif gpu is not None:
         basis.append("GPU power unknown: cap relation unknown")
-    confidence = "low" if (gpu is None or cpu is None) else "medium"
+    if "sw_power_cap" in (reasons or []) and not at_cap:
+        basis.append("software power-cap event reported (not taken as binding on its own)")
+    confidence = "medium"
+    if gpu is None or cpu is None:
+        confidence = "low"
+    elif arbiter == "gaming" and busiest_core is None and gpu < 90:
+        confidence = "low"
+        basis.append("per-core load unavailable: a main-thread CPU limit cannot be ruled out")
     return {"value": value, "confidence": confidence, "basis": basis}
 
 
@@ -534,7 +583,7 @@ def build_snapshot(source: Any, deadline: float = DEADLINE_S) -> dict[str, Any]:
 
     gpu = parse_nvidia(raw.get("nvidia"), ages.get("nvidia"))
     util = parse_cpu_util(raw.get("cpu_util"), now)
-    cpu = parse_cpu(raw.get("hwmon"), raw.get("cpufreq"), util, ages.get("hwmon"))
+    cpu = parse_cpu(raw.get("hwmon"), raw.get("cpufreq"), util, ages.get("hwmon"), raw.get("cpu_cores"))
     cooler = parse_cooler(raw.get("coolercontrol"), meta["coolercontrol"])
     fans = parse_fans(raw.get("hwmon"), raw.get("commissioning"), gpu, cooler)
 
@@ -561,7 +610,7 @@ def build_snapshot(source: Any, deadline: float = DEADLINE_S) -> dict[str, Any]:
 
     reasons = gpu.get("throttle_reasons")
     workload = classify(val(arbiter), val(util), val(gpu["utilisation_pct"]), val(gpu["board_power_w"]),
-                        val(gpu["limit_enforced_w"]), reasons)
+                        val(gpu["limit_enforced_w"]), reasons, val(cpu["busiest_core_pct"]))
 
     knob = raw.get("knob") or {}
     requested, default = val(gpu["limit_requested_w"]), val(gpu["limit_default_w"])
@@ -666,6 +715,7 @@ def decide(snap: dict[str, Any], profile: str = "adaptive", history: dict[str, A
     abstain: list[str] = []
     proposal: dict[str, Any] | None = None
     layer = "noise-energy"
+    binding_now = False
 
     def finish(constraint: str, action: str) -> dict[str, Any]:
         headline = explain_headline(snap, proposal, action)
@@ -684,6 +734,7 @@ def decide(snap: dict[str, Any], profile: str = "adaptive", history: dict[str, A
             "allowed_caps_w": caps,
             "undo": undo_hint(knob),
             "writes": "none (shadow)",
+            "binding_now": binding_now,
         }
 
     # 1. Hardware and thermal protection, and trustworthy safety signals.
@@ -763,15 +814,19 @@ def decide(snap: dict[str, Any], profile: str = "adaptive", history: dict[str, A
     if workload == "unknown" or gpu_util is None:
         abstain.append("workload unknown: no safe inference")
         return finish("unknown workload", "none")
+    confidence = snap["workload"]["classification"]["confidence"]
+    if confidence not in ("medium", "high"):
+        abstain.append(f"workload confidence {confidence}: Adaptive acts only on medium or better")
+        return finish("low confidence", "none")
     if draw is None:
         abstain.append("GPU board power unavailable: cannot tell whether a cap would bind")
         return finish("missing power reading", "none")
     headroom = enforced - draw
-    binding = draw >= 0.9 * enforced or "sw_power_cap" in (gpu.get("throttle_reasons") or [])
-    if workload in ("cpu-heavy", "idle", "light", "gaming-light", "gaming-cpu-limited") or not binding:
-        reasons.append(f"GPU draws {draw:.0f} W of a {enforced:.0f} W cap ({headroom:.0f} W headroom): a lower cap would not bind")
-        abstain.append("a GPU cap reduction would be ineffective here")
-        return finish("GPU not power-limited", "none")
+    # Guard 1: workloads where the GPU is not the limiter.
+    if workload in ("cpu-heavy", "idle", "light", "gaming-light", "gaming-cpu-limited"):
+        reasons.append(f"workload {workload}: the GPU is not what limits this work")
+        abstain.append(f"workload {workload}: a GPU cap reduction would be ineffective here")
+        return finish("GPU not the limiter", "none")
     # Without a qualified frame-time source the engine cannot see frame-time pressure, so it
     # never models more than one step below stock: the provisional Balanced cap is its floor.
     floor = min(caps) if snap.get("frame_time_qualified") else clamp_cap(PROFILE_CAPS["balanced"], caps)
@@ -781,10 +836,30 @@ def decide(snap: dict[str, Any], profile: str = "adaptive", history: dict[str, A
                        if not snap.get("frame_time_qualified") else f"already at the lowest approved cap ({min(caps)} W)")
         return finish("frame-time evidence" if not snap.get("frame_time_qualified") else "lowest approved cap", "none")
     step = max(lower)
-    reasons.append(f"GPU-bound at its cap ({draw:.0f}/{enforced:.0f} W); one bounded step down for less heat and noise")
+    # Guard 2: the proposed lower cap must actually bind, and keep binding.
+    if draw < step + BINDING_MARGIN_W:
+        reasons.append(f"GPU draws {draw:.0f} W of a {enforced:.0f} W cap ({headroom:.0f} W headroom); a {step} W cap"
+                       f" would not bind (needs draw of at least {step + BINDING_MARGIN_W:.0f} W)")
+        abstain.append("a lower GPU cap would not bind: reduction would be ineffective")
+        return finish("GPU not power-limited", "none")
+    binding_now = True
+    seen = history.get("binding_streak", 0) + 1
+    if seen < BINDING_SAMPLES:
+        abstain.append(f"binding seen in {seen} of {BINDING_SAMPLES} consecutive samples: waiting for it to be sustained")
+        return finish("binding not yet sustained", "none")
+    reasons.append(f"GPU-bound at its cap ({draw:.0f}/{enforced:.0f} W) for {seen} samples; one bounded step down"
+                   " for less heat and noise")
     reasons.append("frame-time impact is NOT measured: Adaptive stays shadow-only until qualified")
     proposal = {"variable": "gpu.power_limit_w", "from": requested, "to": step, "source": "adaptive", "shadow_only": True}
     return finish("noise and energy", "step-down")
+
+
+def update_history(history: dict[str, Any], decision: dict[str, Any], now: float) -> None:
+    """Carry the settling clock and the consecutive-binding count from one sample to the next."""
+    history["binding_streak"] = history.get("binding_streak", 0) + 1 if decision.get("binding_now") else 0
+    if decision["proposal"]:
+        history["last_change_at"] = now
+        history["binding_streak"] = 0
 
 
 def explain_headline(snap: dict[str, Any], proposal: dict[str, Any] | None, action: str) -> str:
@@ -847,8 +922,8 @@ def replay(samples: list[dict[str, Any]], profile: str = "adaptive") -> list[dic
         decision = decide(snap, profile, history, now)
         decision["t"] = now
         decisions.append(decision)
+        update_history(history, decision, now)
         if decision["proposal"]:
-            history["last_change_at"] = now
             simulated_cap = decision["proposal"]["to"]
     return decisions
 
@@ -886,7 +961,7 @@ def render_snapshot(snap: dict[str, Any]) -> str:
         f"  rev {snap.get('configuration_revision') or 'unknown'}",
         f"Workload   arbiter {fmt(w['arbiter'])}; inferred {w['classification']['value']}"
         f" ({w['classification']['confidence']} confidence: {', '.join(w['classification']['basis'])})",
-        f"CPU        {fmt(c['utilisation_pct'])} load, Tctl {fmt(c['temperature_c'], 1)}, CCD {fmt(c['ccd_temperature_c'], 1)},"
+        f"CPU        {fmt(c['utilisation_pct'])} load (busiest core {fmt(c['busiest_core_pct'])}), Tctl {fmt(c['temperature_c'], 1)}, CCD {fmt(c['ccd_temperature_c'], 1)},"
         f" {fmt(c['frequency_mhz'])}, PSI some {fmt(c['pressure_some_avg10'], 2)}",
         f"GPU        {g.get('name') or 'unknown'}: {fmt(g['utilisation_pct'])} load, {fmt(g['temperature_c'])},"
         f" {fmt(g['clock_graphics_mhz'])}, fan duty {fmt(g['fan_duty_pct'])}, {g.get('pstate') or ''}",
@@ -994,9 +1069,9 @@ def main(argv: list[str] | None = None) -> int:
         try:
             while True:
                 snap = build_snapshot(source_for(args.fixture), args.deadline)
-                decision = decide(snap, args.profile, history)
-                if decision["proposal"]:
-                    history["last_change_at"] = time.time()  # simulated: settle before proposing again
+                now = time.time()
+                decision = decide(snap, args.profile, history, now)
+                update_history(history, decision, now)  # simulated: a proposal starts the settling clock
                 if args.json:
                     print(json.dumps({"snapshot": snap, "decision": decision}), flush=True)
                 else:

@@ -6,6 +6,7 @@ actuation adapter runs against a fake command runner. No subprocess, network or 
 """
 from __future__ import annotations
 
+import ast
 import copy
 import importlib.util
 import json
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -42,7 +44,8 @@ def is_reduction(decision: dict) -> bool:
 
 
 SCENARIOS = ("idle", "gpu-bound-play", "cpu-heavy-build", "mixed-load", "missing-meter", "stale-sensors",
-             "coolercontrol-disconnected", "missing-everything")
+             "coolercontrol-disconnected", "missing-everything", "gaming-cpu-limited", "gpu-busy-below-cap",
+             "cpu-heavy-gpu-drawing")
 
 # --- every scenario yields a versioned, serialisable snapshot and a renderable decision
 for name in SCENARIOS:
@@ -70,9 +73,11 @@ assert d["proposal"] is None and d["headline"] == "Helix idle. GPU below its cap
 idle = snap_of(load("idle"))
 assert idle["control_owner"]["gpu_power_limit"] == "driver default (stock)"
 fans = {f["channel"]: f for f in idle["fans"]}
-assert fans["nct6798/fan1"]["owner"] == "CoolerControl (commissioned profile)"
+assert fans["nct6798/fan1"]["owner"] == "CoolerControl (inferred: commissioned channel in manual duty)"
 assert "role not identified" in fans["nct6798/fan1"]["identity"]  # never claims an unidentified role
-assert fans["nct6798/fan5"]["owner"] == "board firmware" and "excluded" in fans["nct6798/fan5"]["identity"]
+assert fans["nct6798/fan5"]["owner"] == "board firmware (inferred from pwm mode)"
+assert "excluded" in fans["nct6798/fan5"]["identity"]
+assert fans["nct6798/fan3"]["spinning"] is False
 assert fans["gpu/onboard"]["rpm"]["status"] == "unsupported"
 assert idle["power"]["coverage"] == "GPU board only"
 
@@ -95,10 +100,12 @@ for raw in trace:
 
 # --- a GPU-bound trace DOES propose a step (so the test above is not vacuous), one step, then settles
 decisions = he.replay(load("trace-gpu-play")["samples"], "adaptive")
-steps = [x for x in decisions if x["proposal"]]
-assert len(steps) == 1, [x["headline"] for x in decisions]
-assert steps[0]["proposal"]["from"] == 360 and steps[0]["proposal"]["to"] == 330 and steps[0]["proposal"]["shadow_only"]
-assert decisions[1]["priority_layer"] == "settling"  # thermal settling after a change
+steps = [i for i, x in enumerate(decisions) if x["proposal"]]
+assert steps == [he.BINDING_SAMPLES - 1], [x["headline"] for x in decisions]  # only once binding is sustained
+first = decisions[steps[0]]["proposal"]
+assert first["from"] == 360 and first["to"] == 330 and first["shadow_only"]
+assert "1 of 3" in decisions[0]["abstentions"][0] and "2 of 3" in decisions[1]["abstentions"][0]
+assert decisions[steps[0] + 1]["priority_layer"] == "settling"  # thermal settling after a change
 assert "deepest cap modelled without frame-time telemetry" in decisions[-1]["abstentions"][0]
 
 # settling: a second step is only proposed after SETTLE_S, when frame-time evidence would allow it
@@ -107,7 +114,36 @@ snap = snap_of(gpu_raw)
 snap["frame_time_qualified"] = True
 now = he.FixtureSource(gpu_raw).now()
 assert he.decide(snap, "adaptive", {"last_change_at": now - 30}, now)["proposal"] is None
-assert he.decide(snap, "adaptive", {"last_change_at": now - he.SETTLE_S - 1}, now)["proposal"]["to"] == 330
+assert he.decide(snap, "adaptive", {"last_change_at": now - he.SETTLE_S - 1}, now)["proposal"] is None  # not sustained
+sustained = {"last_change_at": now - he.SETTLE_S - 1, "binding_streak": he.BINDING_SAMPLES - 1}
+assert he.decide(snap, "adaptive", sustained, now)["proposal"]["to"] == 330
+
+# --- binding guard: a lower cap must actually bind (draw >= step + margin); sw_power_cap alone is not enough
+d = decide(load("gpu-busy-below-cap"), history={"binding_streak": 10})
+assert d["workload"] == "gpu-heavy" and d["proposal"] is None, d
+assert "would not bind" in d["abstentions"][0], d["abstentions"]  # guard 2 caught it, not the workload guard
+assert any("not taken as binding" in b for b in snap_of(load("gpu-busy-below-cap"))["workload"]["classification"]["basis"])
+# workload guard isolated: CPU-heavy work while the GPU draws enough that guard 2 alone would pass
+s_drawing = snap_of(load("cpu-heavy-gpu-drawing"))
+assert he.val(s_drawing["gpu"]["board_power_w"]) >= 330 + he.BINDING_MARGIN_W
+d = decide(load("cpu-heavy-gpu-drawing"), history={"binding_streak": 10})
+assert d["workload"] == "cpu-heavy" and d["proposal"] is None and "workload cpu-heavy" in d["abstentions"][0], d
+
+# --- CPU-limited (main-thread-bound) game: low total CPU, one saturated core, GPU 60-80%, transient sw_power_cap
+limited = load("gaming-cpu-limited")
+assert snap_of(limited)["workload"]["classification"]["value"] == "gaming-cpu-limited"
+assert he.val(snap_of(limited)["cpu"]["utilisation_pct"]) < 50  # total CPU alone would miss it
+d = decide(limited, history={"binding_streak": 10})
+assert d["proposal"] is None and "gaming-cpu-limited" in d["abstentions"][0], d
+trace_limited = load("trace-gaming-cpu-limited")["samples"]
+assert not any(is_reduction(x) for x in he.replay(trace_limited, "adaptive"))
+# without the per-core signal the engine cannot rule out a main-thread limit: low confidence, abstain
+no_cores = copy.deepcopy(limited)
+no_cores.pop("cpu_cores")
+s_nc = snap_of(no_cores)
+assert s_nc["workload"]["classification"]["confidence"] == "low"
+d = he.decide(s_nc, "adaptive", {"binding_streak": 10}, he.FixtureSource(no_cores).now())
+assert d["proposal"] is None and "confidence low" in d["abstentions"][0], d
 
 # --- ACCEPTANCE: bounded execution with unavailable providers
 release = threading.Event()
@@ -204,12 +240,83 @@ assert d["proposal"]["to"] == 360 and d["proposal"]["source"] == "stock"
 snap["knob"] = None
 assert he.decide(snap_of(gpu_raw), "stock", None, now)["proposal"] is None  # already at the default
 
-# --- static guard: no setter or hardware write path in the read-only tool
+# --- unreadable RPM is unknown, not stopped; missing PSI does not blank cpufreq
+odd = copy.deepcopy(load("idle"))
+odd["hwmon"]["nct6798"][0]["fan1_input"] = "garbage"
+f1 = {f["channel"]: f for f in snap_of(odd)["fans"]}["nct6798/fan1"]
+assert f1["spinning"] is None and f1["rpm"]["status"] == "unavailable"
+he.render_snapshot(snap_of(odd))
+nopsi = copy.deepcopy(load("idle"))
+nopsi["cpufreq"]["psi"] = None
+cpu = snap_of(nopsi)["cpu"]
+assert cpu["frequency_mhz"]["status"] == "ok" and cpu["pressure_some_avg10"]["status"] == "unavailable"
+
+# --- loopback probes bypass any environment proxy
+# (ProxyHandler({}) replaces the default environment-proxy handler and registers no proxy methods at all.)
+assert not any(isinstance(h, urllib.request.ProxyHandler) and h.proxies for h in he.LOOPBACK.handlers)
+with patch.dict("os.environ", {"http_proxy": "http://proxy.invalid:3128"}):
+    fresh = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    assert not any(isinstance(h, urllib.request.ProxyHandler) and h.proxies for h in fresh.handlers)
+    assert any(isinstance(h, urllib.request.ProxyHandler) and h.proxies for h in urllib.request.build_opener().handlers)
+
+# --- static guard, by AST: every filesystem write and every non-read-only command has an allowlisted home
+# (the read-only tool has none). A mutant that adds one anywhere else fails here.
+ALLOWED_WRITERS: set[str] = set()
+ALLOWED_ACTUATORS: set[str] = set()
+WRITE_CALLS = {"write_text", "write_bytes", "write", "mkdir", "unlink", "rename", "touch", "mkstemp", "chmod", "flock",
+               "symlink_to", "rmdir"}
+READ_ONLY_SYSTEMCTL = {"is-active"}
+
+
+def violations(text: str, writers: set[str], actuators: set[str]) -> list[str]:
+    tree = ast.parse(text)
+    parent: dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parent[child] = node
+
+    def home(node: ast.AST) -> str:
+        while node in parent:
+            node = parent[node]
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return node.name
+        return "<module>"
+
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            f = node.func
+            name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
+            is_write = name in WRITE_CALLS
+            is_write |= name == "replace" and len(node.args) == 1 and not node.keywords  # Path.replace, not str.replace
+            is_write |= name == "replace" and isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "os"
+            if name == "open":
+                modes = [a for a in node.args[1:2]] + [k.value for k in node.keywords if k.arg == "mode"]
+                is_write |= any(isinstance(m, ast.Constant) and set(str(m.value)) & set("wax+") for m in modes)
+            if is_write and home(node) not in writers:
+                found.append(f"write via {name} in {home(node)}")
+        if isinstance(node, (ast.List, ast.Tuple)) and node.elts and isinstance(node.elts[0], ast.Constant):
+            head = node.elts[0].value
+            consts = [e.value for e in node.elts if isinstance(e, ast.Constant)]
+            if head == "systemctl" and (len(consts) < 2 or consts[1] not in READ_ONLY_SYSTEMCTL) and home(node) not in actuators:
+                found.append(f"systemctl {consts[1:2]} in {home(node)}")
+            if head == "nvidia-smi":
+                for e in node.elts[1:]:
+                    text_e = e.value if isinstance(e, ast.Constant) else (
+                        e.left.value if isinstance(e, ast.BinOp) and isinstance(e.left, ast.Constant) else None)
+                    if not (isinstance(text_e, str) and (text_e in ("-i", "0") or text_e.startswith(("--query-gpu=", "--format=")))):
+                        found.append(f"nvidia-smi argument {ast.unparse(e)} in {home(node)}")
+        if isinstance(node, ast.Constant) and node.value in ("-pl", "--power-limit", "-lgc", "-ac", "-pm"):
+            found.append(f"setter flag {node.value} in {home(node)}")
+    return found
+
+
 source = (ROOT / "scripts/helix-environment.py").read_text()
-assert '"-pl"' not in source and "'-pl'" not in source and "--power-limit" not in source
-for needle in ('open("/sys', "write_text(", ".write("):
-    for line in source.splitlines():
-        if needle in line:
-            assert "tmp" in line or "STATE" in line or "path" in line.lower(), line
+assert violations(source, ALLOWED_WRITERS, ALLOWED_ACTUATORS) == [], violations(source, ALLOWED_WRITERS, ALLOWED_ACTUATORS)
+# the guard itself catches mutants
+for mutant in ('def decide(x):\n    open("/sys/x", "w")\n', 'def decide(x):\n    p.write_text("1")\n',
+               'def decide(x):\n    tmp.replace(path)\n', 'def f():\n    run(["systemctl", "start", "u"])\n',
+               'def f():\n    run(["nvidia-smi", "-i", "0", "-pl", "300"])\n'):
+    assert violations(mutant, ALLOWED_WRITERS, ALLOWED_ACTUATORS), mutant
 
 print("helix-environment: all offline tests passed")

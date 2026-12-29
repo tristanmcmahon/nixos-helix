@@ -28,7 +28,7 @@ def nvidia(**changes: object) -> str:
 
 def scenario(name: str, description: str, *, arbiter: str = "idle", cpu: float | None = None, tctl: float | None = None,
              fans: tuple[int, int] | None = None, nv: dict | None = None, cpu_age: float = 1.0, t: float = 0.0,
-             **overrides: object) -> dict:
+             busiest: float | None = None, **overrides: object) -> dict:
     raw = copy.deepcopy(BASE)
     raw["now"] = BASE["now"] + t
     raw["name"] = name
@@ -52,6 +52,10 @@ def scenario(name: str, description: str, *, arbiter: str = "idle", cpu: float |
         raw["hwmon"]["nct6798"][0]["fan2_input"] = str(fans[1])
     if nv is not None:
         raw["nvidia"] = nvidia(**nv)
+    if busiest is not None:
+        # 16 logical CPUs: one at the busiest value, the rest spread around the total.
+        base = cpu if cpu is not None else 10.0
+        raw["cpu_cores"] = [round(busiest, 1)] + [round(max(0.0, min(100.0, base + (i % 5) - 2)), 1) for i in range(15)]
     raw.update(overrides)
     if arbiter is None:
         raw["arbiter"] = None
@@ -69,20 +73,30 @@ def write(name: str, data: dict) -> None:
 def main() -> None:
     write("idle", scenario("idle", "The live idle capture unchanged (real, redacted)."))
     write("gpu-bound-play", scenario("gpu-bound-play", "Wrapped game; GPU at its 360 W cap, software power cap active.",
-                                     arbiter="gaming", cpu=32, tctl=74, fans=(1350, 1290), nv=GAME))
+                                     arbiter="gaming", cpu=32, tctl=74, fans=(1350, 1290), nv=GAME, busiest=70))
     write("cpu-heavy-build", scenario("cpu-heavy-build", "Large compile; all cores busy, GPU idle.",
-                                      cpu=96, tctl=88, fans=(1420, 1330), nv=BUILD))
+                                      cpu=96, tctl=88, fans=(1420, 1330), nv=BUILD, busiest=100))
     write("mixed-load", scenario("mixed-load", "Compile plus a GPU-heavy load at the cap.",
-                                 cpu=78, tctl=86, fans=(1420, 1330),
+                                 cpu=78, tctl=86, fans=(1420, 1330), busiest=95,
                                  nv=dict(GAME, draw="348.00", util="88", reasons="0x0000000000000004")))
     write("missing-meter", scenario("missing-meter", "GPU busy but board power not reported; no wall meter.",
-                                    arbiter="gaming", cpu=30, tctl=72, nv=dict(GAME, draw="[N/A]")))
+                                    arbiter="gaming", cpu=30, tctl=72, nv=dict(GAME, draw="[N/A]"), busiest=65))
     write("stale-sensors", scenario("stale-sensors", "GPU sample and Netdata CPU sample both two minutes old.",
-                                    arbiter="gaming", cpu=30, tctl=72, nv=GAME, cpu_age=120,
+                                    arbiter="gaming", cpu=30, tctl=72, nv=GAME, cpu_age=120, busiest=65,
                                     ages={"nvidia": 120.0, "hwmon": 120.0}))
     write("coolercontrol-disconnected", scenario(
         "coolercontrol-disconnected", "coolercontrold stopped; board fans left in manual duty.",
         cpu=20, tctl=70, coolercontrol={"unit": "inactive", "error": "[Errno 111] Connection refused"}))
+    write("gaming-cpu-limited", scenario(
+        "gaming-cpu-limited", "Main-thread-bound game: one core saturated, total CPU low, GPU 72% well below its cap,"
+        " with a transient sw_power_cap event.", arbiter="gaming", cpu=22, busiest=98, tctl=73, fans=(1300, 1240),
+        nv=dict(GAME, draw="215.00", util="72", reasons="0x0000000000000004")))
+    write("gpu-busy-below-cap", scenario(
+        "gpu-busy-below-cap", "GPU 75% busy at 200 W, well below its cap, CPU light; sw_power_cap event reported.",
+        cpu=15, busiest=40, tctl=66, nv=dict(GAME, draw="200.00", util="75", reasons="0x0000000000000004")))
+    write("cpu-heavy-gpu-drawing", scenario(
+        "cpu-heavy-gpu-drawing", "CPU-heavy work while the GPU draws near its cap at low utilisation (guard isolation).",
+        cpu=96, busiest=100, tctl=88, nv=dict(GAME, draw="345.00", util="30")))
     write("provider-hang", scenario("provider-hang", "nvidia-smi and CoolerControl never answer.",
                                     nvidia={"_hang": 30}, coolercontrol={"_hang": 30}))
     write("missing-everything", scenario("missing-everything", "No arbiter, no GPU, no Netdata, no hwmon, no report.",
@@ -96,11 +110,19 @@ def main() -> None:
         util = "41" if i == 7 else "2"
         draw = "96.0" if i == 7 else f"{28 + (i % 4) * 3:.1f}"
         build.append(scenario(f"trace-cpu-build-{i:02d}", "CPU-bound build trace", cpu=99 - (i % 5) - (20 if i == 12 else 0),
-                              tctl=86 + (i % 3), fans=(1400, 1320), t=30 * i, nv=dict(BUILD, util=util, draw=draw)))
+                              tctl=86 + (i % 3), fans=(1400, 1320), t=30 * i, busiest=100,
+                              nv=dict(BUILD, util=util, draw=draw)))
     write("trace-cpu-build", {"name": "trace-cpu-build", "synthetic": True, "samples": build})
     play = [scenario(f"trace-gpu-play-{i:02d}", "GPU-bound play trace", arbiter="gaming", cpu=30, tctl=74,
-                     fans=(1350, 1290), t=30 * i, nv=GAME) for i in range(24)]
+                     fans=(1350, 1290), t=30 * i, nv=GAME, busiest=70) for i in range(24)]
     write("trace-gpu-play", {"name": "trace-gpu-play", "synthetic": True, "samples": play})
+    # A CPU-limited game over time: the sw_power_cap event and GPU load come and go, draw stays well below the cap.
+    limited = [scenario(f"trace-gaming-cpu-limited-{i:02d}", "CPU-limited game trace", arbiter="gaming", cpu=20 + i % 4,
+                        busiest=95 + i % 5, tctl=73, t=30 * i,
+                        nv=dict(GAME, draw=f"{200 + (i % 4) * 12:.2f}", util=str(65 + (i % 4) * 5),
+                                reasons="0x0000000000000004" if i % 3 == 0 else "0x0000000000000000"))
+               for i in range(12)]
+    write("trace-gaming-cpu-limited", {"name": "trace-gaming-cpu-limited", "synthetic": True, "samples": limited})
 
 
 if __name__ == "__main__":
