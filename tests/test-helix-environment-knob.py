@@ -366,6 +366,13 @@ if definitions:
             '"helix-gpu-power-limit: $want W is outside ${toString cfg.minWatts}-${toString cfg.maxWatts} W" >&2 exit 2 '
             'fi ${nvidiaSmi} -i 0 -pl "$want"') in flat, \
         "the unit's script must itself refuse watts outside minWatts..maxWatts, right before nvidia-smi -pl"
+    # ...and the unit runs only that script: one -pl call in the whole definition, no other Exec* hook.
+    assert len(re.findall(r"\s-pl\b", svc)) == 1, "exactly one nvidia-smi -pl call"
+    sc = re.search(r"serviceConfig = \{(.*?)\};", flat)
+    assert sc and 'ExecStart = "${setLimit}/bin/helix-gpu-power-limit-set %i";' in sc.group(1), \
+        "ExecStart must be the range-checking script"
+    assert not re.search(r"\bExec(StartPre|StartPost|Stop|StopPost|Reload|Condition)\b", sc.group(1)), \
+        "no other Exec* commands"
     # Polkit: exactly one rule names the unit, and it is exactly the reviewed rule (whitespace-insensitive), so a
     # broader grant (another verb, YES outside the checks, no user or action check, unanchored match) fails.
     # Any intentional change to the rule must be re-reviewed and updated here.
