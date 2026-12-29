@@ -339,13 +339,31 @@ for f in ROOT.rglob("*"):
         definitions.append((rel, text))
 if definitions:
     unit_text = "\n".join(t for _, t in definitions)
-    assert not re.search(r"RemainAfterExit\s*=\s*(true|\"?yes\"?)", unit_text), \
+    # Service checks: only the file(s) that define the template unit itself.
+    svc = "\n".join(t for _, t in definitions if re.search(r"systemd\.services\.\"helix-gpu-power-limit@\"", t))
+    assert svc, "the template unit systemd.services.\"helix-gpu-power-limit@\" must be defined somewhere"
+    assert not re.search(r"RemainAfterExit\s*=\s*(true|\"?yes\"?)", svc), \
         "RemainAfterExit=yes makes `systemctl start` a no-op on a still-active instance"
-    assert re.search(r"%[iI]", unit_text), "the unit must take its watts from the instance name (%i)"
-    assert re.search(r"(minWatts|maxWatts|\[0-9\]\{3\}|default)", unit_text), "instance format must be bounded NNN|default"
-    assert re.search(r"lookup\(\s*\"verb\"\s*\)\s*==\s*\"start\"", unit_text), "polkit must allow the start verb only"
-    assert not re.search(r"\"(restart|stop|reload|try-restart|reload-or-restart)\"", unit_text) or \
-        re.search(r"verb\"\s*\)\s*!==?\s*\"start\"", unit_text), "polkit scope must not grant other verbs"
+    assert re.search(r"Type\s*=\s*\"oneshot\"", svc), "the unit must be a oneshot"
+    assert re.search(r"ExecStart\s*=\s*\"[^\"\n]*%[iI]", svc), "ExecStart must take its watts from the instance name (%i)"
+    assert re.search(r"(?:nvidia-smi|nvidiaSmi)\S*\s+-i\s+0\s+-pl\b", svc), "the unit must set the limit on device 0 only"
+    # Polkit checks: only the addRule block(s) that name the unit, not tests or docs that mention it.
+    rules = [m.group(0) for m in re.finditer(r"polkit\.addRule\(.*?\n\s*\}\);", unit_text, re.S)
+             if "helix-gpu-power-limit@" in m.group(0)]
+    assert rules, "a polkit rule must grant the owner the start verb on the unit"
+    for rule in rules:
+        assert re.search(r"helix-gpu-power-limit@\(default\|\[0-9\]\{3\}\)\\\.service\$", rule), \
+            "polkit must match only helix-gpu-power-limit@(default|NNN).service, anchored"
+        # the verb may be compared inline (`action.lookup("verb") == "start"`) or through a variable
+        # (`var verb = action.lookup("verb"); ... verb == "start"`, as nixos-helix #282 does)
+        verb_var = re.search(r"(?:var|let|const)\s+(\w+)\s*=\s*action\.lookup\(\s*\"verb\"\s*\)", rule)
+        assert re.search(r"lookup\(\s*\"verb\"\s*\)\s*===?\s*\"start\"", rule) or (
+            verb_var and re.search(r"\b" + re.escape(verb_var.group(1)) + r"\s*===?\s*\"start\"", rule)), \
+            "polkit must allow the start verb"
+        assert not re.search(r"\"(restart|stop|reload|try-restart|reload-or-restart)\"", rule), \
+            "polkit scope must not grant other verbs"
+    assert (he.ACTUATION_CONTRACT["type"], he.ACTUATION_CONTRACT["remain_after_exit"],
+            he.ACTUATION_CONTRACT["verb"]) == ("oneshot", False, "start")
     print("helix-environment knob: actuation unit found in", ", ".join(r for r, _ in definitions), "- contract checked")
 else:
     assert he.ACTUATION_CONTRACT == {"status": "assumed", "type": "oneshot", "remain_after_exit": False, "verb": "start"}
