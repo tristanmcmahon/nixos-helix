@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
 """Offline tests for the helix-environment knob actuation adapter (hamLife #831, increment 1).
 
-Never touches Helix: every input is a fixture under tests/fixtures/helix-environment, and the
-actuation adapter runs against a fake command runner. No subprocess, network or sysfs access.
+Never touches Helix: every input is a fixture under tests/fixtures/helix-environment, and the actuation
+adapter runs against a fake GPU and fake systemctl. No real subprocess, network, sysfs or polkit access.
 """
 from __future__ import annotations
 
 import copy
 import importlib.util
+import io
 import json
 import pathlib
+import re
+import subprocess
 import sys
 import tempfile
+import threading
+import time
+from contextlib import redirect_stdout
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/helix-environment"
@@ -19,6 +26,8 @@ spec = importlib.util.spec_from_file_location("helix_environment", ROOT / "scrip
 he = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = he
 spec.loader.exec_module(he)
+
+UUID = "GPU-00000000-test-fixture-0000"  # a fake; real UUIDs never appear in state, samples or fixtures
 
 
 def load(name: str) -> dict:
@@ -29,84 +38,244 @@ def snap_of(raw: dict, deadline: float = 2.0) -> dict:
     return he.build_snapshot(he.FixtureSource(raw), deadline)
 
 
-gpu_raw = load("gpu-bound-play")
-
-# --- knob adapter: dry run executes nothing; --apply targets exactly the reviewed unit and verifies
 def never(args):
-    raise AssertionError(f"dry run executed {args}")
+    raise AssertionError(f"executed {args}")
 
-with tempfile.TemporaryDirectory() as tmp:
-    state = pathlib.Path(tmp) / "knob.json"
-    log = pathlib.Path(tmp) / "journal.jsonl"
-    snap = snap_of(gpu_raw)
-    r = he.knob_set(snap, "quiet", None, False, None, runner=never, state_path=state, journal_path=log)
-    assert r["command"] == ["systemctl", "start", "helix-gpu-power-limit@300.service"] and not r["applied"]
-    assert not state.exists() and not log.exists()
 
-    calls: list[list[str]] = []
-    limit = {"w": 360.0}
+class FakeGPU:
+    """nvidia-smi readback and systemctl start for one card. Records every call."""
 
-    def fake(args):
-        calls.append(args)
+    def __init__(self, limit=360.0, uuid=UUID, count=1, takes_effect=True, start_error=None, readback_error=False,
+                 start_delay=0.0):
+        self.limit, self.uuid, self.count = limit, uuid, count
+        self.takes_effect, self.start_error, self.readback_error = takes_effect, start_error, readback_error
+        self.start_delay = start_delay
+        self.started = False
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args):
+        self.calls.append(list(args))
         assert "-pl" not in args, "the adapter must never set limits itself"
-        if args[0] == "nvidia-smi":
-            assert args[1] == "--query-gpu=power.limit,enforced.power.limit"
-            return f"{limit['w']:.2f}, {limit['w']:.2f}"
-        if args[:2] == ["systemctl", "start"]:
-            inst = args[2].split("@")[1].split(".")[0]
-            limit["w"] = 360.0 if inst == "default" else float(inst)
+        if args == he.DEVICE_QUERY:
+            if self.readback_error and self.started:
+                raise RuntimeError("nvidia-smi: driver not responding")
+            return f"{self.limit:.2f}, {self.limit:.2f}, {self.uuid}, {self.count}"
+        if args[:3] == ["systemctl", "start", "--no-ask-password"]:
+            time.sleep(self.start_delay)
+            self.started = True
+            inst = args[3].split("@")[1].split(".")[0]
+            if self.takes_effect:
+                self.limit = 360.0 if inst == "default" else float(inst)
+            if self.start_error:
+                raise self.start_error
             return ""
         raise AssertionError(args)
 
-    r = he.knob_set(snap, "quiet", None, True, 3600, runner=fake, state_path=state, journal_path=log, now=1000.0)
-    assert r["applied"] and r["verified"] and r["readback_w"] == [300.0, 300.0], r
-    assert ["systemctl", "start", "helix-gpu-power-limit@300.service"] in calls
+    def starts(self):
+        return [c for c in self.calls if c[:2] == ["systemctl", "start"]]
+
+
+gpu_raw = load("gpu-bound-play")
+snap = snap_of(gpu_raw)
+
+
+def paths(tmp: str):
+    base = pathlib.Path(tmp)
+    return base / "knob.json", base / "journal.jsonl"
+
+
+def outcomes(log: pathlib.Path) -> list[str]:
+    return [json.loads(line)["outcome"] for line in log.read_text().splitlines()]
+
+
+# --- dry run executes nothing and writes nothing; the command is exactly the reviewed unit
+with tempfile.TemporaryDirectory() as tmp:
+    state, log = paths(tmp)
+    r = he.knob_set(snap, "quiet", None, False, None, runner=never, state_path=state, journal_path=log)
+    assert r["command"] == ["systemctl", "start", "--no-ask-password", "helix-gpu-power-limit@300.service"], r
+    assert not r["applied"] and not any(pathlib.Path(tmp).iterdir())
+
+# --- apply, manual, restore, stock: prior state persisted, readback verified, journal pending -> outcome
+with tempfile.TemporaryDirectory() as tmp:
+    state, log = paths(tmp)
+    gpu = FakeGPU()
+    r = he.knob_set(snap, "quiet", None, True, 3600, runner=gpu, state_path=state, journal_path=log, now=1000.0)
+    assert r["applied"] and r["verified"] and r["outcome"] == "verified" and r["readback_w"] == [300.0, 300.0], r
+    assert gpu.starts() == [["systemctl", "start", "--no-ask-password", "helix-gpu-power-limit@300.service"]]
     k = he.load_knob(state)
-    assert k["previous_w"] == 360.0 and k["mode"] == "quiet" and k["override_until"] == 4600.0
-    r = he.knob_set(snap, "manual", 275, True, None, runner=fake, state_path=state, journal_path=log)
-    assert r["verified"] and he.load_knob(state)["previous_w"] == 360.0  # prior owner state kept, not overwritten
-    r = he.knob_set(snap, "restore", None, True, None, runner=fake, state_path=state, journal_path=log)
-    assert calls[-2] == ["systemctl", "start", "helix-gpu-power-limit@360.service"] and r["verified"]
+    assert k["previous_w"] == 360.0 and k["mode"] == "quiet" and k["override_until"] == 4600.0 and "pending" not in k
+    assert k["device_id"] == he.device_id(UUID) and UUID not in state.read_text() and UUID not in log.read_text()
+    assert outcomes(log) == ["pending", "verified"]
+    r = he.knob_set(snap, "manual", 275, True, None, runner=gpu, state_path=state, journal_path=log)
+    assert r["verified"] and he.load_knob(state)["previous_w"] == 360.0  # prior owner state kept
+    r = he.knob_set(snap, "restore", None, True, None, runner=gpu, state_path=state, journal_path=log)
+    assert gpu.starts()[-1][-1] == "helix-gpu-power-limit@360.service" and r["verified"]
     assert he.load_knob(state)["previous_w"] is None
-    r = he.knob_set(snap, "stock", None, True, None, runner=fake, state_path=state, journal_path=log)
-    assert ["systemctl", "start", "helix-gpu-power-limit@default.service"] in calls and r["verified"]
-    assert len(log.read_text().splitlines()) == 4
+    r = he.knob_set(snap, "stock", None, True, None, runner=gpu, state_path=state, journal_path=log)
+    assert gpu.starts()[-1][-1] == "helix-gpu-power-limit@default.service" and r["verified"]
+    assert len(outcomes(log)) == 8
 
-    # readback mismatch is recorded, never reported as success
-    def ignoring(args):
-        return "360.00, 360.00" if args[0] == "nvidia-smi" else ""
-    r = he.knob_set(snap, "quiet", None, True, None, runner=ignoring, state_path=state, journal_path=log)
-    assert r["applied"] and not r["verified"]
-    assert json.loads(log.read_text().splitlines()[-1])["outcome"] == "readback mismatch"
+# --- readback mismatch is recorded, never reported as success
+with tempfile.TemporaryDirectory() as tmp:
+    state, log = paths(tmp)
+    r = he.knob_set(snap, "quiet", None, True, None, runner=FakeGPU(takes_effect=False), state_path=state, journal_path=log)
+    assert r["applied"] and not r["verified"] and r["outcome"] == "readback mismatch"
+    assert outcomes(log)[-1] == "readback mismatch"
 
-    # refusals
-    for mode, watts in (("adaptive", None), ("target-fps", None), ("manual", None), ("manual", 345)):
-        assert "refused" in he.knob_set(snap, mode, watts, True, None, runner=never, state_path=state)["plan"], mode
-    empty = pathlib.Path(tmp) / "empty.json"
-    assert "refused" in he.knob_set(snap, "restore", None, True, None, runner=never, state_path=empty)["plan"]
-    no_gpu = snap_of(load("missing-everything"))
-    assert "refused" in he.knob_set(no_gpu, "quiet", None, True, None, runner=never, state_path=state)["plan"]
+# --- readback failure after start: unverified, no crash, prior state and pending intent survive
+with tempfile.TemporaryDirectory() as tmp:
+    state, log = paths(tmp)
+    r = he.knob_set(snap, "quiet", None, True, None, runner=FakeGPU(readback_error=True), state_path=state, journal_path=log)
+    assert r["applied"] and not r["verified"] and r["outcome"].startswith("unverified"), r
+    k = he.load_knob(state)
+    assert k["previous_w"] == 360.0 and k["pending"]["target_w"] == 300 and k["applied_w"] is None
+    # the next command reconciles: the card is at 300, so the knob is in effect and Restore works
+    gpu = FakeGPU(limit=300.0)
+    r = he.knob_set(snap, "restore", None, True, None, runner=gpu, state_path=state, journal_path=log)
+    assert r["verified"] and gpu.starts()[-1][-1] == "helix-gpu-power-limit@360.service", r
 
-    # a different card is refused; recorded state is never reapplied to another device
+# --- systemctl timeout: outcome unknown, state persisted BEFORE the start, Restore still possible
+with tempfile.TemporaryDirectory() as tmp:
+    state, log = paths(tmp)
+    timeout = subprocess.TimeoutExpired(["systemctl"], he.SYSTEMCTL_TIMEOUT_S)
+    gpu = FakeGPU(start_error=timeout)  # the change happened, but systemctl never answered
+    r = he.knob_set(snap, "quiet", None, True, None, runner=gpu, state_path=state, journal_path=log)
+    assert r["outcome"] == "unknown" and "knob status" in r["error"] and not r["applied"], r
+    k = he.load_knob(state)
+    assert k["previous_w"] == 360.0 and k["pending"]["target_w"] == 300
+    assert outcomes(log) == ["pending", "unknown: systemctl timed out; run `helix-environment knob status`"]
+    assert "OUTCOME UNKNOWN" in he.render_knob(snap, k, he.decide(snap, "quiet", None, 0))
+    r = he.knob_set(snap, "restore", None, True, None, runner=FakeGPU(limit=300.0), state_path=state, journal_path=log)
+    assert r["verified"] and r["readback_w"] == [360.0, 360.0], r
+    # a timed-out start that did NOT take effect: the pending marker is dropped and nothing needs restoring
+    state.unlink()
+    he.knob_set(snap, "quiet", None, True, None, runner=FakeGPU(start_error=timeout, takes_effect=False),
+                state_path=state, journal_path=log)
+    r = he.knob_set(snap, "restore", None, True, None, runner=FakeGPU(), state_path=state, journal_path=log)
+    assert "not in effect" in r["plan"]["refused"], r  # the card is still at its previous 360 W
+    assert "pending" not in he.load_knob(state)
+
+# --- systemctl refusal (e.g. polkit): failed, pending cleared, previous kept
+with tempfile.TemporaryDirectory() as tmp:
+    state, log = paths(tmp)
+    gpu = FakeGPU(start_error=RuntimeError("systemctl exited 1: Access denied"), takes_effect=False)
+    r = he.knob_set(snap, "quiet", None, True, None, runner=gpu, state_path=state, journal_path=log)
+    assert r["outcome"] == "failed" and not r["applied"]
+    k = he.load_knob(state)
+    assert "pending" not in k and k["previous_w"] == 360.0 and outcomes(log)[-1].startswith("failed")
+
+# --- the pre-start read fails: refused, nothing written, nothing started
+with tempfile.TemporaryDirectory() as tmp:
+    state, log = paths(tmp)
+
+    def broken(args):
+        raise RuntimeError("nvidia-smi missing")
+    r = he.knob_set(snap, "quiet", None, True, None, runner=broken, state_path=state, journal_path=log)
+    assert "nothing was changed" in r["plan"]["refused"] and not state.exists() and not log.exists()
+
+# --- re-capture: the knob's change is gone (reboot or external setter), so the current limit is the new previous
+with tempfile.TemporaryDirectory() as tmp:
+    state, log = paths(tmp)
+    he.save_knob({"schema": he.KNOB_SCHEMA, "mode": "quiet", "requested_w": 300, "applied_w": 300.0,
+                  "previous_w": 360.0, "device_id": he.device_id(UUID)}, state)
+    r = he.knob_set(snap, "restore", None, True, None, runner=FakeGPU(limit=330.0), state_path=state, journal_path=log)
+    assert "not in effect" in r["plan"]["refused"], r  # Restore never moves away from the owner's current state
+    gpu = FakeGPU(limit=330.0)
+    r = he.knob_set(snap, "manual", 275, True, None, runner=gpu, state_path=state, journal_path=log)
+    assert r["verified"] and he.load_knob(state)["previous_w"] == 330.0
+    r = he.knob_set(snap, "restore", None, True, None, runner=gpu, state_path=state, journal_path=log)
+    assert gpu.starts()[-1][-1] == "helix-gpu-power-limit@330.service" and r["verified"]
+
+# --- device binding: exactly one GPU, the same GPU, and no unbound records
+with tempfile.TemporaryDirectory() as tmp:
+    state, log = paths(tmp)
+    r = he.knob_set(snap, "quiet", None, True, None, runner=FakeGPU(count=2), state_path=state, journal_path=log)
+    assert "exactly one NVIDIA GPU" in r["plan"]["refused"]
+    he.save_knob({"schema": he.KNOB_SCHEMA, "applied_w": 300.0, "previous_w": 360.0,
+                  "device_id": he.device_id("GPU-another-card")}, state)
+    gpu = FakeGPU(limit=300.0)
+    r = he.knob_set(snap, "restore", None, True, None, runner=gpu, state_path=state, journal_path=log)
+    assert "different GPU" in r["plan"]["refused"] and not gpu.starts()
+    he.save_knob({"schema": he.KNOB_SCHEMA, "applied_w": 300.0, "previous_w": 360.0, "device": "NVIDIA GeForce RTX 5080"}, state)
+    r = he.knob_set(snap, "restore", None, True, None, runner=gpu, state_path=state, journal_path=log)
+    assert "no device binding" in r["plan"]["refused"] and not gpu.starts()
+    assert he.knob_forget(state)["forgotten"] and he.load_knob(state) == {"schema": he.KNOB_SCHEMA}
     other = copy.deepcopy(snap)
     other["gpu"]["name"] = "NVIDIA GeForce RTX 4090"
     assert "not the designated" in he.knob_set(other, "quiet", None, True, None, runner=never, state_path=state)["plan"]["refused"]
-    he.save_knob({"schema": he.KNOB_SCHEMA, "previous_w": 345.0, "device": "Some Other GPU"}, state)
-    assert "never reapplied" in he.knob_set(snap, "restore", None, True, None, runner=never, state_path=state)["plan"]["refused"]
-    he.save_knob({"schema": he.KNOB_SCHEMA, "previous_w": 400.0, "device": he.DESIGNATED_GPU}, state)
+    he.save_knob({"schema": he.KNOB_SCHEMA, "previous_w": 400.0, "device_id": he.device_id(UUID)}, state)
     plan = he.plan_knob(snap, "restore", None, he.load_knob(state))
     assert plan["instance"] == "default" and plan["target_w"] == 360.0, plan
 
-    # a knob record that no longer matches the card (e.g. after reboot) is shown as not in effect
-    he.save_knob({"schema": he.KNOB_SCHEMA, "mode": "quiet", "applied_w": 300.0, "requested_w": 300, "previous_w": 360.0}, state)
-    raw = copy.deepcopy(gpu_raw)
-    raw["knob"] = he.load_knob(state)
-    s2 = snap_of(raw)
-    assert s2["knob"]["in_effect"] is False and s2["control_owner"]["gpu_power_limit"] == "driver default (stock)"
-    view = he.render_knob(s2, raw["knob"], he.decide(s2, "quiet", None, he.FixtureSource(raw).now()))
-    assert "NOT IN EFFECT" in view, view
+# --- concurrent writers: the flock serialises them; a held lock refuses rather than racing
+with tempfile.TemporaryDirectory() as tmp:
+    state, log = paths(tmp)
+    with he.knob_lock(state.with_name("knob.lock")):
+        r = he.knob_set(snap, "quiet", None, True, None, runner=never, state_path=state, journal_path=log, lock_wait=0.2)
+    assert r["outcome"] == "busy" and not state.exists(), r
+    gpu = FakeGPU(start_delay=0.1)
+    results = []
+    threads = [threading.Thread(target=lambda m=m: results.append(
+        he.knob_set(snap, m, 275 if m == "manual" else None, True, None, runner=gpu, state_path=state, journal_path=log)))
+        for m in ("quiet", "manual")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(results) == 2 and all(x.get("verified") for x in results), results
+    assert len(outcomes(log)) == 4 and he.load_knob(state)["previous_w"] == 360.0  # journal and state intact
+    assert not [p for p in pathlib.Path(tmp).iterdir() if p.name.startswith(".")]  # no stray temp files
 
-    # release ends the override in shared state only
+# --- refusals and --expires validation
+with tempfile.TemporaryDirectory() as tmp:
+    state, log = paths(tmp)
+    for mode, watts in (("adaptive", None), ("target-fps", None), ("manual", None), ("manual", 345), ("restore", None)):
+        assert "refused" in he.knob_set(snap, mode, watts, True, None, runner=never, state_path=state)["plan"], mode
+    for bad in (0, -60, float("inf"), float("nan")):
+        assert "--expires" in he.knob_set(snap, "quiet", None, True, bad, runner=never, state_path=state)["plan"]["refused"]
+    no_gpu = snap_of(load("missing-everything"))
+    assert "refused" in he.knob_set(no_gpu, "quiet", None, True, None, runner=never, state_path=state)["plan"]
+    he.save_knob({"schema": he.KNOB_SCHEMA, "mode": "quiet"}, state)
     assert he.knob_release(state)["released"] and he.load_knob(state)["mode"] == "released"
+
+# --- a stale knob record shows as not in effect
+raw = copy.deepcopy(gpu_raw)
+raw["knob"] = {"schema": he.KNOB_SCHEMA, "mode": "quiet", "applied_w": 300.0, "requested_w": 300, "previous_w": 360.0}
+s2 = snap_of(raw)
+assert s2["knob"]["in_effect"] is False and s2["control_owner"]["gpu_power_limit"] == "driver default (stock)"
+assert "NOT IN EFFECT" in he.render_knob(s2, raw["knob"], he.decide(s2, "quiet", None, 0))
+
+# --- main() wiring: no implicit apply; exit codes; never touches the real system
+with tempfile.TemporaryDirectory() as tmp:
+    state, _ = paths(tmp)
+
+    def run(argv, runner):
+        out = io.StringIO()
+        with patch.object(he, "KNOB_STATE", state), patch.object(he, "_default_runner", runner), \
+                patch.object(he, "_live_source", lambda: he.FixtureSource(gpu_raw)), redirect_stdout(out):
+            return he.main(argv), out.getvalue()
+
+    code, out = run(["knob", "set", "quiet"], never)
+    assert code == 0 and '"applied": false' in out and not state.exists(), out
+    assert run(["knob", "set", "adaptive", "--apply"], never)[0] == 1
+    assert run(["knob", "set", "quiet", "--apply", "--expires", "0"], never)[0] == 1
+    assert run(["knob", "set", "quiet", "--apply"], FakeGPU(takes_effect=False))[0] == 3  # applied, not verified
+    state.unlink()
+    assert run(["knob", "set", "quiet", "--apply"], FakeGPU())[0] == 0
+    assert run(["knob", "status", "--json"], never)[0] == 0
+
+# --- assumed unit contract: RemainAfterExit must be no, or `start` on a still-active instance is a no-op
+unit = ROOT / "services/gpu-power-limit.nix"
+if unit.exists():
+    text = unit.read_text()
+    assert not re.search(r"RemainAfterExit\s*=\s*(true|\"?yes\"?)", text), "start would be a no-op on an active instance"
+else:
+    assert he.ACTUATION_CONTRACT == {"status": "assumed", "type": "oneshot", "remain_after_exit": False, "verb": "start"}
+    print("helix-environment knob: actuation unit not in tree; contract is ASSUMED (RemainAfterExit=no)")
+
+# --- the KDE prototype can never apply, and does not poll a full snapshot every 5 s while collapsed
+qml = (ROOT / "plasmoids/org.alienrobot.helixknob/contents/ui/main.qml").read_text()
+assert "--apply" not in qml
+assert re.search(r"interval:\s*root\.expanded\s*\?\s*5000\s*:\s*60000", qml), "poll fast only while expanded"
 
 print("helix-environment knob: all offline tests passed")
