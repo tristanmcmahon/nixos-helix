@@ -4,9 +4,10 @@ Helix CI is planned to run routine CI for two of the owner's private
 repositories in disposable Cloud Hypervisor microVMs on Helix, side by side
 with hosted Actions. Every
 VM has no network device, a read-only Nix-built root and a RAM-backed work
-area. This page covers **increment 1**, the guest image and the recipe
-registry (**build only**), **increment 2**, the jailed one-shot launcher
-(`services/helix-ci.nix`), and **increment 3**, the host platform
+area. This page covers **increment 0**, host hardening, which is part of the
+system configuration; **increment 1**, the guest image and the recipe
+registry (**build only**); **increment 2**, the jailed one-shot launcher
+(`services/helix-ci.nix`); and **increment 3**, the host platform
 (`services/helix-ci-platform.nix`). Both units are imported but **disabled by
 default** (`helix.ci.enable` and `helix.ci.platform.enable`): nothing is
 installed or booted until the owner enables them, and every increment 2 run
@@ -15,10 +16,79 @@ is an explicit owner command. Nothing talks to GitHub yet.
 The design and the independent security review are kept outside this
 repository. Increment 1 folds in the review findings listed below.
 
+## Host hardening (increment 0)
+
+`system/virtualisation.nix` narrows the host's virtualisation surface before
+any CI guest exists (owner decision D2; review findings B1 and M2):
+
+- **`kvm_amd nested=0`.** With nested SVM on, a guest that reaches its own
+  ring 0 can set `EFER.SVME` and run `VMRUN`, which the host kernel then
+  emulates; that code has had guest-to-host escapes. Nothing on Helix uses
+  nested virtualisation. The option is read when `kvm_amd` loads, so it takes
+  effect after a reboot.
+- **`/dev/kvm`, `/dev/vhost-net` and `/dev/vhost-vsock` are 0660 `root:kvm`.**
+  The NixOS systemd build makes them 0666, so every local uid could create VMs
+  and vhost workers. A `99-local.rules` rule overrides the mode.
+- **The node modes are set in both places that set them.**
+  - A `99-local.rules` udev rule sorts after systemd's default rule, and the
+    later `MODE=` wins.
+  - systemd's tmpfiles `static-nodes-permissions.conf` sets 0666 with `z`
+    lines. `z` is an adjust item: every file's lines run, in file order, so
+    an earlier 0660 line would simply be overwritten. The file is therefore
+    shadowed by name (`environment.etc."tmpfiles.d/static-nodes-permissions.conf"`).
+    The replacement is upstream's text with only the three lines changed,
+    and the build fails if upstream stops carrying them as expected.
+- **Ordinary virtualisation is kept.** An audit before the change found no
+  process, unit, package or project using the devices.
+  - The owner joins `kvm`, for local VMs. This does not restrict code that
+    runs as the owner.
+  - Nix builds with the daemon's `kvm` system feature (nixos-test VM tests)
+    run in a user namespace that drops supplementary groups (`setgroups` is
+    `deny`). A probe build on Helix showed this. Group membership therefore
+    cannot reach them, and QEMU would silently fall back to TCG. The sandbox
+    keeps the build user's primary group, `nixbld`, so `/dev/kvm` carries the
+    POSIX ACL entry `group:nixbld:rw`. udev sets it, and a tmpfiles `a+` line
+    restores it.
+  - Helix CI job units get `kvm` through `SupplementaryGroups=kvm`.
+  - Every other uid loses access.
+- `tests/invariants/virtualisation.nix` pins:
+  - the module option, and that `kvm_amd` stays out of the initrd;
+  - the three udev rules and the ACL, with no other local rule that could
+    loosen the nodes;
+  - the tmpfiles lines;
+  - that the owner is the only `kvm` member.
+- `tests/kvm-device-policy.nix` (`check.sh --full`) checks the generated
+  configuration, every package and every `environment.etc."tmpfiles.d/*"`
+  file included:
+  - it replays the udev rules;
+  - it runs the **real** `systemd-tmpfiles --root=<scratch> --create` over
+    every line that can touch the three nodes, with owners stripped and the
+    nodes starting at 0666.
+
+  It requires an effective 0660 `root:kvm` and the ACL. It runs in `--full`,
+  not the quick check, because it needs the built udev rules and every
+  tmpfiles package of the system (a large substitution on a fresh machine).
+
+After activation and a reboot, check:
+
+```bash
+./scripts/kvm-access-check.sh   # after a fresh login; no sudo
+```
+
+It checks that `nested` is 0, that the three nodes are `660 root:kvm`, and
+that the session holds `kvm`. It then builds `tests/kvm-access-probe.nix`: a
+sandboxed build that needs the `kvm` feature and must open `/dev/kvm`
+read-write, as a nixos-test VM does. The probe runs only once `/dev/kvm` is
+`660 root:kvm`; on a world-writable node it would pass for the wrong reason.
+
 ## Files
 
 | File | Purpose |
 |---|---|
+| `system/virtualisation.nix` | Host hardening: no nested SVM, KVM and vhost devices 0660 `root:kvm` (increment 0). |
+| `tests/invariants/virtualisation.nix` | Host hardening invariants. |
+| `tests/check-kvm-device-policy.py`, `tests/kvm-device-policy.nix` | Replay of the built udev and tmpfiles rules (`check.sh --full`). |
+| `scripts/kvm-access-check.sh`, `tests/kvm-access-probe.nix` | Post-deployment check, including a sandboxed kvm-feature build that must open `/dev/kvm`. |
 | `ci/guest.nix` | NixOS guest module: no networking, no logins, no setuid wrappers, user `ci`, the supervisor unit. |
 | `ci/image.nix` | Builds the guest. `nix-build ci/image.nix` gives `vmlinux`, `initrd`, `root.erofs`, `cmdline`, `recipes.json`, `ci-uid` and `audit.txt`. |
 | `ci/recipes.nix` | The recipe registry: `suite-a` and `unit-b`, each bound to a repository by numeric id. |
@@ -73,6 +143,18 @@ result is `action_required`. `timeoutSec` bounds the whole recipe;
 initial values, calibrated in Phase 5). A step can also execute a pinned
 file through `{runner}`, which is written from its pinned blob into a
 root-owned directory, never from the checkout; no recipe needs that now.
+
+Every step runs as uid `ci` with `HOME=/home/ci`, a bind of `/work/home`, so it
+stays under the work tmpfs's size cap. It is outside `/work` because a test
+whose own sandbox mounts its workspace at `/work` (hamLife's verify sandbox)
+would otherwise see `$HOME`'s parent. Before `lock_down`, the supervisor also
+links each executable on the recipe's `PATH` into `/usr/bin` as root: PATH
+order wins, the guest's own entries are kept, and only `/nix/store` targets are
+linked. Code that looks tools up in `/usr/bin` rather than on `PATH` finds the
+recipe's toolchain there, as on a hosted runner. Only `/usr/bin` is filled:
+`/run/current-system/sw/bin` holds the guest's minimal system packages and
+`/bin` only `sh`. Both came from
+activation check 4 (2026-12-23).
 
 - `suite-a` runs the image's trusted runner: a collection-only count,
   then a serial run with `CI=1` that reports runs and skips on its pipe. It
@@ -440,7 +522,7 @@ drop-ins, so it applies to whatever units they declare:
 | Drop-in | Applies to | Sets |
 |---|---|---|
 | `helix-ci-.service.d/zz-helix-ci-a-platform.conf` | every `helix-ci-*.service`, template instances included (systemd reads dash-prefix drop-in directories) | `Slice=helix-ci.slice`; `Conflicts=` and `Before=sleep.target`; `RequiresMountsFor=` and `ConditionPathIsMountPoint=/var/lib/helix-ci`; `ConditionPathExists=!/run/helix-resources/gaming`; ordered after recovery; `TimeoutStopSec=5` then SIGKILL |
-| `helix-ci-job@.service.d/zz-helix-ci-b-job.conf` (and `helix-ci-job-.service.d/`, for per-recipe templates) | every job instance | `ExecCondition=+helix-ci-platform admit --unit %n ...`; `Slice=helix-ci-job.slice` (the per-job memory ceiling); `MemorySwapMax=0` |
+| `helix-ci-job@.service.d/zz-helix-ci-b-job.conf` (and `helix-ci-job-.service.d/`, for per-recipe templates) | every job instance | `Requires=` and `After=helix-ci-admit@%p:%i.service` (admission, below); `Slice=helix-ci-job.slice` (the per-job memory ceiling); `MemorySwapMax=0` |
 
 The names start `zz-` so they sort after the launcher's own drop-ins, NixOS's
 `overrides.conf` included: systemd applies drop-ins in file-name order across
@@ -466,7 +548,7 @@ inhibitor. Recover cleanly after suspension."
 
 | Policy | Where it is enforced |
 |---|---|
-| One worker | `admit` refuses while another job instance runs, starts or stops. |
+| One worker | `admit` refuses while another job instance runs, starts or stops, or holds an admission (its `helix-ci-admit@` unit admitting or admitted). |
 | 4 cores, idle priority | `helix-ci.slice`: `AllowedCPUs=4-7,12-15` (four cores and their SMT siblings), `CPUQuota=400%`, `CPUWeight=idle`. The job unit adds its own idle scheduling. |
 | 4 GiB, external enforcement | Each job runs in `helix-ci-job.slice`, a child of `helix-ci.slice` with `MemoryMax=4608M` per worker (a 4 GiB guest plus VMM overhead) and `MemorySwapMax=0`. It is a ceiling, not a value: a unit cannot exceed its parent cgroup, and the platform sets no unit `MemoryMax`, so a stricter value from the launcher still applies (the smaller wins). `helix-ci.slice` is the outer ceiling for everything CI runs: `MemoryMax=7G`, `MemorySwapMax=0`, `TasksMax=512`, `ManagedOOMMemoryPressure=kill`. The per-unit ceilings sum to 6.375 GiB (job 4.5 GiB; planned host units broker 128M, dispatch 512M, fetch 1G, report 256M), leaving 0.625 GiB of slack. |
 | Unconditional gaming preemption | The arbiter stops `helix-ci.slice` (below), and no CI unit starts while the gaming inhibitor exists. |
@@ -475,15 +557,53 @@ inhibitor. Recover cleanly after suspension."
 
 ### Admission
 
-`helix-ci-platform admit` runs as root before every job start. Exit 1 skips the
-start without failing the unit. It admits only if all of these hold, and any
-state it cannot read refuses:
+`helix-ci-platform admit` runs as root before every job start, in its own unit,
+`helix-ci-admit@<job prefix>:<instance>.service`: a oneshot that every job unit
+`Requires=` and is ordered after. There is one per job unit, so two templates
+on one instance never share an admission. A refusal (exit 1) fails the admit unit, so the job's
+start fails on its dependency and the job unit never activates; the reason is
+in `journalctl -u 'helix-ci-admit@<job prefix>:<instance>'`, and the dispatcher
+reports it at once. Admitted, the unit stays active (`RemainAfterExit=`) and holds the
+instance's worker slot until the job no longer needs it (`StopWhenUnneeded=`).
+The admit unit is a `helix-ci-` unit, so the platform drop-in (slice, the
+scratch mount dependency, sleep) applies to it, but its own drop-in
+(`helix-ci-admit@.service.d/zz-helix-ci-c-admit.conf`) clears the platform's
+conditions: systemd counts a skipped `Requires=` dependency as started, so a
+condition miss on the admit unit would let the job through unadmitted.
+Admission checks gaming and storage itself and refuses. It is not a
+`helix-ci-job` unit, so the job drop-in does not apply. It runs as root with no capabilities, no network and no
+confinement chroot.
+
+Admission is deliberately **not** an `ExecCondition=` of the job unit. On
+systemd 262 even a `+` (full-privilege) `ExecCondition=` is spawned inside the
+unit's mount namespace and confinement chroot, which holds only the VMM's
+closure; the helper is not there, and systemd treats the spawn failure as a
+condition miss: the start is skipped with `Result=success`, and the job's
+`LogLevelMax=notice` hides the reason. That silently refused every job at
+activation on 2026-12-23. An invariant (`tests/invariants/helix-ci.nix`) now
+forbids `ExecCondition=` on any confined CI unit or job drop-in, and the
+dispatcher's M5 check verifies each job's `Requires=`/`After=` on its admit
+unit before every start.
+
+Pressure is waited out, not refused at once. The pressure thresholds (memory
+`full` avg10 under 1, CPU `some` avg10 under 40) are 10-second averages, and a
+job's VM leaves a spike behind it: on 2026-12-23 every job started straight
+after another was refused for memory pressure while the host was otherwise
+idle. Admission runs with `--settle-sec 40`: on a pressure refusal it re-runs
+the whole check every 2 s for up to 40 s (inside the admit unit's 75 s
+`TimeoutStartSec=`), logging "admission waiting" once; every other refusal
+(gaming, the arbiter, worker limit, storage, `MemAvailable`, nix-daemon above
+its `MemoryHigh`) is immediate, and one appearing during the wait ends it. The
+dispatcher keeps following a job whose admit unit is still activating, for at
+most 105 s.
+
+It admits only if all of these hold, and any state it cannot read refuses:
 
 - no gaming inhibitor, and `helix-resources admit` succeeds (arbiter active and
   idle, game lease free);
 - `hamcomp-compile.service` is not running. The reverse also holds: with the
   platform enabled, `hamcomp-compile` gains a second `ExecCondition`
-  (`compile-gate`) that defers it while a CI job runs;
+  (`compile-gate`) that defers it while a CI job runs or holds an admission;
 - `helix-cistore-recover.service` is active: recovery has run this boot. If
   the image was unavailable at boot, jobs stay refused until
   `systemctl start helix-cistore-recover` or the next boot;
@@ -628,3 +748,136 @@ Each needs the platform and the launcher enabled and activated.
 - **Storage absent.** With the image's SSD unavailable (or the image renamed),
   no CI unit starts and nothing appears under `/var/lib/helix-ci` on the root
   disk.
+
+## Increment 4: GitHub in shadow mode
+
+`helix.ci.shadow.enable` (services/helix-ci-shadow.nix) defaults to false.
+Enabling it is the owner's activation. In shadow mode Helix CI reads enrolled
+repositories' heads from GitHub and records verdicts locally. **Nothing is
+ever written to GitHub**: no token the broker can mint has a write
+permission, and there is no reporter.
+
+### How a shadow run works
+
+1. **`helix-ci-poll`** (timer, every minute; user `helix-ci-poll`; public
+   IPv4 only).
+   - For each recipe's repository, by numeric id, it reads the repository,
+     its default-branch head and its open pull requests, with ETags.
+   - A head is queued (`/var/lib/helix-ci/github/queue/<recipe>-<sha>.json`)
+     only when, on this tick:
+     - the repository is the enrolled id and private;
+     - for a pull request, `head.repo.id == base.repo.id ==` the enrolled id
+       (no forks), the base is the default branch, and the author's numeric
+       id is on `helix.ci.shadow.authorIds`.
+   - A change of id, name, visibility or default branch is logged as `ALERT`
+     (H8).
+   - A head already done (`/var/lib/helix-ci/shadow/done/<recipe>-<sha>`) is
+     never queued again. The queue is capped at 200 entries.
+2. **`helix-ci-shadow`** (timer, every minute; root; no network; four
+   capabilities: `CAP_CHOWN`, `CAP_FOWNER`, `CAP_FSETID`, `CAP_DAC_OVERRIDE`).
+   - It re-validates every queue entry as untrusted: a small regular file
+     with one link, whose name, recipe, repository id and commit agree, for
+     a recipe enrolled for that id. It removes anything else.
+   - It runs the oldest entry through `helix-ci-submit job --github`.
+   - It appends one line to `shadow/index.jsonl` and marks the head done.
+     A neutral result (admission refused, a failed download) is retried up
+     to six times, with growing spacing.
+3. **`helix-ci-submit --github`** starts **`helix-ci-github-fetch@<id>`**
+   (user `helix-ci-github`; public IPv4 only).
+   - The unit sees only its own `request.json` (read-only) and
+     `spool/download/`, through `TemporaryFileSystem=` and binds.
+   - It fetches the one commit with its full history into a fresh bare
+     repository: explicit refspec, the hardened git configuration of
+     `helix-ci-pack.py`, no tags or submodules.
+   - It writes the same framed bundle that a local pack makes.
+   - Root then copies at most the input bound of those bytes, opened
+     without following links, into `spool/submitted.raw`.
+4. From there the run is a local run (above). The **no-network verifier**
+   (`helix-ci-fetch@`) treats the bytes as hostile, then the dispatcher
+   launches the jailed VM. The record says `"source": "github"`.
+
+### Tokens (H5)
+
+- **The broker holds the key.** `helix-token-broker`, socket-activated on
+  `/run/helix-token-broker.sock` (root:`helix-ci-peers` 0660), is the only unit
+  with `LoadCredential=`. It loads `/etc/helix-ci/app-key.pem`.
+- **Peers are known by uid.** A peer is identified by `SO_PEERCRED` alone.
+  The request is the single word `token` and carries no permission or
+  repository field.
+- **Each peer has fixed permissions:**
+  - `helix-ci-poll`: `contents:read` (the branch-head endpoint needs it),
+    `metadata:read` and `pull_requests:read`;
+  - `helix-ci-github`: the same three, so the download can re-check a
+    head's eligibility itself.
+- **Tokens are restricted.** A token covers the enrolled repository ids only.
+  The broker refuses a grant wider than requested, or one covering other
+  repositories.
+- **Tokens are short-lived.** A token is cached per peer until five minutes
+  before it expires (an hour at most).
+- **The JWT** is RS256, signed by `openssl dgst -sign` reading the credential
+  file. The key never reaches argv, the environment or the journal.
+- **Git gets the token from a pipe.** It reaches git through a credential
+  helper that reads an inherited pipe descriptor. It is never in argv, the
+  environment, a config file or a URL, and it is scrubbed from any error text.
+
+### Network
+
+The three network units reach public IPv4 only:
+- **Denied:** loopback, link-local, multicast, every private, shared, test and
+  reserved range, and all of IPv6. GitHub has no IPv6.
+- **Name resolution** goes through nscd's Unix socket, so **no resolver
+  address is allowed**. Without nscd, glibc's own DNS queries are denied and
+  the units fail closed.
+- **Other units have no network at all:** the root shadow unit, the directory
+  unit, the verifier, the dispatcher and the VM.
+
+### Hardening after the security review of #265
+
+- **B1: the poller can't redirect root.** `github/` is root's. The poller owns
+  only `queue/` and `state/`, which `helix-ci-github-dirs` (root, no network)
+  makes and which it cannot rename or replace with a link. The shadow
+  service opens the queue `O_DIRECTORY|O_NOFOLLOW` and lists, opens and
+  unlinks only through that descriptor. Hardlinked entries are refused.
+- **B2: the spool keeps its setgid bit.** The shadow unit has `CAP_FSETID`,
+  so the bit survives when root, outside group `helix-ci`, sets it.
+- **B3: the poller can read the branch head.** The poller has `contents:read`,
+  which GitHub requires for the branch-head endpoint.
+- **S1: the download re-checks eligibility.** The SHA must be an eligible
+  pull-request head on this run, or reachable from the default branch, which
+  is fetched alongside. A compromised poller can't queue a fork's commit.
+- **S2: the token goes to github.com only.** The credential helper is keyed
+  to `https://github.com` and answers only `protocol=https` with
+  `host=github.com`. Redirects are off, and the file protocol is off for real
+  fetches.
+- **S4: queue work is bounded.** At most 1000 queue names are read per tick,
+  and the poller's files are 1 MiB at most.
+- **S5: failed attempts are spaced out.** A neutral result is retried at most
+  six times, at growing intervals (5 minutes times the attempt count).
+- **S7: the broker isn't treated as a CI workload.** It is named outside
+  `helix-ci-*`, so the platform's gaming condition can't skip its
+  socket-activated start and fail the socket. The timers are calendar-based,
+  so a skipped start never re-fires at once.
+- **Round 2: the poller's state stays small.** Every GitHub reply is reduced
+  to the fields the eligibility rules read before it is returned or cached for
+  its ETag (`KEEP` in `helix-ci-github.py`). `state.json` therefore stays a few
+  hundred bytes per pull request. It used to cache whole objects of 10–25 KB
+  each, which would break the poller's 1 MiB `LimitFSIZE` at about 40–100 open
+  PRs. Fresh and cached replies are the same reduced objects, so eligibility
+  does not depend on whether GitHub answered `304`. The shadow queue's
+  directory descriptors are also opened `O_CLOEXEC`, and `make_dirs` opens the
+  root with `O_DIRECTORY | O_NOFOLLOW` instead of a racy `lstat`.
+
+### Activation (owner)
+
+1. Confirm the App is installed on the enrolled repositories (hamLife and
+   hamLights) with read-only `contents`, `metadata` and `pull_requests`,
+   and that `nscd` is running (`systemctl is-active nscd`).
+2. Set `helix.ci.shadow.enable = true;` and change the production line of
+   `tests/invariants/helix-ci-shadow.nix` (a protected PR), then switch.
+3. Check, within about two minutes:
+   - `journalctl -u helix-token-broker` shows `minted a token for helix-ci-poll`;
+   - `journalctl -u helix-ci-poll` shows `queued N`;
+   - `journalctl -u helix-ci-shadow` shows a record line.
+4. While a download runs, check `ps -eo args` as yourself: no token appears.
+5. Roll back by setting it false and switching. Queued heads stay on the
+   scratch image and are ignored.

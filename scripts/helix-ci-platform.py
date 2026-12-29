@@ -5,11 +5,19 @@ The Helix CI launcher (the `helix-ci-job@.service` template) and the dispatcher
 own what a job does. This helper owns only when a job may run and what is left
 after one stops:
 
-- `admit` is the root ExecCondition of every job: arbiter idle, no hamComp
-  compile, one worker, the scratch image mounted, and memory, pressure and disk
-  headroom. Any doubt refuses (exit 1: the start is skipped, not failed).
+- `admit` is the ExecStart of `helix-ci-admit@<instance>`, an unconfined root
+  oneshot (`helix-ci-admit@<job prefix>:<instance>`, one per job unit) that
+  every job unit Requires and is ordered after: arbiter idle, no
+  hamComp compile, one worker, the scratch image mounted, and memory, pressure
+  and disk headroom. Any doubt refuses (exit 1: the admit unit fails, so the
+  job's start fails on its dependency). While admitted the unit stays active
+  (RemainAfterExit) and holds the instance's worker slot; StopWhenUnneeded
+  releases it when the job stops. It is not an ExecCondition of the job: on
+  systemd 262 even a `+` ExecCondition is spawned inside the job's mount
+  namespace and confinement chroot, where this helper does not exist, and a
+  spawn failure there silently skips the start.
 - `compile-gate` is the matching ExecCondition of hamcomp-compile: it refuses
-  while any CI job runs, so the two are mutually exclusive in both directions.
+  while any CI job runs or holds an admission slot, so the two are mutually exclusive in both directions.
 - `start` is the only supported way to start a job: `--job-mode=fail`, so a
   start that lands during a suspend fails instead of cancelling the suspend.
 - `recover` runs at boot and after every resume: it cancels interrupted jobs
@@ -39,6 +47,8 @@ RECOVER = "helix-cistore-recover.service"
 RESUME = "helix-cistore-resume.service"
 # Every job template: `helix-ci-job@` and any per-recipe `helix-ci-job-<recipe>@`.
 JOB_PATTERN = "helix-ci-job*@*.service"
+# The admission unit of each job instance (services/helix-ci-platform.nix).
+ADMIT_PATTERN = "helix-ci-admit@*.service"
 CI_PATTERN = "helix-ci-*.service"
 JOB_UNIT = re.compile(r"helix-ci-job(?:-[a-z0-9-]+)?@[^\s/]+\.service")
 # A systemd instance name the launcher may use; also the scratch directory name.
@@ -50,7 +60,16 @@ RECOVERY = "recovery"
 
 
 class Refused(Exception):
-    """Admission refused; the message names the reason."""
+    """Admission refused; the message names the reason.
+
+    `transient`: the reason is a pressure average (PSI avg10) that decays on
+    its own within seconds, such as the spike a finished job's VM leaves.
+    Admission may wait for it to settle (--settle-sec); nothing else waits.
+    """
+
+    def __init__(self, message: str, transient: bool = False):
+        super().__init__(message)
+        self.transient = transient
 
 
 def run(*argv: str, timeout: float = 30) -> subprocess.CompletedProcess:
@@ -83,6 +102,37 @@ def running_units(pattern: str = JOB_PATTERN) -> list[str]:
 def running_jobs() -> list[str]:
     """Job instances (every job template) that are running, starting or stopping."""
     return running_units(JOB_PATTERN)
+
+
+JOB_PREFIX = re.compile(r"helix-ci-job(?:-[a-z0-9-]+)?")
+
+
+def admitted_job(job: str) -> str:
+    """The job unit an admission instance names: `<prefix>:<instance>` (the
+    admit unit is `helix-ci-admit@%p:%i`, one per job unit, so two job
+    templates on one instance never share an admission)."""
+    prefix, sep, instance = job.partition(":")
+    if not (sep and JOB_PREFIX.fullmatch(prefix) and INSTANCE.fullmatch(instance) and ":" not in instance):
+        raise ValueError(f"not a job admission name: {job!r}")
+    return f"{prefix}@{instance}.service"
+
+
+def slot_of(unit: str) -> str:
+    """The job unit a slot-holding unit stands for: a job unit itself, or the
+    job an admission unit admits. Anything unparsable is its own slot."""
+    if unit.startswith("helix-ci-admit@"):
+        try:
+            return admitted_job(unit.partition("@")[2].removesuffix(".service"))
+        except ValueError:
+            return unit
+    return unit
+
+
+def held_slots() -> list[str]:
+    """Units holding a worker slot: running job units and admission units that
+    are admitting or admitted (an active admission is a slot reserved for a job
+    whose start is queued behind it)."""
+    return running_units(JOB_PATTERN) + running_units(ADMIT_PATTERN)
 
 
 def queued_jobs() -> list[str]:
@@ -200,7 +250,7 @@ class Admission:
     """Every check reads one host fact; tests replace the readers."""
 
     def __init__(self, args, read=lambda p: Path(p).read_text(), state=unit_state,
-                 jobs=running_jobs, statvfs=os.statvfs, arbiter=None, backing=loop_backing,
+                 jobs=held_slots, statvfs=os.statvfs, arbiter=None, backing=loop_backing,
                  lstat=os.lstat):
         self.args = args
         self.read = read
@@ -216,6 +266,7 @@ class Admission:
         return vfs.f_bavail * vfs.f_frsize
 
     def check(self, unit: str | None = None) -> None:
+        """`unit` is the job unit being admitted (`<prefix>@<instance>.service`)."""
         a = self.args
         # Gaming always wins; the arbiter's own admission also requires it to be
         # active, idle and the game lease free.
@@ -229,9 +280,15 @@ class Admission:
             raise Refused(f"{RECOVER} is not active; scratch was not recovered this boot")
         if self.state(RESUME) == "failed":
             raise Refused(f"{RESUME} failed; scratch was not recovered after the last resume")
-        others = [name for name in self.jobs() if name != unit]
+        # Slots are counted per job unit: a job and its own admission unit are
+        # one worker, and the job being admitted never counts against itself.
+        # A sibling template on the same instance is another worker.
+        others = {}
+        for name in self.jobs():
+            if slot_of(name) != unit:
+                others.setdefault(slot_of(name), name)
         if len(others) >= a.workers:
-            raise Refused(f"worker limit {a.workers} reached: {' '.join(sorted(others))}")
+            raise Refused(f"worker limit {a.workers} reached: {' '.join(sorted(others.values()))}")
         problem = storage_problem(a.mount, a.image, self.read("/proc/self/mountinfo"), self.backing)
         if problem:
             raise Refused(problem)
@@ -247,9 +304,9 @@ class Admission:
             raise Refused(f"MemAvailable {available // MIB} MiB is under {a.mem_available_mib} MiB")
         memory = self.read("/proc/pressure/memory")
         if psi_avg10(memory, "full") >= a.psi_memory_full:
-            raise Refused("memory pressure (full avg10) is high")
+            raise Refused("memory pressure (full avg10) is high", transient=True)
         if psi_avg10(self.read("/proc/pressure/cpu"), "some") >= a.psi_cpu_some:
-            raise Refused("CPU pressure (some avg10) is high")
+            raise Refused("CPU pressure (some avg10) is high", transient=True)
         # nix-daemon (system builds, image builds) is capped by its own
         # MemoryHigh/MemoryMax. Above its high mark it is already being
         # throttled for memory: a job would compete with it, so wait.
@@ -259,20 +316,58 @@ class Admission:
             raise Refused("nix-daemon is above its MemoryHigh")
 
 
-def admit(args) -> int:
+def refusal_line(text: str) -> str:
+    """The refusal for stderr. Under journald it is tagged <5> (notice) so the
+    job units' LogLevelMax=notice keeps it; plain text on a terminal."""
+    return f"<5>{text}" if os.environ.get("JOURNAL_STREAM") else text
+
+
+def admit(args, admission=None, clock=time.monotonic, sleep=time.sleep) -> int:
     try:
-        Admission(args).check(args.unit)
+        job = admitted_job(args.job or "")
+    except ValueError as exc:
+        print(refusal_line(f"helix-ci admission refused: {exc}"), file=sys.stderr)
+        return 1
+    admission = admission or Admission(args)
+    deadline = clock() + max(0.0, args.settle_sec)
+    waiting = None
+    try:
+        while True:
+            began = clock()
+            try:
+                # Every attempt re-runs the whole check: whatever else changed
+                # while waiting (gaming, another job admitted) still refuses.
+                # A worker-limit refusal is final even when the holder is a
+                # contender's brief admission: the dispatcher starts jobs one
+                # at a time, so it does not arise there.
+                admission.check(job)
+                break
+            except Refused as refusal:
+                # Another attempt must also finish by the deadline (review of
+                # #262): one attempt can be slow (the arbiter query has a 30 s
+                # timeout), and running past the unit's TimeoutStartSec= would
+                # kill it before the refusal is logged. A sudden slow attempt
+                # is covered by the timeout itself: 75 s = 40 s + 30 s + margin.
+                took = clock() - began
+                if not refusal.transient or clock() + args.settle_poll + took > deadline:
+                    raise
+                if waiting != str(refusal):
+                    waiting = str(refusal)
+                    print(refusal_line(f"helix-ci admission waiting (up to {args.settle_sec:g}s): {refusal}"),
+                          file=sys.stderr)
+                sleep(args.settle_poll)
     except Refused as refusal:
-        print(f"helix-ci admission refused: {refusal}", file=sys.stderr)
+        print(refusal_line(f"helix-ci admission refused: {refusal}"), file=sys.stderr)
         return 1
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        # Unknown state never admits. Exit 1 skips the start; it is not a failure.
-        print(f"helix-ci admission refused (could not read host state): {exc}", file=sys.stderr)
+        # Unknown state never admits. Exit 1 fails the admit unit, and with it
+        # the job's start.
+        print(refusal_line(f"helix-ci admission refused (could not read host state): {exc}"), file=sys.stderr)
         return 1
     return 0
 
 
-def compile_gate(args, jobs=running_jobs) -> int:
+def compile_gate(args, jobs=held_slots) -> int:
     try:
         busy = jobs()
     except (OSError, subprocess.SubprocessError) as exc:
@@ -513,7 +608,8 @@ def parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="mode", required=True)
 
     a = sub.add_parser("admit")
-    a.add_argument("--unit", help="the job unit being admitted (%%n); it does not count against the limit")
+    a.add_argument("--job", required=True,
+                   help="the job being admitted, `<prefix>:<instance>` (the admit unit's %%i); it does not count against the limit")
     a.add_argument("--arbiter", required=True)
     a.add_argument("--workers", type=int, default=1)
     a.add_argument("--mem-available-mib", type=int, default=12800)
@@ -522,6 +618,9 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--scratch-free-gib", type=int, default=2)
     a.add_argument("--root-free-gib", type=int, default=16)
     a.add_argument("--cgroup-root", default="/sys/fs/cgroup")
+    a.add_argument("--settle-sec", type=float, default=0.0,
+                   help="wait up to this long for a pressure refusal to clear (0: refuse at once)")
+    a.add_argument("--settle-poll", type=float, default=2.0)
 
     sub.add_parser("compile-gate")
 

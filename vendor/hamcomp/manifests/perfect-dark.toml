@@ -1,0 +1,40 @@
+id = "perfect-dark"
+name = "Perfect Dark"
+platform = "n64"
+kind = "port"
+stability = "stable"
+tags = ["shooter", "rare", "goldeneye-lineage"]
+
+[upstream]
+repo = "fgsfdsfgs/perfect_dark"
+
+# Helix's pinned Nixpkgs package (recipes/perfect-dark.nix); no ROM in the store.
+[recipe]
+route = "nix"
+attr = "package"
+
+# US V1.1 is the port's "ntsc-final" target (the default romID it is built for).
+[[rom]]
+name = "Perfect Dark"
+region = "US"
+sha1 = ["af8788ac4d1a57260eae9c53ffe851fcf2a3319b"]
+size = 33554432
+archive = ["N64/Perfect Dark (U) (V1.1)*"]
+
+# The port reads pd.<romID>.z64 from --basedir; saves and pd.ini go to --savedir.
+# The game id matches the interim launcher's NAS save directory, so existing saves
+# carry over unchanged.
+[runtime]
+entrypoint = "bin/io.github.perfect_dark_pc_port.perfect_dark"
+args = ["--basedir", "{romdir}", "--savedir", "{saves}"]
+rom_target = "pd.ntsc-final.z64"
+
+[smoke]
+seconds = 30
+window = "Perfect Dark"
+
+[controller]
+version = 1
+models = ["dualsense", "dualsense-edge"]
+deadzone = 0.1
+rumble = true

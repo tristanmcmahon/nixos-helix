@@ -102,6 +102,62 @@ def discard_argv(item, digest, python=None):
             "--discard-pending"]
 
 
+def batch_argv(members, python=None):
+    """The fixed batch ceremony command for the ticked members, [(item, digest, how)], in desk order. No shell; each member is
+    one ``--member=HOW:DIGEST:ITEM`` element (the item last, since hamLife ids may contain ':')."""
+    return [python or sys.executable, "-I", "-B", "-c", BOOT, str(PACKAGE_ROOT), "--batch"] + [
+        "--member=%s:%s:%s" % (how, digest, item) for item, digest, how in members]
+
+
+def batch_record_argv(txn, python=None):
+    """Record an already-signed batch (after a failed or partial recording). The helper never re-signs in this mode."""
+    return [python or sys.executable, "-I", "-B", "-c", BOOT, str(PACKAGE_ROOT), "--batch", "--record-pending", "--txn=%s" % txn]
+
+
+def batch_discard_argv(txn, python=None):
+    """Destroy an unrecorded batch signature."""
+    return [python or sys.executable, "-I", "-B", "-c", BOOT, str(PACKAGE_ROOT), "--batch", "--discard-pending", "--txn=%s" % txn]
+
+
+BATCH_OUTCOMES = {
+    "done": ("good", "Batch recorded", "hamLife verified your one signature and recorded every member."),
+    "partial": ("warn", "Batch recorded in part", "hamLife verified your signature. Members it could not apply are back on your desk "
+                                                  "unchanged; each line below says why."),
+    "inactive": ("info", "Batch acceptance is not active", "hamLife refused before anything was prepared. Batch acceptance opens only "
+                                                           "after your pin activates it. Nothing was signed."),
+    "wrong_digest": ("warn", "Digest did not match", "The characters typed were not the start of the manifest's sha256. Nothing was signed."),
+    "expired": ("warn", "Signing window closed", "The 30-minute window ran short. No signature is kept; every member is back on your desk."),
+    "settled": ("info", "A member is no longer waiting", "At least one ticked item was decided elsewhere or left the bay. Nothing was signed."),
+    "stale": ("warn", "A member changed since you looked", "At least one ticked item changed after it was shown. Nothing was signed."),
+    "busy": ("warn", "Already in progress", "Another decision for a member, or another batch, is running. Nothing new was started."),
+    "pending_record": ("warn", "A signature is waiting", "Something you signed earlier is not recorded yet. Record or discard it first."),
+    "record_failed": ("bad", "Signed but not recorded", "Your batch signature exists but hamLife did not record it. Nothing has merged. "
+                                                        "Use Resume recording while the window lasts; no new signature is needed."),
+    "sign_failed": ("warn", "Not signed", "The signature was not made (declined, timed out or 1Password unavailable). Nothing was recorded."),
+    "prepare_failed": ("warn", "hamLife refused the batch", "hamLife would not prepare this batch; its reason is below. Nothing was signed."),
+    "mismatch": ("bad", "Manifest did not match", "The prepared manifest was not exactly what you ticked, or failed the verifier. Nothing was signed."),
+    "cancelled": ("info", "Cancelled", "Nothing was signed or recorded."),
+    "discarded": ("info", "Batch signature destroyed", "The unrecorded batch signature was destroyed. Its members are back on your desk."),
+    "unreadable": ("warn", "Inbox unreadable", "hamLife's inbox could not be read, so nothing was started."),
+    "refused": ("warn", "Refused", "The request was not valid. Nothing was signed."),
+}
+
+
+def batch_outcome(result):
+    """(tone, headline, explanation, detail lines) for a batch ceremony result dict (or None if the helper died)."""
+    if not isinstance(result, dict) or result.get("result") not in BATCH_OUTCOMES:
+        return ("bad", "Ceremony ended unexpectedly", "The helper stopped without a result. Refresh: hamLife's inbox is the truth.", [])
+    tone, head, text = BATCH_OUTCOMES[result["result"]]
+    lines = [str(result["message"])] if result.get("message") else []
+    for row in result.get("members") or ():
+        if isinstance(row, dict):
+            lines.append("%s: %s%s" % (row.get("item"), row.get("outcome"), "" if row.get("outcome") != "accepted" else
+                                       ", awaiting integration (it reads merged only when the ledger records it)"))
+    if result.get("warning"):
+        lines.append("Note: %s." % result["warning"])
+    return tone, head, text, lines
+
+
 CHOICE_OF = {"accept": "accept", "reject": "return", "defer": "defer"}
 WHERE_NOW = {"done": "hamLife now lists it as decided by you.", "hamlife": "hamLife now has it back as rework.",
              "deferred": "hamLife now lists it as deferred.", "ready_for_acceptance": "hamLife still lists it as awaiting you; refresh to check.",

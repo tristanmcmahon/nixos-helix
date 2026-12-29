@@ -111,11 +111,19 @@ import ./lib/named-checks.nix [
     value = import ./invariants/helix-ci-image.nix context;
   }
   {
+    name = "virtualisation";
+    value = import ./invariants/virtualisation.nix context;
+  }
+  {
     name = "helix-ci-platform";
     value = import ./invariants/helix-ci-platform.nix context;
   }
   {
     name = "helix-ci";
     value = import ./invariants/helix-ci.nix context;
+  }
+  {
+    name = "helix-ci-shadow";
+    value = import ./invariants/helix-ci-shadow.nix context;
   }
 ]

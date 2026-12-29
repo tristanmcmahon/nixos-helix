@@ -47,6 +47,7 @@ in
     ./system/locale.nix
     ./system/memory-pressure.nix
     ./system/resources.nix
+    ./system/virtualisation.nix
     ./system/commands.nix
     ./services/maintenance.nix
     ./services/backup.nix
@@ -60,6 +61,7 @@ in
     ./services/hamcomp-compile.nix
     ./services/helix-ci-platform.nix
     ./services/helix-ci.nix
+    ./services/helix-ci-shadow.nix
     ./services/openssh.nix
 
     # Feature profiles. Each declares a helix.<feature>.enable option; the
@@ -106,13 +108,24 @@ in
         bloodborne.enable = true;
       };
       # The unattended compile service (services/hamcomp-compile.nix; owner
-      # decision 4, and "turn on the compile timer" of 2026-12-22). The owner's
-      # attended first run comes before the timer: enable it only after that
-      # run, with `timer.enable = true`.
+      # decision 4, and "turn on the compile timer" of 2026-12-22). The timer is
+      # enabled only after the owner's attended first run of the service
+      # (Operation Arcade, DAOT VI, hamLife#700).
       compile = {
         enable = true;
-        timer.enable = false;
+        timer.enable = true;
       };
+    };
+
+    # Helix CI (Operation Captive Power, owner decision D3): the host platform
+    # (services/helix-ci-platform.nix: slices, admission, gaming preemption,
+    # suspend safety, the fixed scratch image and recovery) and the jailed
+    # launcher (services/helix-ci.nix). Nothing runs by itself: every job is an
+    # owner command. Keep enabled only after helix-ci-activation-check prints
+    # PASS (docs/helix-ci.md); set both false and switch to roll back.
+    ci = {
+      platform.enable = true;
+      enable = true;
     };
 
     # Helix is the first client of the Pi-hole on infernalnexus. This is a

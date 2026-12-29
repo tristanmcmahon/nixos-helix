@@ -126,6 +126,87 @@ def _ham_of(item, mk, com):
     return model._ham(repo) or None  # noqa: SLF001
 
 
+MEDIA_KINDS = ("screenshot", "demo")
+MEDIA_ROLES = ("before", "after")
+MAX_MEDIA = 6
+
+
+def _media(raw):
+    """Cleaned media entries (at most MAX_MEDIA); malformed or unknown-kind entries are dropped. Refs are only text, never opened."""
+    out = []
+    for m in raw if isinstance(raw, list) else ():
+        if len(out) >= MAX_MEDIA:
+            break
+        if not isinstance(m, dict) or m.get("kind") not in MEDIA_KINDS:
+            continue
+        role = m.get("role")
+        out.append({"kind": m["kind"], "role": role if role in MEDIA_ROLES else None,
+                    "caption": _text(m.get("caption"), 200), "ref": _text(m.get("ref"), 300)})
+    return out
+
+
+ACCEPTANCE_STATES = ("single", "open", "closed", "unknown")
+BATCH_CLASSES = ("A", "B", "C", "D", "E")
+
+
+def batch_facts(raw):
+    """An item's ``batch`` block from ``hamlife inbox --json`` (schema 1), cleaned; None when absent or malformed (an older hamLife).
+    Informational only: hamLife's batch-prepare re-derives and enforces everything."""
+    if not isinstance(raw, dict) or raw.get("schema") != 1 or type(raw.get("batchable")) is not bool:
+        return None
+    cls = raw.get("class") if raw.get("class") in BATCH_CLASSES else None
+    m = raw.get("member")
+    member = ({"repo": m["repo"], "pr": m["pr"], "head": m["head"]}
+              if isinstance(m, dict) and isinstance(m.get("repo"), str) and type(m.get("pr")) is int and isinstance(m.get("head"), str) else None)
+    return {"class": cls, "batchable": raw["batchable"] and cls in ("A", "B", "C"),
+            "needs_individual": raw.get("needs_individual") is True or cls == "C", "why": _text(raw.get("why"), 300), "member": member}
+
+
+VERIFY_OUTCOMES = ("pass", "skipped", "no-tests", "preexisting", "fail", "unavailable", "unknown")
+
+
+def display_facts(raw):
+    """``display`` (commissioning contract v2): the exact name, PR number, label and title hamLife publishes; None when absent.
+    The title is the source issue's title: factory PR titles are generic ("hamLife #606: engineering candidate")."""
+    if not isinstance(raw, dict):
+        return None
+    pr = raw.get("pr") if type(raw.get("pr")) is int and raw.get("pr") > 0 else None
+    repo = _text(raw.get("repo"), 100)
+    label = _text(raw.get("label"), 120) or ("%s #%d" % (repo, pr) if repo and pr else None)
+    return {"repo": repo, "pr": pr, "label": label, "title": _text(raw.get("title"), 200), "issue": _text(raw.get("issue"), 120)}
+
+
+def verification_facts(raw):
+    """``verification`` (schema 1), computed by hamLife now from the slot's current verify-evidence record, never the brief written at
+    presentation. ``verified`` counts only when the record is for the item's reviewed head (``current``). None when absent."""
+    if not isinstance(raw, dict) or raw.get("schema") != 1 or type(raw.get("verified")) is not bool:
+        return None
+    counts = raw.get("counts")
+    counts = ({k: counts[k] for k in ("ran", "passed", "failed", "skipped") if type(counts.get(k)) is int}
+              if isinstance(counts, dict) else None)
+    current = raw.get("current") is True
+    return {"outcome": raw.get("outcome") if raw.get("outcome") in VERIFY_OUTCOMES else "unknown",
+            "verified": raw["verified"] and current, "current": current, "line": _text(raw.get("line"), 300),
+            "counts": counts or None, "recorded_at": raw.get("recorded_at") if isinstance(raw.get("recorded_at"), (int, float)) else None}
+
+
+def mergeable_facts(raw):
+    """``mergeable`` as GitHub last reported it (hamLife's display cache): True, False or None (not observed); None when absent."""
+    if not isinstance(raw, dict):
+        return None
+    value = raw.get("value")
+    return {"value": value if type(value) is bool else None,
+            "observed_at": raw.get("observed_at") if isinstance(raw.get("observed_at"), (int, float)) else None}
+
+
+def acceptance_facts(raw):
+    """``inbox.batch_acceptance`` (schema 1), cleaned; None when absent or malformed (an older hamLife)."""
+    if not isinstance(raw, dict) or raw.get("schema") != 1 or type(raw.get("active")) is not bool:
+        return None
+    state = raw.get("state") if raw.get("state") in ACCEPTANCE_STATES else "unknown"
+    return {"active": raw["active"] and state == "open", "state": state}
+
+
 def product(item, export):
     """One product card for an owner-lane (or deferred) inbox item."""
     node = (export.get("nodes") or {}).get(item.get("id"))
@@ -149,7 +230,12 @@ def product(item, export):
             "until": _text(item.get("until"), 40), "signed": item.get("signed"),
             "presented_at": _epoch(times.get("presented") or times.get("candidate_ready")),
             # no isolated preview is qualified for any Ham yet (charter #249 slice 3); say so rather than invent one
-            "preview": None}
+            "preview": None,
+            "media": _media(item.get("media")),
+            "batch": batch_facts(item.get("batch")),
+            "display": display_facts(item.get("display")),
+            "verification": verification_facts(item.get("verification")),
+            "mergeable": mergeable_facts(item.get("mergeable"))}
 
 
 def in_use(record):
@@ -235,6 +321,45 @@ def _direct_row(r):
             "sources": [s for s in (r.get("sources") or ()) if s in ("register", "github")], "reason": None}
 
 
+PHASES = ("delegated", "awaiting_integration", "integrated_not_in_use", "in_use", "unknown")
+
+
+def phases(rows):
+    """Partition collection rows into ordered lists by phase. Pure; malformed rows (non-dicts) are skipped, never raised on.
+
+    Delegated rows appear only under 'delegated'; every other row lands in exactly one other list.
+    """
+    out = {k: [] for k in PHASES}
+    try:
+        items = list(rows or ())
+    except TypeError:
+        return out
+    for r in items:
+        if not isinstance(r, dict) or not r:
+            continue
+        use = r.get("in_use")
+        state = use.get("state") if isinstance(use, dict) else None
+        merged = r.get("merged")
+        if r.get("accepted") == "delegated":
+            out["delegated"].append(r)
+        elif merged is False:
+            out["awaiting_integration"].append(r)
+        elif merged is True and state == "merged_not_in_use":
+            out["integrated_not_in_use"].append(r)
+        elif state == "in_use":
+            out["in_use"].append(r)
+        else:
+            out["unknown"].append(r)
+    return out
+
+
+def phase_line(rows):
+    """One sentence of phase counts, e.g. 'Awaiting merge: 1 - merged, not yet in use: 2 - in use: 3 - delegated: 0 - unknown: 1'."""
+    p = phases(rows)
+    return "Awaiting merge: %d - merged, not yet in use: %d - in use: %d - delegated: %d - unknown: %d" % (
+        len(p["awaiting_integration"]), len(p["integrated_not_in_use"]), len(p["in_use"]), len(p["delegated"]), len(p["unknown"]))
+
+
 def _returned(item, export):
     card = product(item, export)
     card["feedback"] = _text(item.get("feedback"), 400)
@@ -247,7 +372,7 @@ def catalogue(export, age, now=None):
     ``state`` follows ``model.shelves``: 'unavailable' (no readable inbox), 'stale', 'empty' or 'ready'.
     """
     out = {"state": "unavailable", "arrivals": [], "deferred": [], "returned": [], "collection": [], "direct": [],
-           "counts": None, "skipped": 0}
+           "counts": None, "skipped": 0, "batch_acceptance": None}
     if not isinstance(export, dict):
         return out
     box = export.get("inbox")
@@ -258,6 +383,7 @@ def catalogue(export, age, now=None):
         return out
     lanes = box.get("lanes") or {}
     out["counts"] = dict(box.get("counts") or {})
+    out["batch_acceptance"] = acceptance_facts(box.get("batch_acceptance"))
     by_id = {}
     for lane in ("owner_decision", "ready_for_acceptance", "deferred", "done", "hamlife"):
         for it in lanes.get(lane) or ():

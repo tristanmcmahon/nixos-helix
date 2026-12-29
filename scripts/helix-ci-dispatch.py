@@ -91,6 +91,9 @@ PSEUDO_DEVICES = {
     "/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty",
     "/dev/ptmx", "char-pts", "/run/systemd/inaccessible/chr", "/run/systemd/inaccessible/blk",
 }  # fmt: skip
+# Entries systemd adds on its own, accepted only with exactly this access:
+# ProtectClock=yes adds read-only access to the RTC class (systemd.exec(5)).
+IMPLIED_DEVICE_ENTRIES = {"char-rtc r"}
 TIMESPAN = re.compile(r"(\d+(?:\.\d+)?)(us|ms|s|min|h|d|w)")
 TIMESPAN_USEC = {"us": 1, "ms": 1000, "s": 10**6, "min": 60 * 10**6, "h": 3600 * 10**6, "d": 86400 * 10**6, "w": 604800 * 10**6}
 
@@ -128,19 +131,20 @@ def parse_timespan(text):
     return total
 
 
-def instantiate(value, instance):
+def instantiate(value, instance, prefix=""):
+    """Expand %i (instance) and %p (the template's prefix) as systemd would."""
     if isinstance(value, str):
-        return value.replace("%i", instance)
+        return value.replace("%i", instance).replace("%p", prefix)
     if isinstance(value, list):
-        return [instantiate(item, instance) for item in value]
+        return [instantiate(item, instance, prefix) for item in value]
     return value
 
 
-def property_mismatches(shown, expected, instance=""):
+def property_mismatches(shown, expected, instance="", prefix=""):
     """Every expected property that systemd does not report exactly (M5)."""
     problems = []
     for name, rule in sorted(expected.items()):
-        kind, want = rule["kind"], instantiate(rule["value"], instance)
+        kind, want = rule["kind"], instantiate(rule["value"], instance, prefix)
         have = shown.get(name)
         if have is None:
             problems.append(f"{name}: not reported")
@@ -158,7 +162,8 @@ def property_mismatches(shown, expected, instance=""):
             elif kind == "device-allow":
                 entries = [entry.strip() for entry in have.splitlines() if entry.strip()]
                 ok = want in entries and all(
-                    entry == want or entry.split()[0] in PSEUDO_DEVICES for entry in entries
+                    entry == want or entry in IMPLIED_DEVICE_ENTRIES or entry.split()[0] in PSEUDO_DEVICES
+                    for entry in entries
                 )
             elif kind == "syscall-allowlist":
                 words = set(have.split())
@@ -186,9 +191,12 @@ def property_mismatches(shown, expected, instance=""):
 
 
 class Systemd:
-    def __init__(self, systemctl, platform=None):
+    def __init__(self, systemctl, platform=None, admit_template=None):
         self.systemctl = systemctl
         self.platform = platform
+        # `helix-ci-admit@`: the unconfined admission unit every job instance
+        # Requires (services/helix-ci-platform.nix). None: not watched.
+        self.admit_template = admit_template
 
     def run(self, *args, check=True):
         proc = subprocess.run([self.systemctl, *args], capture_output=True, text=True, timeout=60, check=False)
@@ -212,10 +220,22 @@ class Systemd:
     def stop(self, unit):
         self.run("stop", "--no-block", unit, check=False)
 
+    def reset_failed(self, unit):
+        self.run("reset-failed", unit, check=False)
+
 
 def comparable(shown, unit, sibling):
-    """A unit's show output, with its own name replaced by the sibling's."""
-    return {key: value.replace(unit, sibling) for key, value in shown.items() if key not in VOLATILE}
+    """A unit's show output, with its own name replaced by the sibling's.
+
+    DynamicUser names the user and group after the template prefix (the part
+    before "@"), so the prefix is replaced as well as the full unit name.
+    """
+    prefix, sibling_prefix = unit.split("@", 1)[0], sibling.split("@", 1)[0]
+
+    def rename(value):
+        return value.replace(unit, sibling).replace(prefix, sibling_prefix)
+
+    return {key: rename(value) for key, value in shown.items() if key not in VOLATILE}
 
 
 # --- job files (review H6) ------------------------------------------------------
@@ -346,17 +366,41 @@ class JobFiles:
 # --- running a unit --------------------------------------------------------------
 
 
-def watch(systemd, unit, files, limit_sec, gaming_path, poll=0.5, clock=time.monotonic, sleep=time.sleep):
+# The longest a job waits behind its admission before it is given up on: the
+# admit unit's TimeoutStartSec (75 s) plus a margin.
+ADMIT_WAIT_MAX = 105
+
+
+def watch(systemd, unit, files, limit_sec, gaming_path, poll=0.5, clock=time.monotonic, sleep=None):
     """Start the unit and follow it to the end; return what the host saw."""
+    # Looked up at call time, not bound at import, so a test's patch of time.sleep applies (it did not: 12 s of real waiting per test run).
+    sleep = time.sleep if sleep is None else sleep
     files.verify_binds()
     started = clock()
     systemd.start(unit)
-    seen = {"cancelled": False, "reset_stopped": False, "boot_at": None, "input_at": None, "deadline_stopped": False}
+    seen = {"cancelled": False, "reset_stopped": False, "boot_at": None, "input_at": None, "deadline_stopped": False,
+            "admission_refused": False}  # fmt: skip
+    # The job's admission unit: a refusal fails it, and the job's start then
+    # fails on the dependency, so the job unit itself never activates.
+    template = getattr(systemd, "admit_template", None)
+    prefix, _, instance = unit.partition("@")
+    admit_unit = f"{template}{prefix}:{instance}" if template else None
+    # Whether the main process (the VMM or probe) was ever seen started. A
+    # skipped start (a refused admission, or a unit condition such as gaming)
+    # leaves Result=success, so this is the only sign of it here. None: not
+    # reported.
+    main_started = None
     usage = peak = None
     active_seen = False
     while True:
         sleep(poll)
-        state = systemd.show(unit, ["ActiveState", "SubState", "Result", "ExecMainStatus", "CPUUsageNSec", "MemoryPeak"])
+        state = systemd.show(
+            unit,
+            ["ActiveState", "SubState", "Result", "ExecMainStatus", "CPUUsageNSec", "MemoryPeak", "ExecMainStartTimestampMonotonic"],
+        )
+        started_at = state.get("ExecMainStartTimestampMonotonic", "")
+        if started_at.isdigit():
+            main_started = bool(main_started) or started_at != "0"
         if state.get("CPUUsageNSec", "").isdigit():
             usage = int(state["CPUUsageNSec"]) // 1000
         if state.get("MemoryPeak", "").isdigit():
@@ -368,6 +412,17 @@ def watch(systemd, unit, files, limit_sec, gaming_path, poll=0.5, clock=time.mon
             seen["input_at"] = round(clock() - started, 3)
         active = state.get("ActiveState") in ("active", "activating", "reloading", "deactivating")
         active_seen = active_seen or active
+        admitting = False
+        if admit_unit and not active and not active_seen:
+            gate = systemd.show(admit_unit, ["ActiveState", "Result"])
+            if gate.get("ActiveState") == "failed":
+                seen["admission_refused"] = True
+            # Admission may wait out a pressure spike (--settle-sec, within
+            # the admit unit's TimeoutStartSec); the job is queued behind it
+            # and still inactive, so it is not given up on meanwhile. Once
+            # admitted (active) the job's start follows; a poll can fall
+            # between the two. ADMIT_WAIT_MAX bounds both.
+            admitting = gate.get("ActiveState") in ("activating", "active")
         if active and (serial.count(b"HELIX-CI-BOOT ") > 1 or b"HELIX-CI-SECOND-BOOT" in serial):
             seen["reset_stopped"] = True
             systemd.stop(unit)
@@ -377,16 +432,30 @@ def watch(systemd, unit, files, limit_sec, gaming_path, poll=0.5, clock=time.mon
         elif active and clock() - started > limit_sec + 60:
             seen["deadline_stopped"] = True
             systemd.stop(unit)
-        if not active and (active_seen or clock() - started > 30):
+        waited = clock() - started
+        if not active and (active_seen or seen["admission_refused"] or (waited > 30 and not admitting) or waited > ADMIT_WAIT_MAX):
             seen.update(
                 unit_result=state.get("Result"),
                 exit_status=int(state["ExecMainStatus"]) if state.get("ExecMainStatus", "").isdigit() else None,
                 cpu_usage_usec=usage,
                 memory_peak=peak,
                 seconds=round(clock() - started, 3),
+                main_started=main_started,
             )
             if seen["deadline_stopped"]:
                 seen["unit_result"] = "timeout"
+            if seen["admission_refused"]:
+                # The refusal stays in the admit unit's journal; the failed
+                # unit itself is not kept loaded.
+                systemd.reset_failed(admit_unit)
+            elif not active_seen:
+                # Given up on without the job ever seen active (review of
+                # #262): cancel its queued start, so it can never start
+                # unobserved after its files are removed. StopWhenUnneeded
+                # then releases the admit unit. Polkit grants stop on job
+                # units only: for a posture probe the stop is refused (and
+                # ignored), as before this change.
+                systemd.stop(unit)
             return seen
 
 
@@ -404,7 +473,7 @@ def check_properties(systemd, config, kind, recipe, instance):
     unit = f"{template}{instance}.service"
     expected = config["expected"][template]
     shown = systemd.show(unit, sorted(expected))
-    return unit, property_mismatches(shown, expected, instance)
+    return unit, property_mismatches(shown, expected, instance, template.rstrip("@"))
 
 
 def problem_names(problems):
@@ -429,7 +498,10 @@ def run_job(systemd, config, job_id, request, recipes):
     recipe = recipes[name]
     base = {
         "v": 1, "id": job_id, "mode": "job", "recipe": name, "recipe_digest": recipe["digest"],
-        "image": config["images"]["job"], "repo_id": recipe["repoId"], "source": "local-tree",
+        "image": config["images"]["job"], "repo_id": recipe["repoId"],
+        # Written by root (helix-ci-submit): a GitHub download names the
+        # enrolled repository it came from; anything else is a local tree.
+        "source": "github" if request.get("repo_id") == recipe["repoId"] else "local-tree",
         "sha": request["sha"],
     }  # fmt: skip
     spool = os.path.join(config["scratch"], job_id, "spool")
@@ -471,6 +543,8 @@ def run_job(systemd, config, job_id, request, recipes):
                 "reset_stopped": seen.get("reset_stopped"),
                 "unit_result": seen.get("unit_result"),
                 "exit_status": seen.get("exit_status"),
+                "main_started": seen.get("main_started"),
+                "admission_refused": seen.get("admission_refused"),
                 "cpu_usage_usec": seen.get("cpu_usage_usec"),
                 "serial": read_at(files.fds["serial.log"], 0, verdict.MAX_SERIAL),
                 "result_head": read_at(files.fds["result.raw"], 0, HEAD_BYTES),
@@ -491,6 +565,7 @@ def run_job(systemd, config, job_id, request, recipes):
         record.update(
             boot_seconds=seen.get("boot_at"), input_seconds=seen.get("input_at"), total_seconds=seen.get("seconds"),
             memory_peak=seen.get("memory_peak"), cpu_usage_usec=seen.get("cpu_usage_usec"),
+            main_started=seen.get("main_started"), admission_refused=seen.get("admission_refused"),
             log_head=verdict.sanitise(head, 4096), log_tail=verdict.sanitise(head + tail if not tail else tail),
         )  # fmt: skip
         return record
@@ -521,7 +596,8 @@ def run_posture(systemd, config, job_id, request):
             "v": 1, "id": job_id, "mode": "posture", "recipe": name, "pass": passed,
             "property_problems": probe_problems + job_problems, "probe_vs_job_differences": differing,
             "problem_properties": problem_names(probe_problems + job_problems),
-            "probe_report": report, "unit_result": seen.get("unit_result"),
+            "probe_report": report, "unit_result": seen.get("unit_result"), "main_started": seen.get("main_started"),
+            "admission_refused": seen.get("admission_refused"),
         }  # fmt: skip
     finally:
         files.remove()
@@ -549,6 +625,13 @@ def run_guest_probe(systemd, config, job_id):
         console, _ = head_and_tail(files.fds["console.log"], 64 * 1024)
         checks = {
             "properties": {"ok": not problems, "detail": problems},
+            # False only when systemd reported that the VMM never started:
+            # admission refused (reason in helix-ci-admit@<id>'s journal) or a
+            # unit condition skipped the start.
+            "admitted and started": {
+                "ok": seen.get("main_started") is True and not seen.get("admission_refused"),
+                "detail": {key: seen.get(key) for key in ("main_started", "admission_refused")},
+            },
             "one boot with this nonce": {"ok": boots == [f"HELIX-CI-BOOT {nonce}"], "detail": len(boots)},
             "guest-root probe passed": {"ok": bool(report and report.get("pass") is True), "detail": report},
             "reset ended the VMM": {
@@ -620,7 +703,7 @@ def main(argv=None):
         raise SystemExit("helix-ci-dispatch: malformed commit id")
     if request.get("instance") is not None and not JOB_ID.fullmatch(str(request["instance"])):
         raise SystemExit("helix-ci-dispatch: malformed instance id")
-    systemd = Systemd(config["systemctl"], config["platform"])
+    systemd = Systemd(config["systemctl"], config["platform"], config.get("admitTemplate"))
     started = time.time()
     try:
         if mode == "job":

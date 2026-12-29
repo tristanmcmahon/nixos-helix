@@ -390,6 +390,28 @@ def advance(queue_ids, done_ids, current, outcome):
         return {"next": None, "done": []}
 
 
+def queue_progress(queue_ids, done_ids, current):
+    """Where the successive queue stands. Only ids in the queue count as decided; never raises."""
+    try:
+        q = _ids(queue_ids)
+        total = len(q)
+        done = set(_ids(done_ids))
+        decided = sum(1 for i in q if i in done)
+        remaining = total - decided
+        position = q.index(current) + 1 if isinstance(current, str) and current in q else None
+        if total == 0:
+            line = ""
+        elif remaining == 0:
+            line = "All %d decided" % total
+        elif position is None:
+            line = "%d items - %d decided, %d remaining" % (total, decided, remaining)
+        else:
+            line = "Item %d of %d - %d decided, %d remaining" % (position, total, decided, remaining)
+        return {"position": position, "total": total, "decided": decided, "remaining": remaining, "line": line}
+    except Exception:
+        return {"position": None, "total": 0, "decided": 0, "remaining": 0, "line": ""}
+
+
 def reselect(old_ids, new_ids, current):
     """Selection after a refresh: keep current if present, else the next survivor, else the nearest earlier survivor, else the first, else None."""
     old, new = _ids(old_ids), _ids(new_ids)

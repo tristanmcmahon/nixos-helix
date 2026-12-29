@@ -53,10 +53,7 @@ let
   scratch = "${stateRoot}/scratch";
   results = "${stateRoot}/results";
   jobDir = "${scratch}/%i/job";
-  images = {
-    job = import ../ci/image.nix { };
-    probe = import ../ci/image.nix { variant = "probe"; };
-  };
+  images = import ../ci/images.nix;
   recipes = images.job.config.helix.ciGuest.recipes;
   recipesJson = "${images.job}/recipes.json";
 
@@ -324,6 +321,14 @@ let
     # Logs (L4, M12).
     StandardOutput = "journal";
     StandardError = "journal";
+    # No journald sockets in the chroot. systemd 257+ bind-mounts them by
+    # default whenever MountAPIVFS=yes, or PrivateDevices=yes with a
+    # RootDirectory= (both true here), which made /run/systemd listable and
+    # /run/systemd/journal/stdout connectable from the VMM: the posture
+    # probe's first real run caught both (2026-12-23). stdout and stderr still
+    # reach the journal, because systemd connects them before entering the
+    # namespace.
+    BindLogSockets = false;
     LogRateLimitIntervalSec = "30s";
     LogRateLimitBurst = 200;
     LogLevelMax = "notice";
@@ -353,7 +358,18 @@ let
 
   # The values the dispatcher requires `systemctl show` to report (M5). "%i"
   # in a value is the instance being checked.
+  # The platform's admission unit for this instance: the job requires it and
+  # is ordered after it, so no job starts unadmitted (M5 checks the wiring).
+  admitUnit = "${platform.admitTemplate}%p:%i.service";
   expectedFor = name: image: runtimeSec: {
+    Requires = {
+      kind = "includes";
+      value = [ admitUnit ];
+    };
+    After = {
+      kind = "includes";
+      value = [ admitUnit ];
+    };
     MemoryMax = {
       kind = "eq";
       value = toString memoryMax;
@@ -410,6 +426,10 @@ let
       kind = "device-allow";
       value = "/dev/kvm rw";
     };
+    BindLogSockets = {
+      kind = "eq";
+      value = "no";
+    };
     PrivateDevices = {
       kind = "eq";
       value = "yes";
@@ -418,7 +438,13 @@ let
       kind = "eq";
       value = "yes";
     };
+    # systemd 262 reports PrivateTmp as a boolean ("yes") and the full
+    # setting in PrivateTmpEx; check both.
     PrivateTmp = {
+      kind = "eq";
+      value = "yes";
+    };
+    PrivateTmpEx = {
       kind = "eq";
       value = "disconnected";
     };
@@ -564,6 +590,7 @@ let
       recipes = recipesJson;
       systemctl = "${config.systemd.package}/bin/systemctl";
       platform = platform.command;
+      inherit (platform) admitTemplate;
       gamingPath = "/run/helix-resources/gaming";
       inherit bootMarginSec expected;
       units = {
@@ -748,7 +775,10 @@ in
     };
 
     # The dispatcher (and nothing else) may start and stop job-template
-    # instances whose names it generated; it cannot touch any other unit.
+    # instances whose names it generated, and clear the failed state of a
+    # refused admission unit for one of them; it cannot touch any other unit
+    # or verb. (A job's start pulls in its admission unit as a dependency;
+    # that needs no rule of its own.)
     security.polkit.extraConfig = ''
       polkit.addRule(function(action, subject) {
         if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "helix-ci") {
@@ -756,6 +786,10 @@ in
           var verb = action.lookup("verb");
           if (unit && /^helix-ci-job-[a-z0-9-]+@[0-9a-f]{32}\.service$/.test(unit)
               && (verb == "start" || verb == "stop")) {
+            return polkit.Result.YES;
+          }
+          if (unit && /^helix-ci-admit@helix-ci-job-[a-z0-9-]+:[0-9a-f]{32}\.service$/.test(unit)
+              && verb == "reset-failed") {
             return polkit.Result.YES;
           }
         }

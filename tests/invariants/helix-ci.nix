@@ -20,11 +20,19 @@ let
         };
       };
   };
-  enabled = enabledSystem.config;
+  # Production enables both (the owner's activation); its own evaluation is
+  # then the one checked, so no second system (and guest image) evaluation
+  # is needed. Should production turn them off, the forced one is used.
+  enabled =
+    if config.helix.ci.enable && config.helix.ci.platform.enable then config else enabledSystem.config;
   ci = enabled.helix.ci.package;
   platform = enabled.helix.ci.platform;
   services = enabled.systemd.services;
-  ciUnits = lib.filterAttrs (name: _: lib.hasPrefix "helix-ci-" name) services;
+  # Shadow mode's units (increment 4) have their own invariant,
+  # tests/invariants/helix-ci-shadow.nix: three of them need the network.
+  ciUnits = lib.filterAttrs (
+    name: _: lib.hasPrefix "helix-ci-" name && !(builtins.elem name enabled.helix.ci.shadow.units)
+  ) services;
   recipeNames = builtins.attrNames ci.recipes;
   jobNames = map ci.templates.job recipeNames;
   probeNames = map ci.templates.probe recipeNames;
@@ -98,6 +106,8 @@ let
     && sc.LimitCORE == 0
     && sc.LimitFSIZE == "64M"
     && sc.LogLevelMax == "notice"
+    # No journald sockets bound into the chroot (systemd 257+ implies them).
+    && sc.BindLogSockets == false
     # Placement, admission, sleep and gaming come from the platform alone.
     && !(sc ? Slice)
     && !(sc ? ExecCondition)
@@ -122,9 +132,9 @@ let
       ];
   withoutEnvironment = unit: builtins.removeAttrs unit.serviceConfig [ "Environment" ];
 in
-# Off in production until the owner activates it.
-assert !config.helix.ci.enable;
-assert !(lib.any (lib.hasPrefix "helix-ci-") (builtins.attrNames config.systemd.services));
+# On in production (the owner's activation); the production evaluation is
+# the one checked below.
+assert config.helix.ci.enable && config.helix.ci.platform.enable;
 # Both increments enabled together evaluate, with no failed assertion.
 assert lib.assertMsg (failed == [ ]) (builtins.concatStringsSep "; " failed);
 # One helix-ci.slice and one helix-ci-job.slice, the platform's; the job
@@ -141,8 +151,21 @@ assert
     ++ [
       "helix-ci-fetch@"
       "helix-ci-dispatch@"
+      platform.admitTemplate
     ]
   );
+# No confined CI unit may carry an ExecCondition, from its own config or a
+# drop-in: systemd spawns it inside the confinement chroot, where nothing
+# outside the unit's closure exists, and a spawn failure silently skips the
+# start (the 2026-12-23 activation failure).
+assert builtins.all (unit: !(unit.serviceConfig ? ExecCondition)) (
+  builtins.filter (unit: unit.confinement.enable or false) (builtins.attrValues ciUnits)
+);
+assert builtins.all
+  (text: !(builtins.any (lib.hasPrefix "ExecCondition") (lib.splitString "\n" text)))
+  # Every platform drop-in: `helix-ci-.service.d` reaches the confined
+  # fetch and dispatch units too.
+  (builtins.attrValues platform.dropIns);
 assert builtins.all (name: builtins.match "helix-ci-job(-[a-z0-9-]+)?@" name != null) vmmTemplates;
 assert builtins.all (reachedBy "helix-ci-job-.service.d") vmmTemplates;
 assert builtins.all (reachedBy "helix-ci-.service.d") (builtins.attrNames ciUnits);
@@ -232,6 +255,22 @@ assert lib.hasInfix ''subject.user == "helix-ci"'' enabled.security.polkit.extra
 assert lib.hasInfix ''/^helix-ci-job-[a-z0-9-]+@[0-9a-f]{32}\.service$/''
   enabled.security.polkit.extraConfig;
 assert lib.hasInfix ''(verb == "start" || verb == "stop")'' enabled.security.polkit.extraConfig;
+# The only other grant: reset-failed on one job's admission unit. Structural,
+# not substrings (review of #260): exactly one rule for the helix-ci user,
+# with exactly two grants and three verb tests.
+assert
+  let
+    parts = lib.splitString ''subject.user == "helix-ci"'' enabled.security.polkit.extraConfig;
+    rule = builtins.head (lib.splitString "});" (builtins.elemAt parts 1));
+    count = needle: builtins.length (lib.splitString needle rule) - 1;
+  in
+  builtins.length parts == 2
+  && count "polkit.Result.YES" == 2
+  && count "verb ==" == 3
+  && count ''verb == "start"'' == 1
+  && count ''verb == "stop"'' == 1
+  && count ''verb == "reset-failed"'' == 1
+  && lib.hasInfix ''/^helix-ci-admit@helix-ci-job-[a-z0-9-]+:[0-9a-f]{32}\.service$/'' rule;
 # M5: the run-time check expects exactly the declared values, including the
 # sandbox's shape (system calls, namespaces, binds, hidden paths, ExecStart).
 assert builtins.all (
@@ -248,7 +287,9 @@ assert builtins.all (
   && rules.DevicePolicy.value == "closed"
   && rules.DeviceAllow.value == "/dev/kvm rw"
   && rules.PrivateNetwork.value == "yes"
-  && rules.PrivateTmp.value == "disconnected"
+  && rules.BindLogSockets.value == "no"
+  && rules.PrivateTmp.value == "yes"
+  && rules.PrivateTmpEx.value == "disconnected"
   && rules.ProtectProc.value == "invisible"
   && rules.RestrictNamespaces.value == "yes"
   && rules.SystemCallFilter.kind == "syscall-allowlist"

@@ -15,6 +15,9 @@ let
         {
           imports = [ ../../configuration.nix ];
           helix = {
+            # The platform on its own: the launcher (enabled in production)
+            # has its own invariant, tests/invariants/helix-ci.nix.
+            ci.enable = lib.mkForce false;
             ci.platform = {
               enable = lib.mkForce enable;
               storage.host = lib.mkForce host;
@@ -24,6 +27,9 @@ let
         };
     }).config;
   enabled = withPlatform { };
+  # The platform forced off: the arbiter and hamComp must then be exactly as
+  # before the platform existed.
+  disabled = withPlatform { enable = false; };
   refused =
     cfg:
     map (a: a.message) (
@@ -63,18 +69,41 @@ let
     ++ lib.mapAttrsToList (_: s: builtins.toJSON s.serviceConfig) (ciServices enabled)
   );
 in
-# ---- Production: off, and nothing about the arbiter or hamComp changes.
-assert !config.helix.ci.platform.enable;
-assert config.helix.resources.preemptibleSlices == [ ];
-assert !(config.systemd.slices ? helix-ci);
-assert ciServices config == { };
-assert ciMounts config == [ ];
-# Byte-compatible: the shipped arbiter command line is exactly what it was.
+# ---- Production: on (the owner's activation), and exactly the enabled
+# evaluation checked below.
+assert config.helix.ci.platform.enable;
+assert config.helix.resources.preemptibleSlices == enabled.helix.resources.preemptibleSlices;
+assert arbiterStart config == arbiterStart enabled;
+assert config.systemd.slices.helix-ci.sliceConfig == enabled.systemd.slices.helix-ci.sliceConfig;
+assert
+  map (m: {
+    inherit (m)
+      what
+      where
+      type
+      options
+      ;
+  }) (ciMounts config) == map (m: {
+    inherit (m)
+      what
+      where
+      type
+      options
+      ;
+  }) (ciMounts enabled);
+assert config.helix.ci.platform.dropIns == enabled.helix.ci.platform.dropIns;
+# ---- Off: nothing about the arbiter or hamComp changes.
+assert disabled.helix.resources.preemptibleSlices == [ ];
+assert !(disabled.systemd.slices ? helix-ci);
+assert ciServices disabled == { };
+assert ciMounts disabled == [ ];
+# Byte-compatible: with the platform off, the arbiter command line is exactly
+# what it was.
 assert lib.hasSuffix "/bin/helix-resources daemon --owner ${owner} --worker --compile" (
-  arbiterStart config
+  arbiterStart disabled
 );
-assert !(lib.hasInfix "--preempt-slice" (arbiterStart config));
-assert builtins.isString config.systemd.services.hamcomp-compile.serviceConfig.ExecCondition;
+assert !(lib.hasInfix "--preempt-slice" (arbiterStart disabled));
+assert builtins.isString disabled.systemd.services.hamcomp-compile.serviceConfig.ExecCondition;
 
 # ---- Enabled: every prerequisite holds and nothing in this module refuses.
 assert refused enabled == [ ];
@@ -110,6 +139,7 @@ assert
 assert
   builtins.attrNames dropIns == [
     "helix-ci-.service.d/zz-helix-ci-a-platform.conf"
+    "helix-ci-admit@.service.d/zz-helix-ci-c-admit.conf"
     "helix-ci-job-.service.d/zz-helix-ci-b-job.conf"
     "helix-ci-job@.service.d/zz-helix-ci-b-job.conf"
   ];
@@ -131,13 +161,72 @@ assert hasLine platform "After=helix-cistore-recover.service helix-cistore-resum
 assert hasLine platform "Slice=helix-ci.slice";
 assert hasLine platform "TimeoutStopSec=5";
 assert hasLine platform "SendSIGKILL=yes";
-# Every job: root admission with the owner's policy.
+# Every job: root admission with the owner's policy, in its own unconfined
+# unit that the job Requires and follows. Never an ExecCondition on the job:
+# systemd spawns that inside the job's confinement chroot, where the helper
+# does not exist, and silently skips the start.
 assert hasLine job "After=helix-resource-arbiter.service";
-assert hasLine job (
-  "ExecCondition=+${enabled.helix.ci.platform.command} admit --unit %n"
-  + " --arbiter ${enabled.helix.resources.command} --workers 1 --mem-available-mib 12800"
-  + " --psi-memory-full 1 --psi-cpu-some 40 --scratch-free-gib 2 --root-free-gib 16"
-);
+# One admission per job unit (prefix and instance), never shared by two
+# templates on one instance.
+assert hasLine job "Requires=helix-ci-admit@%p:%i.service";
+assert hasLine job "After=helix-ci-admit@%p:%i.service";
+# The admit unit is never skipped: its drop-in clears the platform's
+# conditions (a skipped Requires= dependency counts as started), and sorts
+# after the platform drop-in so the reset applies.
+assert hasLine dropIns."helix-ci-admit@.service.d/zz-helix-ci-c-admit.conf" "ConditionPathExists=";
+assert
+  builtins.filter (l: lib.hasPrefix "Condition" l || lib.hasPrefix "Assert" l) (
+    lines dropIns."helix-ci-admit@.service.d/zz-helix-ci-c-admit.conf"
+  ) == [ "ConditionPathExists=" ];
+assert "zz-helix-ci-a-platform.conf" < "zz-helix-ci-c-admit.conf";
+assert !(builtins.any (lib.hasPrefix "ExecCondition") (lines job));
+assert enabled.helix.ci.platform.admitTemplate == "helix-ci-admit@";
+assert
+  let
+    admitUnit = enabled.systemd.services."helix-ci-admit@";
+    sc = admitUnit.serviceConfig;
+  in
+  sc.Type == "oneshot"
+  && sc.RemainAfterExit
+  && admitUnit.unitConfig.StopWhenUnneeded
+  && !(sc ? ExecCondition)
+  && !(sc ? RootDirectory)
+  && !(builtins.any (lib.hasPrefix "Condition") (builtins.attrNames admitUnit.unitConfig))
+  && !(builtins.any (lib.hasPrefix "Assert") (builtins.attrNames admitUnit.unitConfig))
+  # Root, so pin what keeps it small: no capabilities, no new privileges, no
+  # network (review of #260).
+  && sc.CapabilityBoundingSet == ""
+  && sc.NoNewPrivileges
+  && sc.PrivateNetwork
+  && sc.IPAddressDeny == "any"
+  && sc.RestrictAddressFamilies == [ "AF_UNIX" ]
+  && !(sc ? User)
+  && !(sc ? AmbientCapabilities)
+  # Admission reads its own mountinfo for the scratch mount: nothing may
+  # remount /var/lib/helix-ci for it ("strict", ReadOnlyPaths, binds).
+  && sc.ProtectSystem == "full"
+  # --settle-sec 40 (pinned in ExecStart below) must finish well inside the
+  # start timeout, so a refusal is logged before systemd kills the unit: 40 s
+  # plus a last attempt whose arbiter query can take 30 s. The dispatcher's
+  # ADMIT_WAIT_MAX (105 s) is above it.
+  && sc.TimeoutStartSec == 75
+  && !(sc ? ReadOnlyPaths)
+  && !(sc ? ReadWritePaths)
+  && !(sc ? BindPaths)
+  && !(sc ? BindReadOnlyPaths)
+  && !(sc ? TemporaryFileSystem)
+  && !(admitUnit.confinement.enable or false)
+  &&
+    sc.ExecStart == (
+      "${enabled.helix.ci.platform.command} admit --job %i"
+      + " --arbiter ${enabled.helix.resources.command} --workers 1 --mem-available-mib 12800"
+      + " --psi-memory-full 1 --psi-cpu-some 40 --scratch-free-gib 2 --root-free-gib 16 --settle-sec 40"
+    );
+# The admission unit is a `helix-ci-` unit, so the platform drop-in (slice,
+# gaming, storage, sleep) reaches it; it is not a `helix-ci-job` unit, so the
+# job drop-in (which would make it require itself) does not.
+assert lib.hasPrefix "helix-ci-" enabled.helix.ci.platform.admitTemplate;
+assert !(lib.hasPrefix "helix-ci-job" enabled.helix.ci.platform.admitTemplate);
 # The owner's 4 GiB per job is a ceiling: jobs run in a child slice capped at
 # 4608M per worker (one worker), inside the 7G slice. The job drop-in sets no
 # unit MemoryMax, so a stricter launcher value still applies.
@@ -166,6 +255,14 @@ assert mount.requires == [ "helix-cistore-image.service" ];
 assert mount.unitConfig.ConditionPathExists == image;
 assert mount.unitConfig.RequiresMountsFor == "/mnt/helix_ssd_a";
 assert (mount.wantedBy or [ ]) == [ ];
+# No ordering cycle with local-fs.target: the image service runs after
+# basic.target, so the mount must not take the default Before=local-fs.target.
+assert mount.unitConfig.DefaultDependencies == false;
+assert mount.conflicts == [ "umount.target" ] && mount.before == [ "umount.target" ];
+assert
+  !(builtins.elem "local-fs.target" (
+    (mount.before or [ ]) ++ (mount.wantedBy or [ ]) ++ (mount.requiredBy or [ ])
+  ));
 # Never fstab, never nofail, never an automount: an autofs stub would satisfy
 # ConditionPathIsMountPoint with the image absent.
 assert !(enabled.fileSystems ? ${mountPoint});
@@ -220,7 +317,7 @@ assert builtins.all
   ];
 assert
   builtins.filter (name: lib.hasPrefix "helix-ci-" name) (builtins.attrNames (ciServices enabled))
-  == [ ];
+  == [ "helix-ci-admit@" ];
 
 # Mutual exclusion with hamComp's compile, in both directions.
 assert

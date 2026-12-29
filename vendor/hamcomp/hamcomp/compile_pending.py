@@ -22,10 +22,11 @@ It yields to the owner's games (charter hamComp/C11):
   an out-of-memory stop, a manual stop, an unexplained death or a hard kill keeps
   the count, so a title that cannot build within the cap is not retried forever.
 
-Nix-route definitions are held ("awaiting memory cap"): their builds run inside
-nix-daemon's cgroup, outside the unit's hard memory cap, and the owner's condition
-for this timer is a hard cap. Only source-route builds (run by hamComp itself,
-inside the cap) are compiled until such a cap exists.
+Nix-route builds run inside nix-daemon's cgroup, outside the unit's hard memory
+cap, and the owner's condition for this timer is a hard cap. They are built only
+while nix-daemon itself reports a hard MemoryMax (observed every run); otherwise
+they are held ("awaiting memory cap") and only source-route builds (run by hamComp
+itself, inside the cap) are compiled.
 
 It is idempotent (built, staged or published definitions are skipped), resumable
 (state/production/compile.json records each attempt), bounded (``--max-games`` per
@@ -67,10 +68,30 @@ ARBITER_UNIT = "helix-resource-arbiter.service"
 OWNER_GAMING = frozenset({"gaming", "draining", "restoring"})
 AWAITING_CAP = "awaiting_memory_cap"
 AWAITING_CAP_REASON = ("awaiting memory cap: a Nix-route build runs in nix-daemon's cgroup, outside "
-                       "this unit's hard memory cap (owner decision pending)")
-# Until nix-daemon builds have a hard memory cap (an owner decision), Nix-route
-# definitions are held. Change only together with that cap.
-HOLD_NIX_ROUTE = True
+                       "this unit's hard memory cap, and nix-daemon reports no hard MemoryMax")
+# A Nix-route build runs in nix-daemon's cgroup, outside this unit's cap, so it is
+# built only while nix-daemon itself has a hard memory cap. Helix set one (MemoryMax
+# 12G, services/maintenance.nix, owner decision 11 of 2026-12-22); it is OBSERVED at
+# the start of every run, so removing it, or failing to read it, holds Nix-route
+# definitions again by itself. None decides from that observation; True or False
+# overrides it (tests, or an explicit hold).
+HOLD_NIX_ROUTE: bool | None = None
+NIX_DAEMON_UNIT = "nix-daemon.service"
+
+
+def nix_daemon_capped(run=subprocess.run) -> bool:
+    """True only when systemd reports a finite MemoryMax on nix-daemon ("infinity", empty or unreadable: False)."""
+    try:
+        out = run(["systemctl", "show", NIX_DAEMON_UNIT, "-p", "MemoryMax", "--value"],
+                  capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    value = (out.stdout or "").strip()
+    return out.returncode == 0 and value.isdigit() and int(value) > 0
+
+
+def nix_route_held() -> bool:
+    return HOLD_NIX_ROUTE if HOLD_NIX_ROUTE is not None else not nix_daemon_capped()
 STARTED = "started"
 STARTED_REASON = "started; no outcome recorded (hard kill, out of memory or power loss)"
 MAX_ATTEMPTS = 2
@@ -184,6 +205,7 @@ def survey(paths: Paths, state: Path, record: dict, now: datetime) -> Survey:
     """Every installable definition, sorted into "build now" and "skip, because"."""
     entries = record.get("games", {})
     todo, skipped, held = [], {}, {}
+    hold_nix = nix_route_held()                 # observed once per survey
     for game_id, digest in sorted(game.policy_digests(paths).items()):
         try:
             manifest = game.definition(paths, game_id)
@@ -200,7 +222,7 @@ def survey(paths: Paths, state: Path, record: dict, now: datetime) -> Survey:
         if staged_complete(paths, game_id, digest) is not None:
             skipped[game_id] = "staged for this recipe; awaiting the owner's play and accept"
             continue
-        if HOLD_NIX_ROUTE and game_id not in game.RECIPES:   # built by nix-daemon, outside the cap
+        if hold_nix and game_id not in game.RECIPES:   # built by nix-daemon, which reports no hard cap
             skipped[game_id] = AWAITING_CAP_REASON
             held[game_id] = digest
             continue

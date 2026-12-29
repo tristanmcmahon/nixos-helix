@@ -31,6 +31,12 @@ let
                 timer.enable = lib.mkForce false;
               };
             };
+            # Helix CI is an optional feature that runs only under the
+            # arbiter switched off above.
+            ci = {
+              enable = lib.mkForce false;
+              platform.enable = lib.mkForce false;
+            };
           };
       };
   };

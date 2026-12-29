@@ -198,6 +198,10 @@ class Decide(unittest.TestCase):
         self.assertEqual(self.conclusion(input_hash_ok=False), "neutral")
         self.assertEqual(self.conclusion(cancelled=True), "cancelled")
         self.assertEqual(self.conclusion(reset_stopped=True), "neutral")
+        self.assertEqual(self.conclusion(main_started=False), "neutral")
+        self.assertIn("not admitted", v.decide(facts(main_started=False))[1])
+        # Unknown (not reported) changes nothing.
+        self.assertEqual(self.conclusion(main_started=None), "success")
 
     def test_markers_gate_success(self):
         self.assertEqual(self.conclusion(serial=serial(f"HELIX-CI-BOOT {NONCE}")), "neutral")

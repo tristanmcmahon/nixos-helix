@@ -44,22 +44,25 @@ let
   timer = enabled.systemd.timers.hamcomp-compile.timerConfig;
 in
 # The owner enabled the service (charter hamComp/C11; "turn on the compile
-# timer", 2026-12-22) but not yet the timer: the attended first run comes first.
+# timer", 2026-12-22) and, after the attended first run, the timer (hamLife#700).
 assert config.helix.hamcomp.compile.enable;
 assert builtins.hasAttr "hamcomp-compile" config.systemd.services;
-assert !config.helix.hamcomp.compile.timer.enable;
-assert !(builtins.hasAttr "hamcomp-compile" config.systemd.timers);
+assert config.helix.hamcomp.compile.timer.enable;
+assert builtins.hasAttr "hamcomp-compile" config.systemd.timers;
 # Production satisfies every prerequisite: the arbiter, the workspace and the
 # vendored command, so none of the module's assertions refuses.
 assert config.helix.resources.enable && config.helix.hamcomp.workspace.enable;
 assert config.helix.hamcomp.compile.commandAvailable;
 assert refused config == [ ];
-assert lib.hasSuffix " --compile"
+# The arbiter stops compiles on gaming; with the Helix CI platform on, the
+# CI slice is preempted too (--preempt-slice follows --compile).
+assert lib.hasInfix " --compile"
   config.systemd.services.helix-resource-arbiter.serviceConfig.ExecStart;
 # Only under the gaming arbiter: a root admission check and the inhibitor path
 # gate every start; enabling without the arbiter does not evaluate.
-assert lib.hasPrefix "+" unit.ExecCondition;
-assert lib.hasSuffix "/bin/helix-resources admit" unit.ExecCondition;
+# The Helix CI platform, when on, appends its compile gate after this one.
+assert lib.hasPrefix "+" (builtins.head (lib.toList unit.ExecCondition));
+assert lib.hasSuffix "/bin/helix-resources admit" (builtins.head (lib.toList unit.ExecCondition));
 assert service.unitConfig.ConditionPathExists == "!/run/helix-resources/gaming";
 # Fail closed: each missing prerequisite alone makes evaluation refuse, and with
 # all of them present nothing in this module refuses (so the checks are not vacuous).
@@ -79,7 +82,7 @@ assert
   == lib.hasInfix ''"compile-pending"'' (builtins.readFile ../../vendor/hamcomp/hamcomp/cli.py);
 # Strict pause: with the unit enabled the arbiter stops it when a game starts;
 # disabled, the arbiter leaves it alone and nothing is installed.
-assert lib.hasSuffix " --compile"
+assert lib.hasInfix " --compile"
   enabled.systemd.services.helix-resource-arbiter.serviceConfig.ExecStart;
 assert
   !(lib.hasInfix "--compile" disabled.systemd.services.helix-resource-arbiter.serviceConfig.ExecStart);
@@ -103,6 +106,9 @@ assert lib.hasSuffix "-hamcomp-compile-nix.conf" service.environment.NIX_USER_CO
 assert enabled.helix.hamcomp.compile.cores == 4;
 assert enabled.nix.daemonCPUSchedPolicy == "idle";
 # Hourly while idle.
+# Monotonic, so suspended time doesn't count and no tick fires on wake; a start
+# skipped by the gaming Condition still re-arms it (checked on systemd 262).
+assert timer.OnBootSec == "30min";
 assert timer.OnUnitInactiveSec == "1h";
 assert timer.Unit == "hamcomp-compile.service";
 true

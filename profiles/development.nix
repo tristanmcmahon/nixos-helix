@@ -83,6 +83,9 @@ in
       zedAgentSetup
       (callPackage ../packages/hamllm.nix { })
       (callPackage ../packages/hambay.nix { })
+      # The interpreter hamLife's contained verification runs Ham test suites
+      # with (PySide6 included); see the package for why it is separate.
+      (callPackage ../packages/hamlife-verify-python.nix { })
 
       fzf
       dust
