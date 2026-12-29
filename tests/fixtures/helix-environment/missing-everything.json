@@ -1,0 +1,20 @@
+{
+ "arbiter": null,
+ "commissioning": null,
+ "coolercontrol": {
+  "http": 401,
+  "unit": "active"
+ },
+ "cpu_util": null,
+ "cpufreq": null,
+ "description": "No arbiter, no GPU, no Netdata, no hwmon, no report.",
+ "hwmon": null,
+ "knob": null,
+ "name": "missing-everything",
+ "now": 1798531341.0,
+ "nvidia": {
+  "_error": "nvidia-smi: not found"
+ },
+ "revision": "0000000000ab",
+ "synthetic": true
+}

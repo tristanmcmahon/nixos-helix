@@ -185,6 +185,8 @@ helix_timing "subphase=fixture-fan seconds=$((SECONDS - fixture_started))"
 fixture_started=$SECONDS
 python3 tests/test-benchmark-profile.py
 python3 tests/test-game-benchmarks.py
+# helix-environment (hamLife #831): read-only snapshot and shadow engine, offline fixtures only.
+python3 tests/test-helix-environment.py
 python3 tests/test-resource-arbitration.py
 # Helix CI host platform: admission, recovery, scratch image and drop-ins
 # (systemd-analyze verify on throwaway units; offline, no unit started).
