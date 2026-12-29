@@ -11,7 +11,7 @@ import org.kde.plasma.plasma5support as Plasma5Support
 // (~/.local/state/helix/environment/knob.json plus a live read-only snapshot). It shows mode, requested and
 // enforced watts, measured GPU board draw, headroom, override status and why.
 //
-// Profile buttons run `helix-environment knob set <mode>` WITHOUT --apply: the prototype only shows the plan
+// Profile buttons run `helix-environment knob set <mode>` WITHOUT the apply flag: the prototype only shows the plan
 // the CLI would execute. Applying needs the separately reviewed helix-gpu-power-limit@.service and an
 // attended activation (docs/environment-governor.md); until then this applet cannot change anything.
 PlasmoidItem {
@@ -65,10 +65,12 @@ PlasmoidItem {
     }
 
     function refresh() { runner.connectSource("helix-environment knob status --json") }
-    // No --apply, deliberately: see the header.
+    // Never the apply flag, deliberately: see the header (a test asserts it is absent from this file).
     function preview(mode) { runner.connectSource("helix-environment knob set " + mode + " --json") }
 
-    Timer { interval: 5000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refresh() }
+    // Each status call takes a full read-only snapshot, so poll quickly only while the popup is open.
+    Timer { interval: root.expanded ? 5000 : 60000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refresh() }
+    onExpandedChanged: if (expanded) refresh()
 
     compactRepresentation: QQC2.Label {
         text: root.gpu ? root.w(root.gpu.limit_requested_w) : "…"
