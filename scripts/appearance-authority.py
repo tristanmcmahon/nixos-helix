@@ -232,7 +232,8 @@ def inspect(config, state, themes, live):
     else:
         record("Firefox", "UNMANAGED", "native adapter not deployed")
     record("Signal", "LIMITED", "system dark preference; internal palette not verified")
-    record("hamTunes / RGB", "UNMANAGED", "future adapters")
+    record("hamTunes", "UNMANAGED", "future adapter")
+    record("K70 RGB", "UNVERIFIED", "best-effort after publish; inspect keyboard")
     if not live:
         record("Native live appearance", "UNVERIFIED", "no KDE session")
         return rows
