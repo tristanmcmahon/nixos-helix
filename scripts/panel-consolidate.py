@@ -648,19 +648,26 @@ def validate_knob(before, after, action):
         raise ValueError("The knob is not directly after the jewels")
 
 def knob_command(action):
+    """Attended add/remove. A failed add (script error or readback mismatch) removes a knob it created and verifies
+    the removal. A knob that was already on the panel is moved to its rank by `add` and is left where `add` put it
+    if the add then fails: its earlier index is not restored (move it by hand, or run remove-knob)."""
     before = inventory()
     knob_host(before)
+    had_knob = any(w["type"] == KNOB for p in before["panels"] for w in p["widgets"])
     backup()
-    mutate(knob_script(action), "Knob placement requested" if action == "add" else "Knob removal requested")
-    after = inventory()
     try:
+        mutate(knob_script(action), "Knob placement requested" if action == "add" else "Knob removal requested")
+        after = inventory()
         validate_knob(before, after, action)
-    except ValueError as exc:
-        had_knob = any(w["type"] == KNOB for p in before["panels"] for w in p["widgets"])
+    except (ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         if action == "add" and not had_knob:
-            print(f"Knob readback failed ({exc}); removing it again.", file=sys.stderr, flush=True)
-            mutate(knob_script("remove"), "Knob removal requested")
-            validate_knob(before, inventory(), "remove")
+            print(f"Knob add failed ({exc}); removing it again.", file=sys.stderr, flush=True)
+            try:
+                mutate(knob_script("remove"), "Knob removal requested")
+                validate_knob(before, inventory(), "remove")
+            except (ValueError, RuntimeError, subprocess.SubprocessError) as failure:
+                raise RuntimeError(f"Knob add failed and its removal did not verify ({failure}); run remove-knob "
+                                   "--accept or restore the on-disk backup") from exc
         raise
     print(f"Knob {action} verified on panel {knob_host(after)['id']}.")
 

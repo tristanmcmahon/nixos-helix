@@ -417,12 +417,41 @@ assert "org.alienrobot.helixknob" in (ROOT / "scripts/plasmoids-adopt-system.sh"
 panel_src = (ROOT / "scripts/panel-consolidate.py").read_text()
 assert 'KNOB = "org.alienrobot.helixknob"' in panel_src and "--apply" not in panel_src
 assert "helix-gpu-power-limit" not in panel_src
-# Nothing outside the actuation unit's own module may start, enable or want the unit (activation stays attended).
+# Activation stays attended: nothing in the tree may START the unit or apply a limit on its own. Forbidden anywhere
+# outside tests: a systemctl start/enable/restart of the unit, a unit or timer that wants or schedules it. The one
+# owner-run path is the knob's own `--apply` adapter (scripts/helix-environment.py), so it is exempt. The unit's
+# module may declare its mkEnableOption; turning the option on is allowed only in configuration.nix (#282's
+# owner-approved enable, which installs the unit and polkit rule but starts nothing).
+STARTERS = re.compile(
+    r"systemctl\b[^\n]*\b(start|enable|restart|try-restart|reload-or-restart|reenable)\b[^\n]*helix-gpu-power-limit"
+    r"|(wantedBy|wants|requiredBy|requires|bindsTo|partOf|upholds)\b[^\n]*helix-gpu-power-limit"
+    r"|helix-gpu-power-limit[^\n]*\b(wantedBy|requiredBy|startAt|OnCalendar|OnBootSec|OnActiveSec|OnUnitActiveSec)\b"
+    r"|systemd\.timers[^\n]*helix-gpu-power-limit", re.I)
+ENABLES = re.compile(r"gpuPowerLimit(\.enable\s*=|\s*=\s*\{[^}]*\benable\s*=)\s*[^;]*\btrue\b", re.I | re.S)
+START_EXEMPT = {"scripts/helix-environment.py"}
 for f in ROOT.rglob("*"):
     rel = f.relative_to(ROOT).as_posix()
-    if not f.is_file() or rel.startswith((".git/", "vendor/", "tests/")) or f.suffix not in (".nix", ".sh", ".py", ".qml", ".js"):
+    if not f.is_file() or rel.startswith((".git/", "vendor/", "tests/")) or f.suffix not in (
+            ".nix", ".sh", ".py", ".qml", ".js", ".service", ".timer", ".rules", ".conf"):
         continue
     text = f.read_text(errors="replace")
-    assert not re.search(r"(enable|wantedBy|wants|requires)[^\n]*helix-gpu-power-limit", text), rel
+    if rel not in START_EXEMPT:
+        hit = STARTERS.search(text)
+        assert not hit, f"{rel} starts or schedules the actuation unit: {hit.group(0)[:120]}"
+    if f.suffix == ".nix":
+        for m in ENABLES.finditer(text):
+            assert rel == "configuration.nix" and " ".join(m.group(0).split()) == "gpuPowerLimit.enable = true", \
+                f"{rel} turns helix.gpuPowerLimit on: only configuration.nix may, with the plain option line"
+    if rel == "services/gpu-power-limit.nix":  # #282's unit module: a template started only by the owner via polkit
+        assert not re.search(r"\b(wantedBy|startAt|timers)\b", text), "the unit module must not start or schedule the unit"
+# the scope check catches what it should, and lets the reviewed lines through
+for bad in ('systemctl start helix-gpu-power-limit@300.service', 'wantedBy = [ "helix-gpu-power-limit@300.service" ];',
+            'systemd.timers.x.unitConfig.Unit = "helix-gpu-power-limit@300.service";',
+            'SYSTEMCTL Enable helix-gpu-power-limit@default'):
+    assert STARTERS.search(bad), bad
+for fine in ('enable = lib.mkEnableOption "owner-settable NVIDIA power limit (helix-gpu-power-limit@<watts>.service)";',
+             'polkit.addRule(function(action, subject) { if (/^helix-gpu-power-limit@/.test(unit) && verb == "start")'):
+    assert not STARTERS.search(fine), fine
+assert ENABLES.search("helix.gpuPowerLimit.enable = lib.mkForce true;") and ENABLES.search("gpuPowerLimit = { enable = true; };")
 
 print("helix-environment knob: all offline tests passed")

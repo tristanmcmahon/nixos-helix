@@ -7,9 +7,10 @@ let
   # install — decides which version the panel runs. Only the package payload
   # (metadata.json and contents/) is shipped; install.sh and READMEs stay in
   # the repository for development previews. The knob (hamLife #831) is
-  # preview-only: it runs `helix-environment knob status` and dry-run
-  # `knob set` (never --apply), so shipping it enables no unit and applies no
-  # limit; scripts/panel-consolidate.py add-knob places it, attended.
+  # preview-only: it runs `helix-environment knob status` and a dry-run
+  # `knob set` only; it never applies. Shipping it enables no unit and
+  # applies no limit; scripts/panel-consolidate.py add-knob places it,
+  # attended.
   plasmoids = pkgs.runCommand "helix-plasmoids" { } ''
     for id in org.alienrobot.hamstatus org.alienrobot.helixactivity org.alienrobot.helixtasks org.alienrobot.helixknob; do
       mkdir -p "$out/share/plasma/plasmoids/$id"

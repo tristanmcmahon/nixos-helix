@@ -327,6 +327,32 @@ class KnobPlacementTests(unittest.TestCase):
                 panel.knob_command("add")
         self.assertEqual(calls, ["Knob placement requested", "Knob removal requested"])
 
+    def test_a_script_error_during_add_still_removes_and_verifies(self):
+        before, _ = self.with_knob(4)
+        calls = []
+
+        def mutate(js, sentinel):
+            calls.append(sentinel)
+            if sentinel == "Knob placement requested":
+                raise RuntimeError("Plasma did not confirm the change")
+
+        with mock.patch.object(panel, "inventory", side_effect=[before, before]), \
+                mock.patch.object(panel, "backup"), mock.patch.object(panel, "mutate", side_effect=mutate), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            with self.assertRaises(RuntimeError):
+                panel.knob_command("add")
+        self.assertEqual(calls, ["Knob placement requested", "Knob removal requested"])
+
+    def test_a_knob_that_was_already_placed_is_not_removed_by_a_failed_add(self):
+        _, placed = self.with_knob(4)
+        calls = []
+        with mock.patch.object(panel, "inventory", side_effect=[placed]), mock.patch.object(panel, "backup"), \
+                mock.patch.object(panel, "mutate", side_effect=lambda js, s: (calls.append(s), (_ for _ in ()).throw(
+                    RuntimeError("boom")))), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            with self.assertRaises(RuntimeError):
+                panel.knob_command("add")
+        self.assertEqual(calls, ["Knob placement requested"])
+
 
 META_D = "Meta+D,Meta+D,Peek at Desktop"
 

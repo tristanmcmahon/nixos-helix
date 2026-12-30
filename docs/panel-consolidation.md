@@ -213,7 +213,9 @@ agree. It is listed in `PROTOTYPES` too: a preview tolerates it and `undo-previe
 accepted panel, run `python3 scripts/panel-consolidate.py add-knob --accept`. This works only when exactly one
 top-right panel holds hamStatus and the package is installed. It takes the on-disk backup, adds the knob once and
 moves only the knob. It then reads the panel back: every other widget must keep its id, configuration and order.
-If the readback fails, the new knob is removed again. `remove-knob --accept` takes it out. Both are layout
+If the script errors or the readback fails, a knob the command created is removed again and the removal is
+verified. A knob that was already on the panel is moved to its rank by `add-knob`; if that add fails, it is left
+where it is and its earlier position is not restored. `remove-knob --accept` takes it out. Both are layout
 changes only. See [environment-governor.md](environment-governor.md) for what the knob can and cannot do.
 
 ## Retired widgets (owner decision, 15 Dec 2026)
