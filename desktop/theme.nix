@@ -11,6 +11,9 @@ let
   greeterPresentation = import ../packages/helix-greeter-presentation.nix {
     inherit pkgs themeFamily;
   };
+  helixK70 = pkgs.writeShellScriptBin "helix-k70" ''
+    exec ${pkgs.python3}/bin/python3 ${../scripts/helix_k70.py} "$@"
+  '';
   helixTheme = pkgs.writeShellApplication {
     name = "helix-theme";
     runtimeInputs = with pkgs; [
@@ -156,6 +159,7 @@ let
       fi
       authority publish "$selected"
       trap - ERR
+      ${helixK70}/bin/helix-k70 || true
       printf 'Applied Helix Graphite + %s. Run helix-theme --check to verify; restart Steam for its custom CSS to take effect.\n' "$selected"
     '';
   };
@@ -226,6 +230,7 @@ in
       pkgs.kdePackages.breeze-icons
       pkgs.kdePackages.kconfig
       helixTheme
+      helixK70
       plasmaStyle
       applyTheme
       applySteamTheme
