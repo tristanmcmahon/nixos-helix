@@ -366,7 +366,8 @@ assert len(sent) == 1 and "error" in live and he.parse_cooler(live, {"status": "
 sent.clear()
 with patch.object(he.CC_OPENER, "open", fake_open):
     for bad in ("/modes-active/synthetic-mode-quiet", "/sse", "/tokens", "/devices/x/settings/fan1/manual",
-                "/login", "/devices/../tokens/settings", "/devices/../settings", "/devices/./settings", "http://evil/status"):
+                "/login", "/devices/../tokens/settings", "/devices/../settings", "/devices/./settings", "/devices/a.b/settings",
+                "/devices/a%2Fb/settings", "http://evil/status"):
         try:
             he.cc_get(bad, FAKE_TOKEN)
             raise AssertionError(f"cc_get allowed {bad}")
@@ -378,6 +379,106 @@ assert "method" not in he.cc_get.__code__.co_varnames[:he.cc_get.__code__.co_arg
 assert any(isinstance(h, he._NoRedirect) for h in he.CC_OPENER.handlers)
 assert not any(type(h) is urllib.request.HTTPRedirectHandler for h in he.CC_OPENER.handlers)
 assert not any(isinstance(h, urllib.request.ProxyHandler) and h.proxies for h in he.CC_OPENER.handlers)
+
+# the token goes only to an active coolercontrold that gave its exact handshake answer
+for handshake, unit in (({"shake": False}, "active"), ({"shake": True, "x": 1}, "active"), ({"shake": True}, "inactive"),
+                        (None, "active")):
+    replies["/handshake"] = handshake
+    sent.clear()
+    with tempfile.TemporaryDirectory() as tmp, patch.object(he.CC_OPENER, "open", fake_open), \
+            patch.object(he, "_run", lambda *a, u=unit, **k: u), \
+            patch.object(he, "load_cc_token", lambda path=None: (FAKE_TOKEN, "configured")), \
+            patch.object(he, "CC_TOKEN_FILE", pathlib.Path(tmp) / "present"):
+        (pathlib.Path(tmp) / "present").write_text("x")
+        live = he.LiveSource().coolercontrol()
+    assert [r.full_url for r in sent] == [he.COOLERCONTROL + "/handshake"], (handshake, unit)
+    assert all(r.get_header("Authorization") is None for r in sent)
+    assert live["token"].startswith("withheld") and "reads" not in live, live
+    assert any("withheld" in i for i in he.build_snapshot(he.FixtureSource({**idle_raw, "coolercontrol": live}))["issues"])
+replies["/handshake"] = {"shake": True}
+# device uids that are not plain [A-Za-z0-9_-] are skipped, never sent
+odd_status = {"devices": [{"uid": u, "status_history": [{"timestamp": "x", "temps": [],
+                                                           "channels": [{"name": "fan1", "rpm": 1, "duty": 1}]}]}
+                          for u in ("../tokens", "a b", "a.b", "a%2Fb", "x" * 129, 7, "good_uid-1")]}
+sent.clear()
+with patch.object(he.CC_OPENER, "open", lambda r, timeout=None: (sent.append(r), FakeResponse(
+        odd_status if r.full_url.endswith("/status") else replies.get(r.full_url.removeprefix(he.COOLERCONTROL), {})))[1]), \
+        patch.object(he, "_run", lambda *a, **k: "active"), \
+        patch.object(he, "load_cc_token", lambda path=None: (FAKE_TOKEN, "configured")):
+    he.LiveSource().coolercontrol()
+settings_sent = [r.full_url for r in sent if r.full_url.endswith("/settings")]
+assert settings_sent == [he.COOLERCONTROL + "/devices/good_uid-1/settings"], settings_sent
+# the budget starts at provider start: a slow systemctl leaves no time for token reads
+clock = [1000.0]
+sent.clear()
+with patch.object(he.CC_OPENER, "open", fake_open), patch.object(he.time, "monotonic", lambda: clock[0]), \
+        patch.object(he, "_run", lambda *a, **k: (clock.__setitem__(0, clock[0] + 10), "active")[1]), \
+        patch.object(he, "load_cc_token", lambda path=None: (FAKE_TOKEN, "configured")):
+    live = he.LiveSource().coolercontrol()
+assert all(v == {"error": "skipped: read budget spent"} for v in live["reads"].values()), live["reads"]
+assert [r.full_url for r in sent] == [he.COOLERCONTROL + "/handshake"]
+
+# --- malformed CoolerControl answers blank only the CoolerControl readings (wrong-shapes cases)
+WRONG_SHAPES = [
+    "not an object", ["a", "list"], {"unit": "active", "http": "200"}, {"unit": "active", "http": 200, "reads": "x"},
+    {"unit": "active", "http": 200, "token": "configured", "reads": {"/status": {"http": 200, "body": "x"}}},
+    {"unit": "active", "http": 200, "token": "configured", "reads": {"/status": {"http": 200, "body": {"devices": "x"}}}},
+    {"unit": "active", "http": 200, "token": "configured", "reads": {"/status": {"http": 200, "body": {"devices": [
+        {"uid": "u", "status_history": ["x"]}]}}}},
+    {"unit": "active", "http": 200, "token": "configured", "reads": {"/status": {"http": 200, "body": {"devices": [
+        {"uid": "u", "status_history": [{"timestamp": 5, "channels": [{"name": "f", "rpm": "fast", "duty": [1]}],
+                                         "temps": [{"name": None, "temp": "hot"}]}]}]}},
+        "/devices": {"http": 200, "body": {"devices": [{"uid": "u", "info": {"channels": ["x"], "temps": 3}}]}},
+        "/modes-active": {"http": 200, "body": ["x"]}, "/modes": {"http": 200, "body": {"modes": "x"}},
+        "/profiles": {"http": 200, "body": {"profiles": [None]}},
+        "/devices/u/settings": {"http": 200, "body": {"settings": {"channel_name": "f"}}}}},
+]
+for shape in WRONG_SHAPES:
+    raw = {**copy.deepcopy(idle_raw), "coolercontrol": shape}
+    s = snap_of(raw)
+    cc = s["cooling"]["coolercontrol"]
+    assert cc["readings"] in ("ok", "unavailable") and isinstance(cc["fans"], list), shape
+    assert s["gpu"]["available"] and s["workload"]["classification"]["value"] == snap_of(idle_raw)["workload"]["classification"]["value"]
+    he.render_snapshot(s)
+    for profile in he.PROFILES:
+        d = he.decide(s, profile, None, 0)
+        assert d["proposal"] == he.decide(snap_of(idle_raw), profile, None, 0)["proposal"], shape
+        he.render_decision(d)
+assert he.cooling_readings({"cooling": {"coolercontrol": {"readings": "ok", "mode": None, "temps": "x", "fans": [1]}}}) == []
+
+# --- runtime backstop: across every fixture, every HTTP request the tool makes is a body-less GET
+seen: list = []
+
+
+def record(request, timeout=None):
+    seen.append(request)
+    raise urllib.error.URLError("backstop: recorded, not sent")
+
+
+def served(raw_cc):
+    bodies = {"/handshake": {"shake": True}, **{k: v.get("body") for k, v in (raw_cc.get("reads") or {}).items()}}
+    return lambda request, timeout=None: (seen.append(request), FakeResponse(
+        bodies.get(request.full_url.removeprefix(he.COOLERCONTROL), {})))[1]
+
+
+with patch.object(he.LOOPBACK, "open", record), patch.object(urllib.request, "urlopen", record):
+    for fx in sorted(FIXTURES.glob("*.json")):
+        data = json.loads(fx.read_text())
+        for raw in data.get("samples", [data]):
+            if "nvidia" not in raw or isinstance(raw.get("nvidia"), dict) and "_hang" in raw["nvidia"]:
+                continue
+            with patch.object(he.CC_OPENER, "open", record):
+                snap_of(raw)  # fixtures replay recorded answers: no request may be issued at all
+            cc_raw = raw.get("coolercontrol")
+            if isinstance(cc_raw, dict) and cc_raw.get("reads"):
+                with patch.object(he.CC_OPENER, "open", served(cc_raw)), patch.object(he, "_run", lambda *a, **k: "active"), \
+                        patch.object(he, "load_cc_token", lambda path=None: (FAKE_TOKEN, "configured")):
+                    he.LiveSource().coolercontrol()
+assert seen, "the backstop saw the live reader's requests"
+for r in seen:
+    assert isinstance(r, urllib.request.Request) and r.get_method() == "GET" and r.data is None, r
+    assert r.host == "127.0.0.1:11987" and (r.full_url.removeprefix(he.COOLERCONTROL) in he.CC_READ_PATHS
+                                             or he.CC_SETTINGS_PATH.fullmatch(r.full_url.removeprefix(he.COOLERCONTROL)))
 
 # --- the token file: unconfigured unless present, 0600 and owned, never echoed
 with tempfile.TemporaryDirectory() as tmp:
@@ -469,6 +570,8 @@ for mutant in ('def decide(x):\n    open("/sys/x", "w")\n', 'def decide(x):\n   
 # --- static guard, by AST: CoolerControl (and every HTTP request) is GET-only, through cc_get alone.
 # No write method can be named, no request can carry a body, and only cc_get may build a Request or use CC_OPENER.
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+REQUEST_FIELDS = {"method", "data", "get_method"}
+NETWORK_TOOLS = {"curl", "wget", "http", "https", "httpie", "xh", "nc", "ncat", "netcat", "socat", "telnet"}
 REQUEST_HOMES = {"cc_get"}
 
 
@@ -495,8 +598,25 @@ def http_violations(text: str) -> list[str]:
             for mod in mods:
                 if mod.split(".")[0] in ("http", "requests", "httpx", "socket", "aiohttp") or mod == "urllib3":
                     found.append(f"import {mod} in {home(node)}")
-        if isinstance(node, ast.Attribute) and node.attr == "get_method" and isinstance(parent.get(node), ast.Assign):
-            found.append(f"get_method override in {home(node)}")
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in ("urllib", "importlib"):
+            found.append(f"from {node.module} import in {home(node)}")
+        if isinstance(node, ast.Import) and any(a.name.split(".")[0] == "importlib" for a in node.names):
+            found.append(f"import importlib in {home(node)}")
+        if isinstance(node, ast.Name) and node.id == "__import__":
+            found.append(f"__import__ in {home(node)}")
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                for tn in ast.walk(target):
+                    if isinstance(tn, ast.Attribute) and tn.attr in REQUEST_FIELDS:
+                        found.append(f"assignment to .{tn.attr} in {home(node)}")
+                    if isinstance(tn, ast.Name) and tn.id in REQUEST_FIELDS and isinstance(parent.get(node), ast.ClassDef):
+                        found.append(f"class attribute {tn.id} in {parent[node].name}")
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in REQUEST_FIELDS \
+                and isinstance(parent.get(node), ast.ClassDef):
+            found.append(f"method override {node.name} in {parent[node].name}")
+        if isinstance(node, (ast.List, ast.Tuple)) and node.elts and isinstance(node.elts[0], ast.Constant) \
+                and str(node.elts[0].value).split("/")[-1] in NETWORK_TOOLS:
+            found.append(f"network tool {node.elts[0].value} in {home(node)}")
         if not isinstance(node, ast.Call):
             continue
         f = node.func
@@ -513,6 +633,15 @@ def http_violations(text: str) -> list[str]:
                 found.append(f"Request with a body in {home(node)}")
         if name == "urlopen":
             found.append(f"urlopen in {home(node)}")
+        if name == "open" and isinstance(f, ast.Attribute) and owner not in ("CC_OPENER", "LOOPBACK", "os"):
+            found.append(f"{ast.unparse(f)} in {home(node)}: only CC_OPENER, LOOPBACK and os may .open")
+        if name == "build_opener" and home(node) != "<module>":
+            found.append(f"build_opener in {home(node)}: openers are built once, at module level")
+        if name == "getattr" and node.args and any(isinstance(n, ast.Name) and n.id in ("urllib", "http", "socket", "os")
+                                                   for n in ast.walk(node.args[0])):
+            found.append(f"getattr on a network/os module in {home(node)}")
+        if owner == "os" and name and (name in ("system", "popen") or name.startswith(("exec", "spawn", "posix_spawn"))):
+            found.append(f"os.{name} in {home(node)}")
         if name == "open" and owner in ("CC_OPENER", "LOOPBACK"):
             if len(node.args) > 1 or "data" in kw:
                 found.append(f"{owner}.open with a body in {home(node)}")
@@ -536,7 +665,17 @@ for mutant in ('def cc_get(p):\n    urllib.request.Request(u, method="POST")\n',
                'def other(p):\n    urllib.request.urlopen(u)\n',
                'def other(p):\n    m = "put"\n',
                'import http.client\n',
-               'def cc_get(p):\n    req.get_method = lambda: "X"\n'):
+               'def cc_get(p):\n    req.get_method = lambda: "X"\n',
+               'from urllib.request import Request\n', 'from urllib import request\n', 'import importlib\n',
+               'def f():\n    __import__("urllib.request")\n', 'def f():\n    getattr(urllib.request, "url" + "open")(u)\n',
+               'def f():\n    os.system("curl x")\n', 'def f():\n    os.popen("x")\n',
+               'def f():\n    _run(["curl", "-X", "x", "http://127.0.0.1:11987/modes-active/x"], 1)\n',
+               'def f():\n    subprocess.run(["/usr/bin/wget", "u"])\n', 'def f():\n    run(["nc", "127.0.0.1", "11987"])\n',
+               'def f():\n    opener = urllib.request.build_opener()\n',
+               'def f():\n    pathlib.Path(u).open()\n', 'def f():\n    other_opener.open(req)\n',
+               'def cc_get(p):\n    req.method = "X"\n', 'def cc_get(p):\n    req.data = b"{}"\n',
+               'class R(urllib.request.Request):\n    method = "X"\n',
+               'class R(urllib.request.Request):\n    def get_method(self):\n        return "X"\n'):
     assert http_violations(mutant), mutant
 
 print("helix-environment: all offline tests passed")

@@ -43,17 +43,35 @@ The owner decided on a genuinely read-only CoolerControl integration with no coo
 reader keeps to that in code, whatever token it is handed:
 
 - `cc_get` is the only function that talks to CoolerControl. It takes no method or body argument, builds only a
-  body-less `GET` to `127.0.0.1:11987`, accepts only the paths listed above (`CC_READ_PATHS` plus one
-  device-settings pattern), never follows a redirect and never uses an environment proxy. Anything else raises
-  before a byte is sent.
-- `tests/test-helix-environment.py` has an AST guard: no `POST`/`PUT`/`PATCH`/`DELETE` string anywhere in the tool,
-  no `Request` outside `cc_get`, none without `method="GET"`, none with a body, no `urlopen`, no `http.client`,
-  `requests` or `socket`, and no way to reach CoolerControl around `cc_get`. Injected mutants prove the guard
-  fires. A fake opener checks every request the live reader sends: GET, no body, allowlisted path, credentials
-  only on authenticated reads.
-- Each request has a 1 s timeout and all authenticated reads share a 2.5 s budget inside the provider's 3 s
-  bound. A down daemon, a timeout or an answer larger than 8 MB makes only the CoolerControl section unavailable.
-  The token is loaded and sent only after a plain `2xx` handshake. A `401`/`403` stops the reads at once and is reported ("token rejected"); nothing is retried.
+  body-less `GET` to `127.0.0.1:11987` and accepts only the paths listed above (`CC_READ_PATHS`, plus
+  `/devices/{uid}/settings` for a uid of 1 to 128 characters from `[A-Za-z0-9_-]`; other uids are skipped). It
+  never follows a redirect and never uses an environment proxy. Anything else raises before a byte is sent.
+- `tests/test-helix-environment.py` has an AST guard. It forbids:
+  - a `POST`, `PUT`, `PATCH` or `DELETE` string anywhere in the tool;
+  - a `Request` outside `cc_get`, without `method="GET"`, or with a body;
+  - `urlopen`, `build_opener` outside module level, and `.open` on anything but `CC_OPENER`, `LOOPBACK` or `os`;
+  - `http`, `requests` or `socket` imports, `from urllib… import`, `importlib`, `__import__`, and `getattr` on a
+    network or os module;
+  - `os.system`, `os.popen`, `exec*` and `spawn*`, and command lines that start with `curl`, `wget`, `nc` or
+    similar tools;
+  - assignment to `.method`, `.data` or `.get_method`, including class-level overrides;
+  - any way to reach CoolerControl around `cc_get`.
+
+  Injected mutants prove each rule fires. At runtime, a fake opener checks every request the live reader sends.
+  A backstop also patches both openers and `urlopen` across every fixture. Every request must be a body-less GET
+  to an allowlisted path, with credentials only on token reads.
+- One budget of 2.5 s covers every CoolerControl read, counted from the start of the provider. Each read's timeout
+  is 1 s or whatever is left of the budget, whichever is less (the handshake may take up to 1.5 s). Reads that would
+  start after the budget are skipped, not waited for. The hard cap is the snapshot deadline (`DEADLINE_S`, 5 s): a
+  provider still blocked at that point is abandoned and its section is marked unavailable.
+- A down daemon, a timeout, an answer larger than 8 MB or a malformed answer makes only the CoolerControl readings
+  unavailable. A malformed answer never breaks the snapshot or the decision, and the `WRONG_SHAPES` test cases
+  prove it.
+- The token is read and sent only when `coolercontrold.service` is active and `/handshake` answered `2xx` with
+  exactly `{"shake": true}`. Otherwise it is withheld and the snapshot says so. While the daemon is down, another
+  local process could listen on port 11987 and collect a token. These checks narrow that window but cannot close
+  it: proving who owns the listening socket would need root.
+- A `401` or `403` stops the reads at once and is reported ("token rejected"). Nothing is retried.
 - The engine may cite these values in explanations (`cooling_readings` in the decision, and a hot CPU names a fan
   reading), always prefixed `reading:` and marked "never acted on". Readings never change a decision: a test
   checks every profile gives the same proposal with and without them. The governor's only variable is still the
@@ -64,17 +82,21 @@ password or session, and it uses no credentials unless the owner provides this f
 read-only access tokens: in its UI, the token dialog has a **Write Access** switch ("When disabled, the token can
 only read data"). To enable readings:
 
-1. Open the CoolerControl UI (`helix-monitor cooling`), then Access, then Access Tokens, and create a token with a
-   label such as `helix-environment read-only`, **Write Access off**, and an expiry if wanted.
+1. Open the CoolerControl UI (`helix-monitor cooling`), then Access, then Access Tokens. If a token with Write
+   Access on already exists for this purpose, delete it. Create a token with a label such as
+   `helix-environment read-only`, **Write Access off**, and an expiry if wanted.
 2. Save the token it shows (once) to `~/.config/helix/coolercontrol-readonly.token`, with nothing else in the file,
    then `chmod 600` it. `HELIX_COOLERCONTROL_TOKEN_FILE` overrides the path.
-3. Check that the token list shows Write Access "No" for it.
+3. Check that the token list shows Write Access **"No"** for it. If it shows "Yes", delete it and start again.
 
-The file must be a regular file (not a symlink) owned by the user with mode `0600`, and must hold one `cc_...`
-token. Otherwise it is refused and the reason is shown without the file's contents. The token is sent only as an
+The file must be a regular file (not a symlink; it is opened with `O_NOFOLLOW` and `O_NONBLOCK`) owned by the user
+with mode `0600`, and must hold one `cc_...` token. Otherwise it is refused and the reason is shown without the file's contents. The token is sent only as an
 `Authorization: Bearer` header to loopback. It is never printed, logged or stored in a snapshot. Delete the token in
-the CoolerControl UI to revoke it. Never give the tool a token with Write Access on: the code would still only
-send GETs, but anyone who could read the file could change cooling.
+the CoolerControl UI to revoke it.
+
+**A token with Write Access is unacceptable under the owner's requirement of no cooling write permission.** The tool
+would still send only GETs, but the token itself would grant writes to anyone who could read the file. The tool
+cannot see a token's scope, so the owner's check in step 3 is the control.
 
 ## Shadow policy engine
 

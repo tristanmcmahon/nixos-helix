@@ -43,7 +43,6 @@ import sys
 import threading
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -67,9 +66,11 @@ CC_TOKEN_FILE = pathlib.Path(os.environ.get("HELIX_COOLERCONTROL_TOKEN_FILE") or
     pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config")) / "helix/coolercontrol-readonly.token"))
 # The only CoolerControl requests this tool can make: GET, to these loopback paths (plus one device's settings).
 CC_READ_PATHS = ("/handshake", "/status", "/devices", "/modes-active", "/modes", "/profiles")
-CC_SETTINGS_PATH = re.compile(r"/devices/(?!\.{1,2}/)[A-Za-z0-9._%-]{1,200}/settings")
-CC_HTTP_TIMEOUT_S = 1.0
-CC_BUDGET_S = 2.5          # all authenticated reads together; the rest are skipped, not waited for
+CC_UID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+CC_SETTINGS_PATH = re.compile(r"/devices/[A-Za-z0-9_-]{1,128}/settings")
+CC_HANDSHAKE_BODY = {"shake": True}  # what coolercontrold answers; anything else gets no token
+CC_HTTP_TIMEOUT_S = 1.0    # per read, and never more than what is left of the budget
+CC_BUDGET_S = 2.5          # every CoolerControl read, from provider start; later reads are skipped, not waited for
 CC_MAX_BODY = 8 * 1024 * 1024
 CC_MAX_DEVICES = 8
 HWMON = pathlib.Path("/sys/class/hwmon")
@@ -183,7 +184,7 @@ def load_cc_token(path: pathlib.Path | None = None) -> tuple[str | None, str]:
     """Read the owner's read-only token file, or explain why not. Never returns or logs file contents on error."""
     path = path or CC_TOKEN_FILE
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     except FileNotFoundError:
         return None, "unconfigured"
     except OSError as error:
@@ -285,22 +286,29 @@ class LiveSource:
         return out
 
     def coolercontrol(self) -> dict[str, Any]:
+        end = time.monotonic() + min(CC_BUDGET_S, self.timeout)  # the budget covers every read, from provider start
         unit = _run(["systemctl", "is-active", "coolercontrold.service"], self.timeout, check=False)
         out: dict[str, Any] = {"unit": unit}
         try:
-            out["http"], out["handshake"] = cc_get("/handshake", timeout=min(self.timeout, 1.5))
+            out["http"], out["handshake"] = cc_get("/handshake", timeout=max(0.1, min(1.5, end - time.monotonic())))
         except urllib.error.HTTPError as error:
             out["http"] = error.code
         except (OSError, ValueError) as error:
             out["error"] = str(getattr(error, "reason", error))[:160]
             return out
+        # A credential goes only to a running coolercontrold that answered its own handshake. While the daemon is
+        # down, another local process could listen on 11987; the unit check and the exact answer narrow that window
+        # (the listener's owner cannot be verified without root).
         if not 200 <= out["http"] < 300:
-            return out  # no credential is sent to anything but a plain answering loopback daemon
+            return out
+        if unit != "active" or out.get("handshake") != CC_HANDSHAKE_BODY:
+            if os.path.lexists(CC_TOKEN_FILE):  # existence only; the file is not opened
+                out["token"] = "withheld: coolercontrold not active or its handshake not recognised"
+            return out
         token, out["token"] = load_cc_token()
         if token is None:
             return out
         reads: dict[str, Any] = {}
-        end = time.monotonic() + min(CC_BUDGET_S, self.timeout)
 
         def read(path: str) -> dict[str, Any]:
             if time.monotonic() >= end:
@@ -321,10 +329,8 @@ class LiveSource:
         fan_devices = [d.get("uid") for d in status.get("devices", []) if isinstance(d, dict) and d.get("uid")
                        and any(c.get("rpm") is not None or c.get("duty") is not None
                                for e in d.get("status_history", []) for c in e.get("channels", []) if isinstance(c, dict))]
-        for uid in fan_devices[:CC_MAX_DEVICES]:
-            path = f"/devices/{urllib.parse.quote(str(uid), safe='')}/settings"
-            if CC_SETTINGS_PATH.fullmatch(path):
-                reads[path] = read(path)
+        for uid in [u for u in fan_devices if isinstance(u, str) and CC_UID.fullmatch(u)][:CC_MAX_DEVICES]:
+            reads[f"/devices/{uid}/settings"] = read(f"/devices/{uid}/settings")
         out["reads"] = reads
         return out
 
@@ -636,12 +642,25 @@ def _cc_age(timestamp: Any, now: float) -> float | None:
 
 
 def parse_cooler(raw: dict[str, Any] | None, meta: dict[str, Any], now: float | None = None) -> dict[str, Any]:
-    """CoolerControl reachability and, with an owner-provided read-only token, its fan/temp/mode readings."""
+    """CoolerControl reachability and readings. A malformed answer blanks only the readings, never the snapshot."""
+    try:
+        return _parse_cooler(raw, meta, now)
+    except (AttributeError, KeyError, TypeError, ValueError, IndexError) as error:
+        unit = raw.get("unit", "unknown") if isinstance(raw, dict) else "unknown"
+        return {"mode": unavailable("CoolerControl GET /modes-active", "malformed answer"), "fans": [], "temps": [],
+                "readings": "unavailable", "note": CC_READINGS_NOTE, "unit": unit if isinstance(unit, str) else "unknown",
+                "api": f"malformed CoolerControl answer ({type(error).__name__})", "status": "degraded",
+                "access": "unknown: answer could not be read"}
+
+
+def _parse_cooler(raw: Any, meta: dict[str, Any], now: float | None) -> dict[str, Any]:
     base = {"mode": unavailable("CoolerControl GET /modes-active", "no readings"), "fans": [], "temps": [],
             "readings": "unavailable", "note": CC_READINGS_NOTE}
     if raw is None:
         return {**base, "unit": "unknown", "api": f"unavailable ({meta.get('status')})", "status": "unavailable",
                 "access": "none"}
+    if not isinstance(raw, dict):
+        raise TypeError("provider answer is not an object")
     unit = raw.get("unit") or "unknown"
     if "http" not in raw:
         return {**base, "unit": unit, "api": f"unreachable: {raw.get('error', 'no answer')}", "status": "disconnected",
@@ -652,6 +671,8 @@ def parse_cooler(raw: dict[str, Any] | None, meta: dict[str, Any], now: float | 
     status = "ok" if unit == "active" else "degraded"
     token = raw.get("token", "unconfigured")
     reads = raw.get("reads") or {}
+    if not isinstance(reads, dict) or not isinstance(code, int):
+        raise TypeError("reads or handshake status malformed")
     if token == "unconfigured":
         access = "none: no read-only token configured; readings need one (credential-free handshake only)"
     elif token != "configured":
@@ -679,7 +700,7 @@ def parse_cooler(raw: dict[str, Any] | None, meta: dict[str, Any], now: float | 
     settings: dict[tuple[str, str], str] = {}
     for path, entry in reads.items():
         if path.startswith("/devices/") and path.endswith("/settings"):
-            uid = urllib.parse.unquote(path[len("/devices/"):-len("/settings")])
+            uid = path[len("/devices/"):-len("/settings")]
             for s in (_cc_body(reads, path) or {}).get("settings", []) or []:
                 if not isinstance(s, dict) or not s.get("channel_name"):
                     continue
@@ -734,6 +755,13 @@ def parse_cooler(raw: dict[str, Any] | None, meta: dict[str, Any], now: float | 
 
 def cooling_readings(snap: dict[str, Any], limit: int = 6) -> list[str]:
     """Human-readable CoolerControl readings for explanations. Labelled as readings; never acted on."""
+    try:
+        return _cooling_readings(snap, limit)
+    except (AttributeError, KeyError, TypeError, ValueError, IndexError):
+        return []
+
+
+def _cooling_readings(snap: dict[str, Any], limit: int) -> list[str]:
     cc = snap.get("cooling", {}).get("coolercontrol") or {}
     if cc.get("readings") != "ok":
         return []
@@ -883,7 +911,7 @@ def build_snapshot(source: Any, deadline: float = DEADLINE_S) -> dict[str, Any]:
             issues.append(f"{label}: {s['status']}" + (f" - {s.get('note')}" if s.get("note") else ""))
     if cooler["status"] != "ok":
         issues.append(f"CoolerControl: {cooler['status']} ({cooler['api']})")
-    elif cooler["access"].startswith(("none: refused", "token rejected")):
+    if cooler["access"].startswith(("none: refused", "none: withheld", "token rejected")):
         issues.append(f"CoolerControl readings: {cooler['access']}")
     if raw.get("commissioning") is None:
         issues.append("fan commissioning report missing: fan identity unknown")
