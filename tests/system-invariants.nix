@@ -126,4 +126,8 @@ import ./lib/named-checks.nix [
     name = "helix-ci-shadow";
     value = import ./invariants/helix-ci-shadow.nix context;
   }
+  {
+    name = "gpu-power-limit";
+    value = import ./invariants/gpu-power-limit.nix context;
+  }
 ]
