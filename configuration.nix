@@ -30,6 +30,7 @@ in
     ./desktop/applications.nix
     ./desktop/fonts.nix
     ./desktop/ghostty.nix
+    ./desktop/hamshell.nix
     ./desktop/browsers.nix
     ./desktop/onepassword.nix
     ./desktop/theme.nix
