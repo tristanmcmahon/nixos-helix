@@ -21,4 +21,5 @@ assert !config.programs.coolercontrol.enable;
 assert !(builtins.elem "nct6775" config.boot.kernelModules);
 assert !(builtins.elem "helix-monitor" packageNames);
 assert !(builtins.elem "helix-fan-commission" packageNames);
+assert !(builtins.elem "helix-environment" packageNames);
 true

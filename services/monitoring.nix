@@ -19,6 +19,22 @@ let
     '';
   };
 
+  # Read-only power and cooling snapshot plus the shadow policy engine (hamLife
+  # #831, docs/environment-governor.md). An on-demand foreground command, not a
+  # service: it reads the arbiter, nvidia-smi, hwmon, the local Netdata child
+  # and the commissioning report, and never writes to hardware. nvidia-smi
+  # comes from the system PATH, as for helix-benchmark.
+  environmentCommand = pkgs.writeShellApplication {
+    name = "helix-environment";
+    runtimeInputs = [
+      pkgs.python3
+      pkgs.systemd
+    ];
+    text = ''
+      exec python3 ${../scripts/helix-environment.py} "$@"
+    '';
+  };
+
   monitorCommand = pkgs.writeShellApplication {
     name = "helix-monitor";
     runtimeInputs = [
@@ -26,6 +42,7 @@ let
       pkgs.systemd
       pkgs.xdg-utils
       fanCommissionCommand
+      environmentCommand
     ];
     text = ''
       case ''${1:-netdata} in
@@ -47,11 +64,15 @@ let
       status)
         exec systemctl --no-pager --full status coolercontrold.service netdata.service
         ;;
+      environment)
+        shift
+        exec helix-environment "''${@:-explain}"
+        ;;
       --help|-h)
-        printf 'Usage: helix-monitor [netdata|fans|commission|inventory|restore|status]\n'
+        printf 'Usage: helix-monitor [netdata|fans|commission|inventory|restore|status|environment]\n'
         ;;
       *)
-        printf 'Usage: helix-monitor [netdata|fans|commission|inventory|restore|status]\n' >&2
+        printf 'Usage: helix-monitor [netdata|fans|commission|inventory|restore|status|environment]\n' >&2
         exit 2
         ;;
       esac
@@ -96,6 +117,7 @@ in
 
     environment.systemPackages = [
       fanCommissionCommand
+      environmentCommand
       monitorCommand
       monitorLauncher
     ];

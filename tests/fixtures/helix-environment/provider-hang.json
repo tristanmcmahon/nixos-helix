@@ -1,0 +1,199 @@
+{
+ "arbiter": {
+  "daemon": "active",
+  "mtime": 1798519671.3686357,
+  "status": "idle"
+ },
+ "commissioning": {
+  "applied": true,
+  "completed": true,
+  "generated_at": "2026-08-25T04:16:30Z",
+  "results": [
+   {
+    "baseline_rpm": 618,
+    "channel": "fan2",
+    "device": "nct6798",
+    "high_rpm": 1331,
+    "label": "fan2",
+    "lowest_stable_duty": 40,
+    "safe_floor": 50
+   },
+   {
+    "baseline_rpm": 727,
+    "channel": "fan1",
+    "device": "nct6798",
+    "high_rpm": 1421,
+    "label": "fan1",
+    "lowest_stable_duty": 40,
+    "safe_floor": 50
+   }
+  ],
+  "skipped": [
+   "nct6798 \u00b7 fan5: 3802 RPM is protected as a high-speed auxiliary",
+   "nct6798 \u00b7 fan7: no spinning fan detected",
+   "nct6798 \u00b7 fan3: no spinning fan detected",
+   "nct6798 \u00b7 fan6: no spinning fan detected",
+   "nct6798 \u00b7 fan4: no spinning fan detected"
+  ]
+ },
+ "coolercontrol": {
+  "_hang": 30
+ },
+ "cpu_util": {
+  "netdata": {
+   "data": [
+    [
+     1798531340.0,
+     0,
+     0,
+     0,
+     0.0751644,
+     0.3632962,
+     5.5497405,
+     1.6348266,
+     0.4071151,
+     0.1941704
+    ]
+   ],
+   "labels": [
+    "time",
+    "guest_nice",
+    "guest",
+    "steal",
+    "softirq",
+    "irq",
+    "user",
+    "system",
+    "nice",
+    "iowait"
+   ]
+  }
+ },
+ "cpufreq": {
+  "khz": [
+   4398450,
+   3519831,
+   3519817,
+   4399788,
+   4399842,
+   3519276,
+   3519446,
+   3519840,
+   4399802,
+   4399431,
+   3519296,
+   3519584,
+   3519630,
+   4399798,
+   4399432,
+   4399720
+  ],
+  "psi": "some avg10=0.00 avg60=0.01 avg300=0.05 total=839038512\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+ },
+ "description": "nvidia-smi and CoolerControl never answer.",
+ "hwmon": {
+  "k10temp": [
+   {
+    "temp1_input": "67750",
+    "temp1_label": "Tctl",
+    "temp3_input": "62750",
+    "temp3_label": "Tccd1"
+   }
+  ],
+  "nct6798": [
+   {
+    "beep_enable": "0",
+    "fan1_input": "1229",
+    "fan2_input": "1026",
+    "fan3_input": "0",
+    "fan4_input": "0",
+    "fan5_input": "3890",
+    "fan6_input": "0",
+    "fan7_input": "0",
+    "in0_input": "1248",
+    "in10_input": "464",
+    "in11_input": "992",
+    "in12_input": "1040",
+    "in13_input": "1008",
+    "in14_input": "1008",
+    "in1_input": "1024",
+    "in2_input": "3376",
+    "in3_input": "3392",
+    "in4_input": "1000",
+    "in5_input": "784",
+    "in6_input": "1024",
+    "in7_input": "3376",
+    "in8_input": "3264",
+    "in9_input": "1808",
+    "pwm1": "128",
+    "pwm1_enable": "1",
+    "pwm2": "128",
+    "pwm2_enable": "1",
+    "pwm3": "219",
+    "pwm3_enable": "5",
+    "pwm4": "219",
+    "pwm4_enable": "5",
+    "pwm5": "148",
+    "pwm5_enable": "5",
+    "pwm6": "255",
+    "pwm6_enable": "5",
+    "pwm7": "255",
+    "pwm7_enable": "0",
+    "temp10_input": "0",
+    "temp10_label": "PCH_CHIP_CPU_MAX_TEMP",
+    "temp11_input": "0",
+    "temp11_label": "PCH_CHIP_TEMP",
+    "temp12_input": "0",
+    "temp12_label": "PCH_CPU_TEMP",
+    "temp13_input": "67000",
+    "temp13_label": "TSI0_TEMP",
+    "temp14_input": "70375",
+    "temp14_label": "TSI1_TEMP",
+    "temp1_input": "38000",
+    "temp1_label": "SYSTIN",
+    "temp2_input": "40000",
+    "temp2_label": "CPUTIN",
+    "temp3_input": "25000",
+    "temp3_label": "AUXTIN0",
+    "temp4_input": "60000",
+    "temp4_label": "AUXTIN1",
+    "temp5_input": "26000",
+    "temp5_label": "AUXTIN2",
+    "temp6_input": "26000",
+    "temp6_label": "AUXTIN3",
+    "temp7_input": "38000",
+    "temp7_label": "AUXTIN4",
+    "temp8_input": "40000",
+    "temp8_label": "PECI Agent 0 Calibration",
+    "temp9_input": "70000",
+    "temp9_label": "SMBUSMASTER 1"
+   }
+  ],
+  "nvme": [
+   {
+    "temp1_input": "44850",
+    "temp1_label": "Composite",
+    "temp2_input": "44850",
+    "temp2_label": "Sensor 1",
+    "temp3_input": "65850",
+    "temp3_label": "Sensor 2"
+   },
+   {
+    "temp1_input": "40850",
+    "temp1_label": "Composite",
+    "temp2_input": "40850",
+    "temp2_label": "Sensor 1",
+    "temp3_input": "40850",
+    "temp3_label": "Sensor 2"
+   }
+  ]
+ },
+ "knob": null,
+ "name": "provider-hang",
+ "now": 1798531341.0,
+ "nvidia": {
+  "_hang": 30
+ },
+ "revision": "0000000000ab",
+ "synthetic": true
+}

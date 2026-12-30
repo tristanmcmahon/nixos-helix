@@ -1,0 +1,2598 @@
+{
+ "name": "trace-gaming-cpu-limited",
+ "samples": [
+  {
+   "arbiter": {
+    "daemon": "active",
+    "mtime": 1798519671.3686357,
+    "status": "gaming"
+   },
+   "commissioning": {
+    "applied": true,
+    "completed": true,
+    "generated_at": "2026-08-25T04:16:30Z",
+    "results": [
+     {
+      "baseline_rpm": 618,
+      "channel": "fan2",
+      "device": "nct6798",
+      "high_rpm": 1331,
+      "label": "fan2",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     },
+     {
+      "baseline_rpm": 727,
+      "channel": "fan1",
+      "device": "nct6798",
+      "high_rpm": 1421,
+      "label": "fan1",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     }
+    ],
+    "skipped": [
+     "nct6798 \u00b7 fan5: 3802 RPM is protected as a high-speed auxiliary",
+     "nct6798 \u00b7 fan7: no spinning fan detected",
+     "nct6798 \u00b7 fan3: no spinning fan detected",
+     "nct6798 \u00b7 fan6: no spinning fan detected",
+     "nct6798 \u00b7 fan4: no spinning fan detected"
+    ]
+   },
+   "coolercontrol": {
+    "http": 401,
+    "unit": "active"
+   },
+   "cpu_cores": [
+    95,
+    18,
+    19,
+    20,
+    21,
+    22,
+    18,
+    19,
+    20,
+    21,
+    22,
+    18,
+    19,
+    20,
+    21,
+    22
+   ],
+   "cpu_util": {
+    "netdata": {
+     "data": [
+      [
+       1798531340.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       17.0,
+       3.0,
+       0.0,
+       0.0
+      ]
+     ],
+     "labels": [
+      "time",
+      "guest_nice",
+      "guest",
+      "steal",
+      "softirq",
+      "irq",
+      "user",
+      "system",
+      "nice",
+      "iowait"
+     ]
+    }
+   },
+   "cpufreq": {
+    "khz": [
+     4398450,
+     3519831,
+     3519817,
+     4399788,
+     4399842,
+     3519276,
+     3519446,
+     3519840,
+     4399802,
+     4399431,
+     3519296,
+     3519584,
+     3519630,
+     4399798,
+     4399432,
+     4399720
+    ],
+    "psi": "some avg10=0.00 avg60=0.01 avg300=0.05 total=839038512\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+   },
+   "description": "CPU-limited game trace",
+   "hwmon": {
+    "k10temp": [
+     {
+      "temp1_input": "73000",
+      "temp1_label": "Tctl",
+      "temp3_input": "69000",
+      "temp3_label": "Tccd1"
+     }
+    ],
+    "nct6798": [
+     {
+      "beep_enable": "0",
+      "fan1_input": "1229",
+      "fan2_input": "1026",
+      "fan3_input": "0",
+      "fan4_input": "0",
+      "fan5_input": "3890",
+      "fan6_input": "0",
+      "fan7_input": "0",
+      "in0_input": "1248",
+      "in10_input": "464",
+      "in11_input": "992",
+      "in12_input": "1040",
+      "in13_input": "1008",
+      "in14_input": "1008",
+      "in1_input": "1024",
+      "in2_input": "3376",
+      "in3_input": "3392",
+      "in4_input": "1000",
+      "in5_input": "784",
+      "in6_input": "1024",
+      "in7_input": "3376",
+      "in8_input": "3264",
+      "in9_input": "1808",
+      "pwm1": "128",
+      "pwm1_enable": "1",
+      "pwm2": "128",
+      "pwm2_enable": "1",
+      "pwm3": "219",
+      "pwm3_enable": "5",
+      "pwm4": "219",
+      "pwm4_enable": "5",
+      "pwm5": "148",
+      "pwm5_enable": "5",
+      "pwm6": "255",
+      "pwm6_enable": "5",
+      "pwm7": "255",
+      "pwm7_enable": "0",
+      "temp10_input": "0",
+      "temp10_label": "PCH_CHIP_CPU_MAX_TEMP",
+      "temp11_input": "0",
+      "temp11_label": "PCH_CHIP_TEMP",
+      "temp12_input": "0",
+      "temp12_label": "PCH_CPU_TEMP",
+      "temp13_input": "67000",
+      "temp13_label": "TSI0_TEMP",
+      "temp14_input": "70375",
+      "temp14_label": "TSI1_TEMP",
+      "temp1_input": "38000",
+      "temp1_label": "SYSTIN",
+      "temp2_input": "40000",
+      "temp2_label": "CPUTIN",
+      "temp3_input": "25000",
+      "temp3_label": "AUXTIN0",
+      "temp4_input": "60000",
+      "temp4_label": "AUXTIN1",
+      "temp5_input": "26000",
+      "temp5_label": "AUXTIN2",
+      "temp6_input": "26000",
+      "temp6_label": "AUXTIN3",
+      "temp7_input": "38000",
+      "temp7_label": "AUXTIN4",
+      "temp8_input": "40000",
+      "temp8_label": "PECI Agent 0 Calibration",
+      "temp9_input": "70000",
+      "temp9_label": "SMBUSMASTER 1"
+     }
+    ],
+    "nvme": [
+     {
+      "temp1_input": "44850",
+      "temp1_label": "Composite",
+      "temp2_input": "44850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "65850",
+      "temp3_label": "Sensor 2"
+     },
+     {
+      "temp1_input": "40850",
+      "temp1_label": "Composite",
+      "temp2_input": "40850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "40850",
+      "temp3_label": "Sensor 2"
+     }
+    ]
+   },
+   "knob": null,
+   "name": "trace-gaming-cpu-limited-00",
+   "now": 1798531341,
+   "nvidia": "NVIDIA GeForce RTX 5080, 620.70.06, 200.00, 360.00, 360.00, 360.00, 250.00, 450.00, 71, 65, 2730, 55, P0, 0x0000000000000004",
+   "revision": "0000000000ab",
+   "synthetic": true
+  },
+  {
+   "arbiter": {
+    "daemon": "active",
+    "mtime": 1798519671.3686357,
+    "status": "gaming"
+   },
+   "commissioning": {
+    "applied": true,
+    "completed": true,
+    "generated_at": "2026-08-25T04:16:30Z",
+    "results": [
+     {
+      "baseline_rpm": 618,
+      "channel": "fan2",
+      "device": "nct6798",
+      "high_rpm": 1331,
+      "label": "fan2",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     },
+     {
+      "baseline_rpm": 727,
+      "channel": "fan1",
+      "device": "nct6798",
+      "high_rpm": 1421,
+      "label": "fan1",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     }
+    ],
+    "skipped": [
+     "nct6798 \u00b7 fan5: 3802 RPM is protected as a high-speed auxiliary",
+     "nct6798 \u00b7 fan7: no spinning fan detected",
+     "nct6798 \u00b7 fan3: no spinning fan detected",
+     "nct6798 \u00b7 fan6: no spinning fan detected",
+     "nct6798 \u00b7 fan4: no spinning fan detected"
+    ]
+   },
+   "coolercontrol": {
+    "http": 401,
+    "unit": "active"
+   },
+   "cpu_cores": [
+    96,
+    19,
+    20,
+    21,
+    22,
+    23,
+    19,
+    20,
+    21,
+    22,
+    23,
+    19,
+    20,
+    21,
+    22,
+    23
+   ],
+   "cpu_util": {
+    "netdata": {
+     "data": [
+      [
+       1798531370.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       17.85,
+       3.15,
+       0.0,
+       0.0
+      ]
+     ],
+     "labels": [
+      "time",
+      "guest_nice",
+      "guest",
+      "steal",
+      "softirq",
+      "irq",
+      "user",
+      "system",
+      "nice",
+      "iowait"
+     ]
+    }
+   },
+   "cpufreq": {
+    "khz": [
+     4398450,
+     3519831,
+     3519817,
+     4399788,
+     4399842,
+     3519276,
+     3519446,
+     3519840,
+     4399802,
+     4399431,
+     3519296,
+     3519584,
+     3519630,
+     4399798,
+     4399432,
+     4399720
+    ],
+    "psi": "some avg10=0.00 avg60=0.01 avg300=0.05 total=839038512\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+   },
+   "description": "CPU-limited game trace",
+   "hwmon": {
+    "k10temp": [
+     {
+      "temp1_input": "73000",
+      "temp1_label": "Tctl",
+      "temp3_input": "69000",
+      "temp3_label": "Tccd1"
+     }
+    ],
+    "nct6798": [
+     {
+      "beep_enable": "0",
+      "fan1_input": "1229",
+      "fan2_input": "1026",
+      "fan3_input": "0",
+      "fan4_input": "0",
+      "fan5_input": "3890",
+      "fan6_input": "0",
+      "fan7_input": "0",
+      "in0_input": "1248",
+      "in10_input": "464",
+      "in11_input": "992",
+      "in12_input": "1040",
+      "in13_input": "1008",
+      "in14_input": "1008",
+      "in1_input": "1024",
+      "in2_input": "3376",
+      "in3_input": "3392",
+      "in4_input": "1000",
+      "in5_input": "784",
+      "in6_input": "1024",
+      "in7_input": "3376",
+      "in8_input": "3264",
+      "in9_input": "1808",
+      "pwm1": "128",
+      "pwm1_enable": "1",
+      "pwm2": "128",
+      "pwm2_enable": "1",
+      "pwm3": "219",
+      "pwm3_enable": "5",
+      "pwm4": "219",
+      "pwm4_enable": "5",
+      "pwm5": "148",
+      "pwm5_enable": "5",
+      "pwm6": "255",
+      "pwm6_enable": "5",
+      "pwm7": "255",
+      "pwm7_enable": "0",
+      "temp10_input": "0",
+      "temp10_label": "PCH_CHIP_CPU_MAX_TEMP",
+      "temp11_input": "0",
+      "temp11_label": "PCH_CHIP_TEMP",
+      "temp12_input": "0",
+      "temp12_label": "PCH_CPU_TEMP",
+      "temp13_input": "67000",
+      "temp13_label": "TSI0_TEMP",
+      "temp14_input": "70375",
+      "temp14_label": "TSI1_TEMP",
+      "temp1_input": "38000",
+      "temp1_label": "SYSTIN",
+      "temp2_input": "40000",
+      "temp2_label": "CPUTIN",
+      "temp3_input": "25000",
+      "temp3_label": "AUXTIN0",
+      "temp4_input": "60000",
+      "temp4_label": "AUXTIN1",
+      "temp5_input": "26000",
+      "temp5_label": "AUXTIN2",
+      "temp6_input": "26000",
+      "temp6_label": "AUXTIN3",
+      "temp7_input": "38000",
+      "temp7_label": "AUXTIN4",
+      "temp8_input": "40000",
+      "temp8_label": "PECI Agent 0 Calibration",
+      "temp9_input": "70000",
+      "temp9_label": "SMBUSMASTER 1"
+     }
+    ],
+    "nvme": [
+     {
+      "temp1_input": "44850",
+      "temp1_label": "Composite",
+      "temp2_input": "44850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "65850",
+      "temp3_label": "Sensor 2"
+     },
+     {
+      "temp1_input": "40850",
+      "temp1_label": "Composite",
+      "temp2_input": "40850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "40850",
+      "temp3_label": "Sensor 2"
+     }
+    ]
+   },
+   "knob": null,
+   "name": "trace-gaming-cpu-limited-01",
+   "now": 1798531371,
+   "nvidia": "NVIDIA GeForce RTX 5080, 620.70.06, 212.00, 360.00, 360.00, 360.00, 250.00, 450.00, 71, 70, 2730, 55, P0, 0x0000000000000000",
+   "revision": "0000000000ab",
+   "synthetic": true
+  },
+  {
+   "arbiter": {
+    "daemon": "active",
+    "mtime": 1798519671.3686357,
+    "status": "gaming"
+   },
+   "commissioning": {
+    "applied": true,
+    "completed": true,
+    "generated_at": "2026-08-25T04:16:30Z",
+    "results": [
+     {
+      "baseline_rpm": 618,
+      "channel": "fan2",
+      "device": "nct6798",
+      "high_rpm": 1331,
+      "label": "fan2",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     },
+     {
+      "baseline_rpm": 727,
+      "channel": "fan1",
+      "device": "nct6798",
+      "high_rpm": 1421,
+      "label": "fan1",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     }
+    ],
+    "skipped": [
+     "nct6798 \u00b7 fan5: 3802 RPM is protected as a high-speed auxiliary",
+     "nct6798 \u00b7 fan7: no spinning fan detected",
+     "nct6798 \u00b7 fan3: no spinning fan detected",
+     "nct6798 \u00b7 fan6: no spinning fan detected",
+     "nct6798 \u00b7 fan4: no spinning fan detected"
+    ]
+   },
+   "coolercontrol": {
+    "http": 401,
+    "unit": "active"
+   },
+   "cpu_cores": [
+    97,
+    20,
+    21,
+    22,
+    23,
+    24,
+    20,
+    21,
+    22,
+    23,
+    24,
+    20,
+    21,
+    22,
+    23,
+    24
+   ],
+   "cpu_util": {
+    "netdata": {
+     "data": [
+      [
+       1798531400.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       18.7,
+       3.3,
+       0.0,
+       0.0
+      ]
+     ],
+     "labels": [
+      "time",
+      "guest_nice",
+      "guest",
+      "steal",
+      "softirq",
+      "irq",
+      "user",
+      "system",
+      "nice",
+      "iowait"
+     ]
+    }
+   },
+   "cpufreq": {
+    "khz": [
+     4398450,
+     3519831,
+     3519817,
+     4399788,
+     4399842,
+     3519276,
+     3519446,
+     3519840,
+     4399802,
+     4399431,
+     3519296,
+     3519584,
+     3519630,
+     4399798,
+     4399432,
+     4399720
+    ],
+    "psi": "some avg10=0.00 avg60=0.01 avg300=0.05 total=839038512\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+   },
+   "description": "CPU-limited game trace",
+   "hwmon": {
+    "k10temp": [
+     {
+      "temp1_input": "73000",
+      "temp1_label": "Tctl",
+      "temp3_input": "69000",
+      "temp3_label": "Tccd1"
+     }
+    ],
+    "nct6798": [
+     {
+      "beep_enable": "0",
+      "fan1_input": "1229",
+      "fan2_input": "1026",
+      "fan3_input": "0",
+      "fan4_input": "0",
+      "fan5_input": "3890",
+      "fan6_input": "0",
+      "fan7_input": "0",
+      "in0_input": "1248",
+      "in10_input": "464",
+      "in11_input": "992",
+      "in12_input": "1040",
+      "in13_input": "1008",
+      "in14_input": "1008",
+      "in1_input": "1024",
+      "in2_input": "3376",
+      "in3_input": "3392",
+      "in4_input": "1000",
+      "in5_input": "784",
+      "in6_input": "1024",
+      "in7_input": "3376",
+      "in8_input": "3264",
+      "in9_input": "1808",
+      "pwm1": "128",
+      "pwm1_enable": "1",
+      "pwm2": "128",
+      "pwm2_enable": "1",
+      "pwm3": "219",
+      "pwm3_enable": "5",
+      "pwm4": "219",
+      "pwm4_enable": "5",
+      "pwm5": "148",
+      "pwm5_enable": "5",
+      "pwm6": "255",
+      "pwm6_enable": "5",
+      "pwm7": "255",
+      "pwm7_enable": "0",
+      "temp10_input": "0",
+      "temp10_label": "PCH_CHIP_CPU_MAX_TEMP",
+      "temp11_input": "0",
+      "temp11_label": "PCH_CHIP_TEMP",
+      "temp12_input": "0",
+      "temp12_label": "PCH_CPU_TEMP",
+      "temp13_input": "67000",
+      "temp13_label": "TSI0_TEMP",
+      "temp14_input": "70375",
+      "temp14_label": "TSI1_TEMP",
+      "temp1_input": "38000",
+      "temp1_label": "SYSTIN",
+      "temp2_input": "40000",
+      "temp2_label": "CPUTIN",
+      "temp3_input": "25000",
+      "temp3_label": "AUXTIN0",
+      "temp4_input": "60000",
+      "temp4_label": "AUXTIN1",
+      "temp5_input": "26000",
+      "temp5_label": "AUXTIN2",
+      "temp6_input": "26000",
+      "temp6_label": "AUXTIN3",
+      "temp7_input": "38000",
+      "temp7_label": "AUXTIN4",
+      "temp8_input": "40000",
+      "temp8_label": "PECI Agent 0 Calibration",
+      "temp9_input": "70000",
+      "temp9_label": "SMBUSMASTER 1"
+     }
+    ],
+    "nvme": [
+     {
+      "temp1_input": "44850",
+      "temp1_label": "Composite",
+      "temp2_input": "44850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "65850",
+      "temp3_label": "Sensor 2"
+     },
+     {
+      "temp1_input": "40850",
+      "temp1_label": "Composite",
+      "temp2_input": "40850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "40850",
+      "temp3_label": "Sensor 2"
+     }
+    ]
+   },
+   "knob": null,
+   "name": "trace-gaming-cpu-limited-02",
+   "now": 1798531401,
+   "nvidia": "NVIDIA GeForce RTX 5080, 620.70.06, 224.00, 360.00, 360.00, 360.00, 250.00, 450.00, 71, 75, 2730, 55, P0, 0x0000000000000000",
+   "revision": "0000000000ab",
+   "synthetic": true
+  },
+  {
+   "arbiter": {
+    "daemon": "active",
+    "mtime": 1798519671.3686357,
+    "status": "gaming"
+   },
+   "commissioning": {
+    "applied": true,
+    "completed": true,
+    "generated_at": "2026-08-25T04:16:30Z",
+    "results": [
+     {
+      "baseline_rpm": 618,
+      "channel": "fan2",
+      "device": "nct6798",
+      "high_rpm": 1331,
+      "label": "fan2",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     },
+     {
+      "baseline_rpm": 727,
+      "channel": "fan1",
+      "device": "nct6798",
+      "high_rpm": 1421,
+      "label": "fan1",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     }
+    ],
+    "skipped": [
+     "nct6798 \u00b7 fan5: 3802 RPM is protected as a high-speed auxiliary",
+     "nct6798 \u00b7 fan7: no spinning fan detected",
+     "nct6798 \u00b7 fan3: no spinning fan detected",
+     "nct6798 \u00b7 fan6: no spinning fan detected",
+     "nct6798 \u00b7 fan4: no spinning fan detected"
+    ]
+   },
+   "coolercontrol": {
+    "http": 401,
+    "unit": "active"
+   },
+   "cpu_cores": [
+    98,
+    21,
+    22,
+    23,
+    24,
+    25,
+    21,
+    22,
+    23,
+    24,
+    25,
+    21,
+    22,
+    23,
+    24,
+    25
+   ],
+   "cpu_util": {
+    "netdata": {
+     "data": [
+      [
+       1798531430.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       19.55,
+       3.45,
+       0.0,
+       0.0
+      ]
+     ],
+     "labels": [
+      "time",
+      "guest_nice",
+      "guest",
+      "steal",
+      "softirq",
+      "irq",
+      "user",
+      "system",
+      "nice",
+      "iowait"
+     ]
+    }
+   },
+   "cpufreq": {
+    "khz": [
+     4398450,
+     3519831,
+     3519817,
+     4399788,
+     4399842,
+     3519276,
+     3519446,
+     3519840,
+     4399802,
+     4399431,
+     3519296,
+     3519584,
+     3519630,
+     4399798,
+     4399432,
+     4399720
+    ],
+    "psi": "some avg10=0.00 avg60=0.01 avg300=0.05 total=839038512\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+   },
+   "description": "CPU-limited game trace",
+   "hwmon": {
+    "k10temp": [
+     {
+      "temp1_input": "73000",
+      "temp1_label": "Tctl",
+      "temp3_input": "69000",
+      "temp3_label": "Tccd1"
+     }
+    ],
+    "nct6798": [
+     {
+      "beep_enable": "0",
+      "fan1_input": "1229",
+      "fan2_input": "1026",
+      "fan3_input": "0",
+      "fan4_input": "0",
+      "fan5_input": "3890",
+      "fan6_input": "0",
+      "fan7_input": "0",
+      "in0_input": "1248",
+      "in10_input": "464",
+      "in11_input": "992",
+      "in12_input": "1040",
+      "in13_input": "1008",
+      "in14_input": "1008",
+      "in1_input": "1024",
+      "in2_input": "3376",
+      "in3_input": "3392",
+      "in4_input": "1000",
+      "in5_input": "784",
+      "in6_input": "1024",
+      "in7_input": "3376",
+      "in8_input": "3264",
+      "in9_input": "1808",
+      "pwm1": "128",
+      "pwm1_enable": "1",
+      "pwm2": "128",
+      "pwm2_enable": "1",
+      "pwm3": "219",
+      "pwm3_enable": "5",
+      "pwm4": "219",
+      "pwm4_enable": "5",
+      "pwm5": "148",
+      "pwm5_enable": "5",
+      "pwm6": "255",
+      "pwm6_enable": "5",
+      "pwm7": "255",
+      "pwm7_enable": "0",
+      "temp10_input": "0",
+      "temp10_label": "PCH_CHIP_CPU_MAX_TEMP",
+      "temp11_input": "0",
+      "temp11_label": "PCH_CHIP_TEMP",
+      "temp12_input": "0",
+      "temp12_label": "PCH_CPU_TEMP",
+      "temp13_input": "67000",
+      "temp13_label": "TSI0_TEMP",
+      "temp14_input": "70375",
+      "temp14_label": "TSI1_TEMP",
+      "temp1_input": "38000",
+      "temp1_label": "SYSTIN",
+      "temp2_input": "40000",
+      "temp2_label": "CPUTIN",
+      "temp3_input": "25000",
+      "temp3_label": "AUXTIN0",
+      "temp4_input": "60000",
+      "temp4_label": "AUXTIN1",
+      "temp5_input": "26000",
+      "temp5_label": "AUXTIN2",
+      "temp6_input": "26000",
+      "temp6_label": "AUXTIN3",
+      "temp7_input": "38000",
+      "temp7_label": "AUXTIN4",
+      "temp8_input": "40000",
+      "temp8_label": "PECI Agent 0 Calibration",
+      "temp9_input": "70000",
+      "temp9_label": "SMBUSMASTER 1"
+     }
+    ],
+    "nvme": [
+     {
+      "temp1_input": "44850",
+      "temp1_label": "Composite",
+      "temp2_input": "44850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "65850",
+      "temp3_label": "Sensor 2"
+     },
+     {
+      "temp1_input": "40850",
+      "temp1_label": "Composite",
+      "temp2_input": "40850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "40850",
+      "temp3_label": "Sensor 2"
+     }
+    ]
+   },
+   "knob": null,
+   "name": "trace-gaming-cpu-limited-03",
+   "now": 1798531431,
+   "nvidia": "NVIDIA GeForce RTX 5080, 620.70.06, 236.00, 360.00, 360.00, 360.00, 250.00, 450.00, 71, 80, 2730, 55, P0, 0x0000000000000004",
+   "revision": "0000000000ab",
+   "synthetic": true
+  },
+  {
+   "arbiter": {
+    "daemon": "active",
+    "mtime": 1798519671.3686357,
+    "status": "gaming"
+   },
+   "commissioning": {
+    "applied": true,
+    "completed": true,
+    "generated_at": "2026-08-25T04:16:30Z",
+    "results": [
+     {
+      "baseline_rpm": 618,
+      "channel": "fan2",
+      "device": "nct6798",
+      "high_rpm": 1331,
+      "label": "fan2",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     },
+     {
+      "baseline_rpm": 727,
+      "channel": "fan1",
+      "device": "nct6798",
+      "high_rpm": 1421,
+      "label": "fan1",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     }
+    ],
+    "skipped": [
+     "nct6798 \u00b7 fan5: 3802 RPM is protected as a high-speed auxiliary",
+     "nct6798 \u00b7 fan7: no spinning fan detected",
+     "nct6798 \u00b7 fan3: no spinning fan detected",
+     "nct6798 \u00b7 fan6: no spinning fan detected",
+     "nct6798 \u00b7 fan4: no spinning fan detected"
+    ]
+   },
+   "coolercontrol": {
+    "http": 401,
+    "unit": "active"
+   },
+   "cpu_cores": [
+    99,
+    18,
+    19,
+    20,
+    21,
+    22,
+    18,
+    19,
+    20,
+    21,
+    22,
+    18,
+    19,
+    20,
+    21,
+    22
+   ],
+   "cpu_util": {
+    "netdata": {
+     "data": [
+      [
+       1798531460.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       17.0,
+       3.0,
+       0.0,
+       0.0
+      ]
+     ],
+     "labels": [
+      "time",
+      "guest_nice",
+      "guest",
+      "steal",
+      "softirq",
+      "irq",
+      "user",
+      "system",
+      "nice",
+      "iowait"
+     ]
+    }
+   },
+   "cpufreq": {
+    "khz": [
+     4398450,
+     3519831,
+     3519817,
+     4399788,
+     4399842,
+     3519276,
+     3519446,
+     3519840,
+     4399802,
+     4399431,
+     3519296,
+     3519584,
+     3519630,
+     4399798,
+     4399432,
+     4399720
+    ],
+    "psi": "some avg10=0.00 avg60=0.01 avg300=0.05 total=839038512\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+   },
+   "description": "CPU-limited game trace",
+   "hwmon": {
+    "k10temp": [
+     {
+      "temp1_input": "73000",
+      "temp1_label": "Tctl",
+      "temp3_input": "69000",
+      "temp3_label": "Tccd1"
+     }
+    ],
+    "nct6798": [
+     {
+      "beep_enable": "0",
+      "fan1_input": "1229",
+      "fan2_input": "1026",
+      "fan3_input": "0",
+      "fan4_input": "0",
+      "fan5_input": "3890",
+      "fan6_input": "0",
+      "fan7_input": "0",
+      "in0_input": "1248",
+      "in10_input": "464",
+      "in11_input": "992",
+      "in12_input": "1040",
+      "in13_input": "1008",
+      "in14_input": "1008",
+      "in1_input": "1024",
+      "in2_input": "3376",
+      "in3_input": "3392",
+      "in4_input": "1000",
+      "in5_input": "784",
+      "in6_input": "1024",
+      "in7_input": "3376",
+      "in8_input": "3264",
+      "in9_input": "1808",
+      "pwm1": "128",
+      "pwm1_enable": "1",
+      "pwm2": "128",
+      "pwm2_enable": "1",
+      "pwm3": "219",
+      "pwm3_enable": "5",
+      "pwm4": "219",
+      "pwm4_enable": "5",
+      "pwm5": "148",
+      "pwm5_enable": "5",
+      "pwm6": "255",
+      "pwm6_enable": "5",
+      "pwm7": "255",
+      "pwm7_enable": "0",
+      "temp10_input": "0",
+      "temp10_label": "PCH_CHIP_CPU_MAX_TEMP",
+      "temp11_input": "0",
+      "temp11_label": "PCH_CHIP_TEMP",
+      "temp12_input": "0",
+      "temp12_label": "PCH_CPU_TEMP",
+      "temp13_input": "67000",
+      "temp13_label": "TSI0_TEMP",
+      "temp14_input": "70375",
+      "temp14_label": "TSI1_TEMP",
+      "temp1_input": "38000",
+      "temp1_label": "SYSTIN",
+      "temp2_input": "40000",
+      "temp2_label": "CPUTIN",
+      "temp3_input": "25000",
+      "temp3_label": "AUXTIN0",
+      "temp4_input": "60000",
+      "temp4_label": "AUXTIN1",
+      "temp5_input": "26000",
+      "temp5_label": "AUXTIN2",
+      "temp6_input": "26000",
+      "temp6_label": "AUXTIN3",
+      "temp7_input": "38000",
+      "temp7_label": "AUXTIN4",
+      "temp8_input": "40000",
+      "temp8_label": "PECI Agent 0 Calibration",
+      "temp9_input": "70000",
+      "temp9_label": "SMBUSMASTER 1"
+     }
+    ],
+    "nvme": [
+     {
+      "temp1_input": "44850",
+      "temp1_label": "Composite",
+      "temp2_input": "44850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "65850",
+      "temp3_label": "Sensor 2"
+     },
+     {
+      "temp1_input": "40850",
+      "temp1_label": "Composite",
+      "temp2_input": "40850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "40850",
+      "temp3_label": "Sensor 2"
+     }
+    ]
+   },
+   "knob": null,
+   "name": "trace-gaming-cpu-limited-04",
+   "now": 1798531461,
+   "nvidia": "NVIDIA GeForce RTX 5080, 620.70.06, 200.00, 360.00, 360.00, 360.00, 250.00, 450.00, 71, 65, 2730, 55, P0, 0x0000000000000000",
+   "revision": "0000000000ab",
+   "synthetic": true
+  },
+  {
+   "arbiter": {
+    "daemon": "active",
+    "mtime": 1798519671.3686357,
+    "status": "gaming"
+   },
+   "commissioning": {
+    "applied": true,
+    "completed": true,
+    "generated_at": "2026-08-25T04:16:30Z",
+    "results": [
+     {
+      "baseline_rpm": 618,
+      "channel": "fan2",
+      "device": "nct6798",
+      "high_rpm": 1331,
+      "label": "fan2",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     },
+     {
+      "baseline_rpm": 727,
+      "channel": "fan1",
+      "device": "nct6798",
+      "high_rpm": 1421,
+      "label": "fan1",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     }
+    ],
+    "skipped": [
+     "nct6798 \u00b7 fan5: 3802 RPM is protected as a high-speed auxiliary",
+     "nct6798 \u00b7 fan7: no spinning fan detected",
+     "nct6798 \u00b7 fan3: no spinning fan detected",
+     "nct6798 \u00b7 fan6: no spinning fan detected",
+     "nct6798 \u00b7 fan4: no spinning fan detected"
+    ]
+   },
+   "coolercontrol": {
+    "http": 401,
+    "unit": "active"
+   },
+   "cpu_cores": [
+    95,
+    19,
+    20,
+    21,
+    22,
+    23,
+    19,
+    20,
+    21,
+    22,
+    23,
+    19,
+    20,
+    21,
+    22,
+    23
+   ],
+   "cpu_util": {
+    "netdata": {
+     "data": [
+      [
+       1798531490.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       17.85,
+       3.15,
+       0.0,
+       0.0
+      ]
+     ],
+     "labels": [
+      "time",
+      "guest_nice",
+      "guest",
+      "steal",
+      "softirq",
+      "irq",
+      "user",
+      "system",
+      "nice",
+      "iowait"
+     ]
+    }
+   },
+   "cpufreq": {
+    "khz": [
+     4398450,
+     3519831,
+     3519817,
+     4399788,
+     4399842,
+     3519276,
+     3519446,
+     3519840,
+     4399802,
+     4399431,
+     3519296,
+     3519584,
+     3519630,
+     4399798,
+     4399432,
+     4399720
+    ],
+    "psi": "some avg10=0.00 avg60=0.01 avg300=0.05 total=839038512\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+   },
+   "description": "CPU-limited game trace",
+   "hwmon": {
+    "k10temp": [
+     {
+      "temp1_input": "73000",
+      "temp1_label": "Tctl",
+      "temp3_input": "69000",
+      "temp3_label": "Tccd1"
+     }
+    ],
+    "nct6798": [
+     {
+      "beep_enable": "0",
+      "fan1_input": "1229",
+      "fan2_input": "1026",
+      "fan3_input": "0",
+      "fan4_input": "0",
+      "fan5_input": "3890",
+      "fan6_input": "0",
+      "fan7_input": "0",
+      "in0_input": "1248",
+      "in10_input": "464",
+      "in11_input": "992",
+      "in12_input": "1040",
+      "in13_input": "1008",
+      "in14_input": "1008",
+      "in1_input": "1024",
+      "in2_input": "3376",
+      "in3_input": "3392",
+      "in4_input": "1000",
+      "in5_input": "784",
+      "in6_input": "1024",
+      "in7_input": "3376",
+      "in8_input": "3264",
+      "in9_input": "1808",
+      "pwm1": "128",
+      "pwm1_enable": "1",
+      "pwm2": "128",
+      "pwm2_enable": "1",
+      "pwm3": "219",
+      "pwm3_enable": "5",
+      "pwm4": "219",
+      "pwm4_enable": "5",
+      "pwm5": "148",
+      "pwm5_enable": "5",
+      "pwm6": "255",
+      "pwm6_enable": "5",
+      "pwm7": "255",
+      "pwm7_enable": "0",
+      "temp10_input": "0",
+      "temp10_label": "PCH_CHIP_CPU_MAX_TEMP",
+      "temp11_input": "0",
+      "temp11_label": "PCH_CHIP_TEMP",
+      "temp12_input": "0",
+      "temp12_label": "PCH_CPU_TEMP",
+      "temp13_input": "67000",
+      "temp13_label": "TSI0_TEMP",
+      "temp14_input": "70375",
+      "temp14_label": "TSI1_TEMP",
+      "temp1_input": "38000",
+      "temp1_label": "SYSTIN",
+      "temp2_input": "40000",
+      "temp2_label": "CPUTIN",
+      "temp3_input": "25000",
+      "temp3_label": "AUXTIN0",
+      "temp4_input": "60000",
+      "temp4_label": "AUXTIN1",
+      "temp5_input": "26000",
+      "temp5_label": "AUXTIN2",
+      "temp6_input": "26000",
+      "temp6_label": "AUXTIN3",
+      "temp7_input": "38000",
+      "temp7_label": "AUXTIN4",
+      "temp8_input": "40000",
+      "temp8_label": "PECI Agent 0 Calibration",
+      "temp9_input": "70000",
+      "temp9_label": "SMBUSMASTER 1"
+     }
+    ],
+    "nvme": [
+     {
+      "temp1_input": "44850",
+      "temp1_label": "Composite",
+      "temp2_input": "44850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "65850",
+      "temp3_label": "Sensor 2"
+     },
+     {
+      "temp1_input": "40850",
+      "temp1_label": "Composite",
+      "temp2_input": "40850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "40850",
+      "temp3_label": "Sensor 2"
+     }
+    ]
+   },
+   "knob": null,
+   "name": "trace-gaming-cpu-limited-05",
+   "now": 1798531491,
+   "nvidia": "NVIDIA GeForce RTX 5080, 620.70.06, 212.00, 360.00, 360.00, 360.00, 250.00, 450.00, 71, 70, 2730, 55, P0, 0x0000000000000000",
+   "revision": "0000000000ab",
+   "synthetic": true
+  },
+  {
+   "arbiter": {
+    "daemon": "active",
+    "mtime": 1798519671.3686357,
+    "status": "gaming"
+   },
+   "commissioning": {
+    "applied": true,
+    "completed": true,
+    "generated_at": "2026-08-25T04:16:30Z",
+    "results": [
+     {
+      "baseline_rpm": 618,
+      "channel": "fan2",
+      "device": "nct6798",
+      "high_rpm": 1331,
+      "label": "fan2",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     },
+     {
+      "baseline_rpm": 727,
+      "channel": "fan1",
+      "device": "nct6798",
+      "high_rpm": 1421,
+      "label": "fan1",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     }
+    ],
+    "skipped": [
+     "nct6798 \u00b7 fan5: 3802 RPM is protected as a high-speed auxiliary",
+     "nct6798 \u00b7 fan7: no spinning fan detected",
+     "nct6798 \u00b7 fan3: no spinning fan detected",
+     "nct6798 \u00b7 fan6: no spinning fan detected",
+     "nct6798 \u00b7 fan4: no spinning fan detected"
+    ]
+   },
+   "coolercontrol": {
+    "http": 401,
+    "unit": "active"
+   },
+   "cpu_cores": [
+    96,
+    20,
+    21,
+    22,
+    23,
+    24,
+    20,
+    21,
+    22,
+    23,
+    24,
+    20,
+    21,
+    22,
+    23,
+    24
+   ],
+   "cpu_util": {
+    "netdata": {
+     "data": [
+      [
+       1798531520.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       18.7,
+       3.3,
+       0.0,
+       0.0
+      ]
+     ],
+     "labels": [
+      "time",
+      "guest_nice",
+      "guest",
+      "steal",
+      "softirq",
+      "irq",
+      "user",
+      "system",
+      "nice",
+      "iowait"
+     ]
+    }
+   },
+   "cpufreq": {
+    "khz": [
+     4398450,
+     3519831,
+     3519817,
+     4399788,
+     4399842,
+     3519276,
+     3519446,
+     3519840,
+     4399802,
+     4399431,
+     3519296,
+     3519584,
+     3519630,
+     4399798,
+     4399432,
+     4399720
+    ],
+    "psi": "some avg10=0.00 avg60=0.01 avg300=0.05 total=839038512\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+   },
+   "description": "CPU-limited game trace",
+   "hwmon": {
+    "k10temp": [
+     {
+      "temp1_input": "73000",
+      "temp1_label": "Tctl",
+      "temp3_input": "69000",
+      "temp3_label": "Tccd1"
+     }
+    ],
+    "nct6798": [
+     {
+      "beep_enable": "0",
+      "fan1_input": "1229",
+      "fan2_input": "1026",
+      "fan3_input": "0",
+      "fan4_input": "0",
+      "fan5_input": "3890",
+      "fan6_input": "0",
+      "fan7_input": "0",
+      "in0_input": "1248",
+      "in10_input": "464",
+      "in11_input": "992",
+      "in12_input": "1040",
+      "in13_input": "1008",
+      "in14_input": "1008",
+      "in1_input": "1024",
+      "in2_input": "3376",
+      "in3_input": "3392",
+      "in4_input": "1000",
+      "in5_input": "784",
+      "in6_input": "1024",
+      "in7_input": "3376",
+      "in8_input": "3264",
+      "in9_input": "1808",
+      "pwm1": "128",
+      "pwm1_enable": "1",
+      "pwm2": "128",
+      "pwm2_enable": "1",
+      "pwm3": "219",
+      "pwm3_enable": "5",
+      "pwm4": "219",
+      "pwm4_enable": "5",
+      "pwm5": "148",
+      "pwm5_enable": "5",
+      "pwm6": "255",
+      "pwm6_enable": "5",
+      "pwm7": "255",
+      "pwm7_enable": "0",
+      "temp10_input": "0",
+      "temp10_label": "PCH_CHIP_CPU_MAX_TEMP",
+      "temp11_input": "0",
+      "temp11_label": "PCH_CHIP_TEMP",
+      "temp12_input": "0",
+      "temp12_label": "PCH_CPU_TEMP",
+      "temp13_input": "67000",
+      "temp13_label": "TSI0_TEMP",
+      "temp14_input": "70375",
+      "temp14_label": "TSI1_TEMP",
+      "temp1_input": "38000",
+      "temp1_label": "SYSTIN",
+      "temp2_input": "40000",
+      "temp2_label": "CPUTIN",
+      "temp3_input": "25000",
+      "temp3_label": "AUXTIN0",
+      "temp4_input": "60000",
+      "temp4_label": "AUXTIN1",
+      "temp5_input": "26000",
+      "temp5_label": "AUXTIN2",
+      "temp6_input": "26000",
+      "temp6_label": "AUXTIN3",
+      "temp7_input": "38000",
+      "temp7_label": "AUXTIN4",
+      "temp8_input": "40000",
+      "temp8_label": "PECI Agent 0 Calibration",
+      "temp9_input": "70000",
+      "temp9_label": "SMBUSMASTER 1"
+     }
+    ],
+    "nvme": [
+     {
+      "temp1_input": "44850",
+      "temp1_label": "Composite",
+      "temp2_input": "44850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "65850",
+      "temp3_label": "Sensor 2"
+     },
+     {
+      "temp1_input": "40850",
+      "temp1_label": "Composite",
+      "temp2_input": "40850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "40850",
+      "temp3_label": "Sensor 2"
+     }
+    ]
+   },
+   "knob": null,
+   "name": "trace-gaming-cpu-limited-06",
+   "now": 1798531521,
+   "nvidia": "NVIDIA GeForce RTX 5080, 620.70.06, 224.00, 360.00, 360.00, 360.00, 250.00, 450.00, 71, 75, 2730, 55, P0, 0x0000000000000004",
+   "revision": "0000000000ab",
+   "synthetic": true
+  },
+  {
+   "arbiter": {
+    "daemon": "active",
+    "mtime": 1798519671.3686357,
+    "status": "gaming"
+   },
+   "commissioning": {
+    "applied": true,
+    "completed": true,
+    "generated_at": "2026-08-25T04:16:30Z",
+    "results": [
+     {
+      "baseline_rpm": 618,
+      "channel": "fan2",
+      "device": "nct6798",
+      "high_rpm": 1331,
+      "label": "fan2",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     },
+     {
+      "baseline_rpm": 727,
+      "channel": "fan1",
+      "device": "nct6798",
+      "high_rpm": 1421,
+      "label": "fan1",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     }
+    ],
+    "skipped": [
+     "nct6798 \u00b7 fan5: 3802 RPM is protected as a high-speed auxiliary",
+     "nct6798 \u00b7 fan7: no spinning fan detected",
+     "nct6798 \u00b7 fan3: no spinning fan detected",
+     "nct6798 \u00b7 fan6: no spinning fan detected",
+     "nct6798 \u00b7 fan4: no spinning fan detected"
+    ]
+   },
+   "coolercontrol": {
+    "http": 401,
+    "unit": "active"
+   },
+   "cpu_cores": [
+    97,
+    21,
+    22,
+    23,
+    24,
+    25,
+    21,
+    22,
+    23,
+    24,
+    25,
+    21,
+    22,
+    23,
+    24,
+    25
+   ],
+   "cpu_util": {
+    "netdata": {
+     "data": [
+      [
+       1798531550.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       19.55,
+       3.45,
+       0.0,
+       0.0
+      ]
+     ],
+     "labels": [
+      "time",
+      "guest_nice",
+      "guest",
+      "steal",
+      "softirq",
+      "irq",
+      "user",
+      "system",
+      "nice",
+      "iowait"
+     ]
+    }
+   },
+   "cpufreq": {
+    "khz": [
+     4398450,
+     3519831,
+     3519817,
+     4399788,
+     4399842,
+     3519276,
+     3519446,
+     3519840,
+     4399802,
+     4399431,
+     3519296,
+     3519584,
+     3519630,
+     4399798,
+     4399432,
+     4399720
+    ],
+    "psi": "some avg10=0.00 avg60=0.01 avg300=0.05 total=839038512\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+   },
+   "description": "CPU-limited game trace",
+   "hwmon": {
+    "k10temp": [
+     {
+      "temp1_input": "73000",
+      "temp1_label": "Tctl",
+      "temp3_input": "69000",
+      "temp3_label": "Tccd1"
+     }
+    ],
+    "nct6798": [
+     {
+      "beep_enable": "0",
+      "fan1_input": "1229",
+      "fan2_input": "1026",
+      "fan3_input": "0",
+      "fan4_input": "0",
+      "fan5_input": "3890",
+      "fan6_input": "0",
+      "fan7_input": "0",
+      "in0_input": "1248",
+      "in10_input": "464",
+      "in11_input": "992",
+      "in12_input": "1040",
+      "in13_input": "1008",
+      "in14_input": "1008",
+      "in1_input": "1024",
+      "in2_input": "3376",
+      "in3_input": "3392",
+      "in4_input": "1000",
+      "in5_input": "784",
+      "in6_input": "1024",
+      "in7_input": "3376",
+      "in8_input": "3264",
+      "in9_input": "1808",
+      "pwm1": "128",
+      "pwm1_enable": "1",
+      "pwm2": "128",
+      "pwm2_enable": "1",
+      "pwm3": "219",
+      "pwm3_enable": "5",
+      "pwm4": "219",
+      "pwm4_enable": "5",
+      "pwm5": "148",
+      "pwm5_enable": "5",
+      "pwm6": "255",
+      "pwm6_enable": "5",
+      "pwm7": "255",
+      "pwm7_enable": "0",
+      "temp10_input": "0",
+      "temp10_label": "PCH_CHIP_CPU_MAX_TEMP",
+      "temp11_input": "0",
+      "temp11_label": "PCH_CHIP_TEMP",
+      "temp12_input": "0",
+      "temp12_label": "PCH_CPU_TEMP",
+      "temp13_input": "67000",
+      "temp13_label": "TSI0_TEMP",
+      "temp14_input": "70375",
+      "temp14_label": "TSI1_TEMP",
+      "temp1_input": "38000",
+      "temp1_label": "SYSTIN",
+      "temp2_input": "40000",
+      "temp2_label": "CPUTIN",
+      "temp3_input": "25000",
+      "temp3_label": "AUXTIN0",
+      "temp4_input": "60000",
+      "temp4_label": "AUXTIN1",
+      "temp5_input": "26000",
+      "temp5_label": "AUXTIN2",
+      "temp6_input": "26000",
+      "temp6_label": "AUXTIN3",
+      "temp7_input": "38000",
+      "temp7_label": "AUXTIN4",
+      "temp8_input": "40000",
+      "temp8_label": "PECI Agent 0 Calibration",
+      "temp9_input": "70000",
+      "temp9_label": "SMBUSMASTER 1"
+     }
+    ],
+    "nvme": [
+     {
+      "temp1_input": "44850",
+      "temp1_label": "Composite",
+      "temp2_input": "44850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "65850",
+      "temp3_label": "Sensor 2"
+     },
+     {
+      "temp1_input": "40850",
+      "temp1_label": "Composite",
+      "temp2_input": "40850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "40850",
+      "temp3_label": "Sensor 2"
+     }
+    ]
+   },
+   "knob": null,
+   "name": "trace-gaming-cpu-limited-07",
+   "now": 1798531551,
+   "nvidia": "NVIDIA GeForce RTX 5080, 620.70.06, 236.00, 360.00, 360.00, 360.00, 250.00, 450.00, 71, 80, 2730, 55, P0, 0x0000000000000000",
+   "revision": "0000000000ab",
+   "synthetic": true
+  },
+  {
+   "arbiter": {
+    "daemon": "active",
+    "mtime": 1798519671.3686357,
+    "status": "gaming"
+   },
+   "commissioning": {
+    "applied": true,
+    "completed": true,
+    "generated_at": "2026-08-25T04:16:30Z",
+    "results": [
+     {
+      "baseline_rpm": 618,
+      "channel": "fan2",
+      "device": "nct6798",
+      "high_rpm": 1331,
+      "label": "fan2",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     },
+     {
+      "baseline_rpm": 727,
+      "channel": "fan1",
+      "device": "nct6798",
+      "high_rpm": 1421,
+      "label": "fan1",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     }
+    ],
+    "skipped": [
+     "nct6798 \u00b7 fan5: 3802 RPM is protected as a high-speed auxiliary",
+     "nct6798 \u00b7 fan7: no spinning fan detected",
+     "nct6798 \u00b7 fan3: no spinning fan detected",
+     "nct6798 \u00b7 fan6: no spinning fan detected",
+     "nct6798 \u00b7 fan4: no spinning fan detected"
+    ]
+   },
+   "coolercontrol": {
+    "http": 401,
+    "unit": "active"
+   },
+   "cpu_cores": [
+    98,
+    18,
+    19,
+    20,
+    21,
+    22,
+    18,
+    19,
+    20,
+    21,
+    22,
+    18,
+    19,
+    20,
+    21,
+    22
+   ],
+   "cpu_util": {
+    "netdata": {
+     "data": [
+      [
+       1798531580.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       17.0,
+       3.0,
+       0.0,
+       0.0
+      ]
+     ],
+     "labels": [
+      "time",
+      "guest_nice",
+      "guest",
+      "steal",
+      "softirq",
+      "irq",
+      "user",
+      "system",
+      "nice",
+      "iowait"
+     ]
+    }
+   },
+   "cpufreq": {
+    "khz": [
+     4398450,
+     3519831,
+     3519817,
+     4399788,
+     4399842,
+     3519276,
+     3519446,
+     3519840,
+     4399802,
+     4399431,
+     3519296,
+     3519584,
+     3519630,
+     4399798,
+     4399432,
+     4399720
+    ],
+    "psi": "some avg10=0.00 avg60=0.01 avg300=0.05 total=839038512\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+   },
+   "description": "CPU-limited game trace",
+   "hwmon": {
+    "k10temp": [
+     {
+      "temp1_input": "73000",
+      "temp1_label": "Tctl",
+      "temp3_input": "69000",
+      "temp3_label": "Tccd1"
+     }
+    ],
+    "nct6798": [
+     {
+      "beep_enable": "0",
+      "fan1_input": "1229",
+      "fan2_input": "1026",
+      "fan3_input": "0",
+      "fan4_input": "0",
+      "fan5_input": "3890",
+      "fan6_input": "0",
+      "fan7_input": "0",
+      "in0_input": "1248",
+      "in10_input": "464",
+      "in11_input": "992",
+      "in12_input": "1040",
+      "in13_input": "1008",
+      "in14_input": "1008",
+      "in1_input": "1024",
+      "in2_input": "3376",
+      "in3_input": "3392",
+      "in4_input": "1000",
+      "in5_input": "784",
+      "in6_input": "1024",
+      "in7_input": "3376",
+      "in8_input": "3264",
+      "in9_input": "1808",
+      "pwm1": "128",
+      "pwm1_enable": "1",
+      "pwm2": "128",
+      "pwm2_enable": "1",
+      "pwm3": "219",
+      "pwm3_enable": "5",
+      "pwm4": "219",
+      "pwm4_enable": "5",
+      "pwm5": "148",
+      "pwm5_enable": "5",
+      "pwm6": "255",
+      "pwm6_enable": "5",
+      "pwm7": "255",
+      "pwm7_enable": "0",
+      "temp10_input": "0",
+      "temp10_label": "PCH_CHIP_CPU_MAX_TEMP",
+      "temp11_input": "0",
+      "temp11_label": "PCH_CHIP_TEMP",
+      "temp12_input": "0",
+      "temp12_label": "PCH_CPU_TEMP",
+      "temp13_input": "67000",
+      "temp13_label": "TSI0_TEMP",
+      "temp14_input": "70375",
+      "temp14_label": "TSI1_TEMP",
+      "temp1_input": "38000",
+      "temp1_label": "SYSTIN",
+      "temp2_input": "40000",
+      "temp2_label": "CPUTIN",
+      "temp3_input": "25000",
+      "temp3_label": "AUXTIN0",
+      "temp4_input": "60000",
+      "temp4_label": "AUXTIN1",
+      "temp5_input": "26000",
+      "temp5_label": "AUXTIN2",
+      "temp6_input": "26000",
+      "temp6_label": "AUXTIN3",
+      "temp7_input": "38000",
+      "temp7_label": "AUXTIN4",
+      "temp8_input": "40000",
+      "temp8_label": "PECI Agent 0 Calibration",
+      "temp9_input": "70000",
+      "temp9_label": "SMBUSMASTER 1"
+     }
+    ],
+    "nvme": [
+     {
+      "temp1_input": "44850",
+      "temp1_label": "Composite",
+      "temp2_input": "44850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "65850",
+      "temp3_label": "Sensor 2"
+     },
+     {
+      "temp1_input": "40850",
+      "temp1_label": "Composite",
+      "temp2_input": "40850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "40850",
+      "temp3_label": "Sensor 2"
+     }
+    ]
+   },
+   "knob": null,
+   "name": "trace-gaming-cpu-limited-08",
+   "now": 1798531581,
+   "nvidia": "NVIDIA GeForce RTX 5080, 620.70.06, 200.00, 360.00, 360.00, 360.00, 250.00, 450.00, 71, 65, 2730, 55, P0, 0x0000000000000000",
+   "revision": "0000000000ab",
+   "synthetic": true
+  },
+  {
+   "arbiter": {
+    "daemon": "active",
+    "mtime": 1798519671.3686357,
+    "status": "gaming"
+   },
+   "commissioning": {
+    "applied": true,
+    "completed": true,
+    "generated_at": "2026-08-25T04:16:30Z",
+    "results": [
+     {
+      "baseline_rpm": 618,
+      "channel": "fan2",
+      "device": "nct6798",
+      "high_rpm": 1331,
+      "label": "fan2",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     },
+     {
+      "baseline_rpm": 727,
+      "channel": "fan1",
+      "device": "nct6798",
+      "high_rpm": 1421,
+      "label": "fan1",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     }
+    ],
+    "skipped": [
+     "nct6798 \u00b7 fan5: 3802 RPM is protected as a high-speed auxiliary",
+     "nct6798 \u00b7 fan7: no spinning fan detected",
+     "nct6798 \u00b7 fan3: no spinning fan detected",
+     "nct6798 \u00b7 fan6: no spinning fan detected",
+     "nct6798 \u00b7 fan4: no spinning fan detected"
+    ]
+   },
+   "coolercontrol": {
+    "http": 401,
+    "unit": "active"
+   },
+   "cpu_cores": [
+    99,
+    19,
+    20,
+    21,
+    22,
+    23,
+    19,
+    20,
+    21,
+    22,
+    23,
+    19,
+    20,
+    21,
+    22,
+    23
+   ],
+   "cpu_util": {
+    "netdata": {
+     "data": [
+      [
+       1798531610.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       17.85,
+       3.15,
+       0.0,
+       0.0
+      ]
+     ],
+     "labels": [
+      "time",
+      "guest_nice",
+      "guest",
+      "steal",
+      "softirq",
+      "irq",
+      "user",
+      "system",
+      "nice",
+      "iowait"
+     ]
+    }
+   },
+   "cpufreq": {
+    "khz": [
+     4398450,
+     3519831,
+     3519817,
+     4399788,
+     4399842,
+     3519276,
+     3519446,
+     3519840,
+     4399802,
+     4399431,
+     3519296,
+     3519584,
+     3519630,
+     4399798,
+     4399432,
+     4399720
+    ],
+    "psi": "some avg10=0.00 avg60=0.01 avg300=0.05 total=839038512\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+   },
+   "description": "CPU-limited game trace",
+   "hwmon": {
+    "k10temp": [
+     {
+      "temp1_input": "73000",
+      "temp1_label": "Tctl",
+      "temp3_input": "69000",
+      "temp3_label": "Tccd1"
+     }
+    ],
+    "nct6798": [
+     {
+      "beep_enable": "0",
+      "fan1_input": "1229",
+      "fan2_input": "1026",
+      "fan3_input": "0",
+      "fan4_input": "0",
+      "fan5_input": "3890",
+      "fan6_input": "0",
+      "fan7_input": "0",
+      "in0_input": "1248",
+      "in10_input": "464",
+      "in11_input": "992",
+      "in12_input": "1040",
+      "in13_input": "1008",
+      "in14_input": "1008",
+      "in1_input": "1024",
+      "in2_input": "3376",
+      "in3_input": "3392",
+      "in4_input": "1000",
+      "in5_input": "784",
+      "in6_input": "1024",
+      "in7_input": "3376",
+      "in8_input": "3264",
+      "in9_input": "1808",
+      "pwm1": "128",
+      "pwm1_enable": "1",
+      "pwm2": "128",
+      "pwm2_enable": "1",
+      "pwm3": "219",
+      "pwm3_enable": "5",
+      "pwm4": "219",
+      "pwm4_enable": "5",
+      "pwm5": "148",
+      "pwm5_enable": "5",
+      "pwm6": "255",
+      "pwm6_enable": "5",
+      "pwm7": "255",
+      "pwm7_enable": "0",
+      "temp10_input": "0",
+      "temp10_label": "PCH_CHIP_CPU_MAX_TEMP",
+      "temp11_input": "0",
+      "temp11_label": "PCH_CHIP_TEMP",
+      "temp12_input": "0",
+      "temp12_label": "PCH_CPU_TEMP",
+      "temp13_input": "67000",
+      "temp13_label": "TSI0_TEMP",
+      "temp14_input": "70375",
+      "temp14_label": "TSI1_TEMP",
+      "temp1_input": "38000",
+      "temp1_label": "SYSTIN",
+      "temp2_input": "40000",
+      "temp2_label": "CPUTIN",
+      "temp3_input": "25000",
+      "temp3_label": "AUXTIN0",
+      "temp4_input": "60000",
+      "temp4_label": "AUXTIN1",
+      "temp5_input": "26000",
+      "temp5_label": "AUXTIN2",
+      "temp6_input": "26000",
+      "temp6_label": "AUXTIN3",
+      "temp7_input": "38000",
+      "temp7_label": "AUXTIN4",
+      "temp8_input": "40000",
+      "temp8_label": "PECI Agent 0 Calibration",
+      "temp9_input": "70000",
+      "temp9_label": "SMBUSMASTER 1"
+     }
+    ],
+    "nvme": [
+     {
+      "temp1_input": "44850",
+      "temp1_label": "Composite",
+      "temp2_input": "44850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "65850",
+      "temp3_label": "Sensor 2"
+     },
+     {
+      "temp1_input": "40850",
+      "temp1_label": "Composite",
+      "temp2_input": "40850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "40850",
+      "temp3_label": "Sensor 2"
+     }
+    ]
+   },
+   "knob": null,
+   "name": "trace-gaming-cpu-limited-09",
+   "now": 1798531611,
+   "nvidia": "NVIDIA GeForce RTX 5080, 620.70.06, 212.00, 360.00, 360.00, 360.00, 250.00, 450.00, 71, 70, 2730, 55, P0, 0x0000000000000004",
+   "revision": "0000000000ab",
+   "synthetic": true
+  },
+  {
+   "arbiter": {
+    "daemon": "active",
+    "mtime": 1798519671.3686357,
+    "status": "gaming"
+   },
+   "commissioning": {
+    "applied": true,
+    "completed": true,
+    "generated_at": "2026-08-25T04:16:30Z",
+    "results": [
+     {
+      "baseline_rpm": 618,
+      "channel": "fan2",
+      "device": "nct6798",
+      "high_rpm": 1331,
+      "label": "fan2",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     },
+     {
+      "baseline_rpm": 727,
+      "channel": "fan1",
+      "device": "nct6798",
+      "high_rpm": 1421,
+      "label": "fan1",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     }
+    ],
+    "skipped": [
+     "nct6798 \u00b7 fan5: 3802 RPM is protected as a high-speed auxiliary",
+     "nct6798 \u00b7 fan7: no spinning fan detected",
+     "nct6798 \u00b7 fan3: no spinning fan detected",
+     "nct6798 \u00b7 fan6: no spinning fan detected",
+     "nct6798 \u00b7 fan4: no spinning fan detected"
+    ]
+   },
+   "coolercontrol": {
+    "http": 401,
+    "unit": "active"
+   },
+   "cpu_cores": [
+    95,
+    20,
+    21,
+    22,
+    23,
+    24,
+    20,
+    21,
+    22,
+    23,
+    24,
+    20,
+    21,
+    22,
+    23,
+    24
+   ],
+   "cpu_util": {
+    "netdata": {
+     "data": [
+      [
+       1798531640.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       18.7,
+       3.3,
+       0.0,
+       0.0
+      ]
+     ],
+     "labels": [
+      "time",
+      "guest_nice",
+      "guest",
+      "steal",
+      "softirq",
+      "irq",
+      "user",
+      "system",
+      "nice",
+      "iowait"
+     ]
+    }
+   },
+   "cpufreq": {
+    "khz": [
+     4398450,
+     3519831,
+     3519817,
+     4399788,
+     4399842,
+     3519276,
+     3519446,
+     3519840,
+     4399802,
+     4399431,
+     3519296,
+     3519584,
+     3519630,
+     4399798,
+     4399432,
+     4399720
+    ],
+    "psi": "some avg10=0.00 avg60=0.01 avg300=0.05 total=839038512\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+   },
+   "description": "CPU-limited game trace",
+   "hwmon": {
+    "k10temp": [
+     {
+      "temp1_input": "73000",
+      "temp1_label": "Tctl",
+      "temp3_input": "69000",
+      "temp3_label": "Tccd1"
+     }
+    ],
+    "nct6798": [
+     {
+      "beep_enable": "0",
+      "fan1_input": "1229",
+      "fan2_input": "1026",
+      "fan3_input": "0",
+      "fan4_input": "0",
+      "fan5_input": "3890",
+      "fan6_input": "0",
+      "fan7_input": "0",
+      "in0_input": "1248",
+      "in10_input": "464",
+      "in11_input": "992",
+      "in12_input": "1040",
+      "in13_input": "1008",
+      "in14_input": "1008",
+      "in1_input": "1024",
+      "in2_input": "3376",
+      "in3_input": "3392",
+      "in4_input": "1000",
+      "in5_input": "784",
+      "in6_input": "1024",
+      "in7_input": "3376",
+      "in8_input": "3264",
+      "in9_input": "1808",
+      "pwm1": "128",
+      "pwm1_enable": "1",
+      "pwm2": "128",
+      "pwm2_enable": "1",
+      "pwm3": "219",
+      "pwm3_enable": "5",
+      "pwm4": "219",
+      "pwm4_enable": "5",
+      "pwm5": "148",
+      "pwm5_enable": "5",
+      "pwm6": "255",
+      "pwm6_enable": "5",
+      "pwm7": "255",
+      "pwm7_enable": "0",
+      "temp10_input": "0",
+      "temp10_label": "PCH_CHIP_CPU_MAX_TEMP",
+      "temp11_input": "0",
+      "temp11_label": "PCH_CHIP_TEMP",
+      "temp12_input": "0",
+      "temp12_label": "PCH_CPU_TEMP",
+      "temp13_input": "67000",
+      "temp13_label": "TSI0_TEMP",
+      "temp14_input": "70375",
+      "temp14_label": "TSI1_TEMP",
+      "temp1_input": "38000",
+      "temp1_label": "SYSTIN",
+      "temp2_input": "40000",
+      "temp2_label": "CPUTIN",
+      "temp3_input": "25000",
+      "temp3_label": "AUXTIN0",
+      "temp4_input": "60000",
+      "temp4_label": "AUXTIN1",
+      "temp5_input": "26000",
+      "temp5_label": "AUXTIN2",
+      "temp6_input": "26000",
+      "temp6_label": "AUXTIN3",
+      "temp7_input": "38000",
+      "temp7_label": "AUXTIN4",
+      "temp8_input": "40000",
+      "temp8_label": "PECI Agent 0 Calibration",
+      "temp9_input": "70000",
+      "temp9_label": "SMBUSMASTER 1"
+     }
+    ],
+    "nvme": [
+     {
+      "temp1_input": "44850",
+      "temp1_label": "Composite",
+      "temp2_input": "44850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "65850",
+      "temp3_label": "Sensor 2"
+     },
+     {
+      "temp1_input": "40850",
+      "temp1_label": "Composite",
+      "temp2_input": "40850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "40850",
+      "temp3_label": "Sensor 2"
+     }
+    ]
+   },
+   "knob": null,
+   "name": "trace-gaming-cpu-limited-10",
+   "now": 1798531641,
+   "nvidia": "NVIDIA GeForce RTX 5080, 620.70.06, 224.00, 360.00, 360.00, 360.00, 250.00, 450.00, 71, 75, 2730, 55, P0, 0x0000000000000000",
+   "revision": "0000000000ab",
+   "synthetic": true
+  },
+  {
+   "arbiter": {
+    "daemon": "active",
+    "mtime": 1798519671.3686357,
+    "status": "gaming"
+   },
+   "commissioning": {
+    "applied": true,
+    "completed": true,
+    "generated_at": "2026-08-25T04:16:30Z",
+    "results": [
+     {
+      "baseline_rpm": 618,
+      "channel": "fan2",
+      "device": "nct6798",
+      "high_rpm": 1331,
+      "label": "fan2",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     },
+     {
+      "baseline_rpm": 727,
+      "channel": "fan1",
+      "device": "nct6798",
+      "high_rpm": 1421,
+      "label": "fan1",
+      "lowest_stable_duty": 40,
+      "safe_floor": 50
+     }
+    ],
+    "skipped": [
+     "nct6798 \u00b7 fan5: 3802 RPM is protected as a high-speed auxiliary",
+     "nct6798 \u00b7 fan7: no spinning fan detected",
+     "nct6798 \u00b7 fan3: no spinning fan detected",
+     "nct6798 \u00b7 fan6: no spinning fan detected",
+     "nct6798 \u00b7 fan4: no spinning fan detected"
+    ]
+   },
+   "coolercontrol": {
+    "http": 401,
+    "unit": "active"
+   },
+   "cpu_cores": [
+    96,
+    21,
+    22,
+    23,
+    24,
+    25,
+    21,
+    22,
+    23,
+    24,
+    25,
+    21,
+    22,
+    23,
+    24,
+    25
+   ],
+   "cpu_util": {
+    "netdata": {
+     "data": [
+      [
+       1798531670.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       19.55,
+       3.45,
+       0.0,
+       0.0
+      ]
+     ],
+     "labels": [
+      "time",
+      "guest_nice",
+      "guest",
+      "steal",
+      "softirq",
+      "irq",
+      "user",
+      "system",
+      "nice",
+      "iowait"
+     ]
+    }
+   },
+   "cpufreq": {
+    "khz": [
+     4398450,
+     3519831,
+     3519817,
+     4399788,
+     4399842,
+     3519276,
+     3519446,
+     3519840,
+     4399802,
+     4399431,
+     3519296,
+     3519584,
+     3519630,
+     4399798,
+     4399432,
+     4399720
+    ],
+    "psi": "some avg10=0.00 avg60=0.01 avg300=0.05 total=839038512\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+   },
+   "description": "CPU-limited game trace",
+   "hwmon": {
+    "k10temp": [
+     {
+      "temp1_input": "73000",
+      "temp1_label": "Tctl",
+      "temp3_input": "69000",
+      "temp3_label": "Tccd1"
+     }
+    ],
+    "nct6798": [
+     {
+      "beep_enable": "0",
+      "fan1_input": "1229",
+      "fan2_input": "1026",
+      "fan3_input": "0",
+      "fan4_input": "0",
+      "fan5_input": "3890",
+      "fan6_input": "0",
+      "fan7_input": "0",
+      "in0_input": "1248",
+      "in10_input": "464",
+      "in11_input": "992",
+      "in12_input": "1040",
+      "in13_input": "1008",
+      "in14_input": "1008",
+      "in1_input": "1024",
+      "in2_input": "3376",
+      "in3_input": "3392",
+      "in4_input": "1000",
+      "in5_input": "784",
+      "in6_input": "1024",
+      "in7_input": "3376",
+      "in8_input": "3264",
+      "in9_input": "1808",
+      "pwm1": "128",
+      "pwm1_enable": "1",
+      "pwm2": "128",
+      "pwm2_enable": "1",
+      "pwm3": "219",
+      "pwm3_enable": "5",
+      "pwm4": "219",
+      "pwm4_enable": "5",
+      "pwm5": "148",
+      "pwm5_enable": "5",
+      "pwm6": "255",
+      "pwm6_enable": "5",
+      "pwm7": "255",
+      "pwm7_enable": "0",
+      "temp10_input": "0",
+      "temp10_label": "PCH_CHIP_CPU_MAX_TEMP",
+      "temp11_input": "0",
+      "temp11_label": "PCH_CHIP_TEMP",
+      "temp12_input": "0",
+      "temp12_label": "PCH_CPU_TEMP",
+      "temp13_input": "67000",
+      "temp13_label": "TSI0_TEMP",
+      "temp14_input": "70375",
+      "temp14_label": "TSI1_TEMP",
+      "temp1_input": "38000",
+      "temp1_label": "SYSTIN",
+      "temp2_input": "40000",
+      "temp2_label": "CPUTIN",
+      "temp3_input": "25000",
+      "temp3_label": "AUXTIN0",
+      "temp4_input": "60000",
+      "temp4_label": "AUXTIN1",
+      "temp5_input": "26000",
+      "temp5_label": "AUXTIN2",
+      "temp6_input": "26000",
+      "temp6_label": "AUXTIN3",
+      "temp7_input": "38000",
+      "temp7_label": "AUXTIN4",
+      "temp8_input": "40000",
+      "temp8_label": "PECI Agent 0 Calibration",
+      "temp9_input": "70000",
+      "temp9_label": "SMBUSMASTER 1"
+     }
+    ],
+    "nvme": [
+     {
+      "temp1_input": "44850",
+      "temp1_label": "Composite",
+      "temp2_input": "44850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "65850",
+      "temp3_label": "Sensor 2"
+     },
+     {
+      "temp1_input": "40850",
+      "temp1_label": "Composite",
+      "temp2_input": "40850",
+      "temp2_label": "Sensor 1",
+      "temp3_input": "40850",
+      "temp3_label": "Sensor 2"
+     }
+    ]
+   },
+   "knob": null,
+   "name": "trace-gaming-cpu-limited-11",
+   "now": 1798531671,
+   "nvidia": "NVIDIA GeForce RTX 5080, 620.70.06, 236.00, 360.00, 360.00, 360.00, 250.00, 450.00, 71, 80, 2730, 55, P0, 0x0000000000000000",
+   "revision": "0000000000ab",
+   "synthetic": true
+  }
+ ],
+ "synthetic": true
+}

@@ -26,6 +26,11 @@ assert builtins.elem "netdata-stream-config.service" config.systemd.services.net
 assert builtins.elem "netdata-stream-config.service" config.systemd.services.netdata.after;
 assert !(builtins.elem 19999 config.networking.firewall.allowedTCPPorts);
 assert config.programs.coolercontrol.enable;
+# hamLife #831: the environment snapshot and shadow governor is an on-demand
+# command, never an independent daemon or timer (docs/environment-governor.md).
+assert !(config.systemd.services ? helix-environment);
+assert !(config.systemd.user.services ? helix-environment);
+assert !(config.systemd.timers ? helix-environment);
 # History lives on the Infernalnexus Netdata parent; the local Prometheus and
 # Grafana stack was retired and must not return.
 assert !config.services.prometheus.enable;
