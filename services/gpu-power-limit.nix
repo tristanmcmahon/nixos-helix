@@ -11,7 +11,8 @@
 # operation; rather than a sudo rule, a root template unit does the one bounded
 # thing and polkit lets the owner start instances of it and nothing else.
 #
-# The limit is volatile: the driver restores its default at every boot, and
+# The limit is volatile: the driver restores its default at every boot (and
+# possibly after suspend/resume, as no persistence daemon runs), and
 # `helix-gpu-power-limit@default` restores it at any time.
 
 let
@@ -23,20 +24,32 @@ let
     name = "helix-gpu-power-limit-set";
     runtimeInputs = [ pkgs.coreutils ];
     text = ''
-      want="''${1:-}"
+      arg="''${1:-}"
+      want="$arg"
       if [ "$want" = default ]; then
         # The board's own default (360 W on the RTX 5080 Gaming OC), read from
         # the card so that a different card or BIOS is never given ours.
         want="$(${nvidiaSmi} -i 0 --query-gpu=power.default_limit --format=csv,noheader,nounits | head -n 1)"
         want="''${want%%.*}"
+        case "$want" in
+          [0-9][0-9][0-9]) ;;
+          *)
+            echo "helix-gpu-power-limit: the card reported no usable default limit ('$want')" >&2
+            exit 2
+            ;;
+        esac
       fi
+      # Exactly three ASCII digits, so the shell's arithmetic cannot overflow
+      # or read a leading-zero form; then the range, tested in the positive
+      # sense so that a test error refuses instead of falling through.
       case "$want" in
-        "" | *[!0-9]*)
-          echo "helix-gpu-power-limit: '$1' is not a whole number of watts or 'default'" >&2
+        [0-9][0-9][0-9]) ;;
+        *)
+          echo "helix-gpu-power-limit: '$arg' is not a three-digit number of watts or 'default'" >&2
           exit 2
           ;;
       esac
-      if [ "$want" -lt ${toString cfg.minWatts} ] || [ "$want" -gt ${toString cfg.maxWatts} ]; then
+      if ! { [ "$want" -ge ${toString cfg.minWatts} ] && [ "$want" -le ${toString cfg.maxWatts} ]; }; then
         echo "helix-gpu-power-limit: $want W is outside ${toString cfg.minWatts}-${toString cfg.maxWatts} W" >&2
         exit 2
       fi
@@ -74,10 +87,15 @@ in
         assertion = cfg.minWatts <= cfg.maxWatts;
         message = "helix.gpuPowerLimit.minWatts must not exceed maxWatts.";
       }
+      {
+        # The polkit rule and the script accept exactly three digits.
+        assertion = cfg.minWatts >= 100 && cfg.maxWatts <= 999;
+        message = "helix.gpuPowerLimit limits must be three-digit wattages (100-999).";
+      }
     ];
 
     systemd.services."helix-gpu-power-limit@" = {
-      description = "Set the NVIDIA power limit to %i W";
+      description = "Set the NVIDIA power limit (%i)";
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = false;
