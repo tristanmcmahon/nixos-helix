@@ -367,9 +367,10 @@ if definitions:
             assert m.group(2) == "lib.mkOption", f"{rel} sets {m.group(1)} = {m.group(2)}: the power-limit range is fixed"
     # The script's own refusal must be live code, directly before the only nvidia-smi -pl call.
     flat = " ".join(svc.split())
-    assert ('esac if [ "$want" -lt ${toString cfg.minWatts} ] || [ "$want" -gt ${toString cfg.maxWatts} ]; then echo '
-            '"helix-gpu-power-limit: $want W is outside ${toString cfg.minWatts}-${toString cfg.maxWatts} W" >&2 exit 2 '
-            'fi ${nvidiaSmi} -i 0 -pl "$want"') in flat, \
+    assert ('[0-9][0-9][0-9]) ;; *) echo "helix-gpu-power-limit: \'$arg\' is not a three-digit number of watts or '
+            '\'default\'" >&2 exit 2 ;; esac if ! { [ "$want" -ge ${toString cfg.minWatts} ] && [ "$want" -le '
+            '${toString cfg.maxWatts} ]; }; then echo "helix-gpu-power-limit: $want W is outside ${toString cfg.minWatts}-'
+            '${toString cfg.maxWatts} W" >&2 exit 2 fi ${nvidiaSmi} -i 0 -pl "$want"') in flat, \
         "the unit's script must itself refuse watts outside minWatts..maxWatts, right before nvidia-smi -pl"
     # ...and the unit runs only that script: one -pl call in the whole definition, no other Exec* hook.
     assert len(re.findall(r"\s(?:-pl\b|--power-limit\b)", svc)) == 1, "exactly one nvidia-smi -pl / --power-limit call"
