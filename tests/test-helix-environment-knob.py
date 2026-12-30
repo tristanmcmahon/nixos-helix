@@ -407,4 +407,22 @@ assert '"helix-environment knob set " + mode + " --json"' in code
 assert code.count("knob set") == 1, code.count("knob set")
 assert re.search(r"interval:\s*root\.expanded\s*\?\s*5000\s*:\s*60000", qml), "poll fast only while expanded"
 
+# --- the knob is in the Helix panel (shipped and placed), and that still enables nothing
+plasmoids_nix = (ROOT / "desktop/plasmoids.nix").read_text()
+assert re.search(r"for id in [^;]*\borg\.alienrobot\.helixknob\b[^;]*; do", plasmoids_nix), "plasmoids.nix ships the knob"
+for forbidden in ("helix-gpu-power-limit", "polkit", "systemd", "wantedBy", "--apply"):
+    assert forbidden not in plasmoids_nix, forbidden
+assert "org.alienrobot.helixknob" in (ROOT / "scripts/checks/desktop.sh").read_text()
+assert "org.alienrobot.helixknob" in (ROOT / "scripts/plasmoids-adopt-system.sh").read_text()
+panel_src = (ROOT / "scripts/panel-consolidate.py").read_text()
+assert 'KNOB = "org.alienrobot.helixknob"' in panel_src and "--apply" not in panel_src
+assert "helix-gpu-power-limit" not in panel_src
+# Nothing outside the actuation unit's own module may start, enable or want the unit (activation stays attended).
+for f in ROOT.rglob("*"):
+    rel = f.relative_to(ROOT).as_posix()
+    if not f.is_file() or rel.startswith((".git/", "vendor/", "tests/")) or f.suffix not in (".nix", ".sh", ".py", ".qml", ".js"):
+        continue
+    text = f.read_text(errors="replace")
+    assert not re.search(r"(enable|wantedBy|wants|requires)[^\n]*helix-gpu-power-limit", text), rel
+
 print("helix-environment knob: all offline tests passed")

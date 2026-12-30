@@ -1,13 +1,17 @@
 { lib, pkgs, ... }:
 
 let
-  # The Helix panel applets (hamStatus, Helix Activity, Helix Tasks) as one
+  # The Helix panel applets (hamStatus, Helix Activity, Helix Tasks, Helix
+  # Power Knob) as one
   # system-provided KPackage tree, so a rebuild — not a manual kpackagetool6
   # install — decides which version the panel runs. Only the package payload
   # (metadata.json and contents/) is shipped; install.sh and READMEs stay in
-  # the repository for development previews.
+  # the repository for development previews. The knob (hamLife #831) is
+  # preview-only: it runs `helix-environment knob status` and dry-run
+  # `knob set` (never --apply), so shipping it enables no unit and applies no
+  # limit; scripts/panel-consolidate.py add-knob places it, attended.
   plasmoids = pkgs.runCommand "helix-plasmoids" { } ''
-    for id in org.alienrobot.hamstatus org.alienrobot.helixactivity org.alienrobot.helixtasks; do
+    for id in org.alienrobot.hamstatus org.alienrobot.helixactivity org.alienrobot.helixtasks org.alienrobot.helixknob; do
       mkdir -p "$out/share/plasma/plasmoids/$id"
       cp ${../plasmoids}/$id/metadata.json "$out/share/plasma/plasmoids/$id/"
       cp -r ${../plasmoids}/$id/contents "$out/share/plasma/plasmoids/$id/"

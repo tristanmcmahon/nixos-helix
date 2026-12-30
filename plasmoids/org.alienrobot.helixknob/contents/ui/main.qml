@@ -5,7 +5,8 @@ import org.kde.kirigami as Kirigami
 import org.kde.plasma.plasmoid
 import org.kde.plasma.plasma5support as Plasma5Support
 
-// Helix Power Knob — PROTOTYPE (hamLife #831, increment 1). Not shipped by desktop/plasmoids.nix.
+// Helix Power Knob — PROTOTYPE (hamLife #831, increment 1). Shipped by desktop/plasmoids.nix and placed in the Helix
+// panel by `scripts/panel-consolidate.py add-knob --accept` (attended); still preview-only.
 //
 // A view over `helix-environment knob status --json`, the same state the CLI and hotkeys use
 // (~/.local/state/helix/environment/knob.json plus a live read-only snapshot). It shows mode, requested and

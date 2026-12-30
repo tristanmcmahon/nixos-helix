@@ -4,7 +4,9 @@ hamLife #831, increment 1. A Plasma 6 applet over `helix-environment knob status
 enforced watts, measured GPU board draw, headroom, override status, why and undo.
 
 Prototype only. The profile buttons run `helix-environment knob set <mode>` **without** `--apply` and display
-the plan. It is not listed in `desktop/plasmoids.nix`. Preview it from a checkout with:
+the plan. `desktop/plasmoids.nix` ships it with the other Helix panel applets. Place it in the Helix panel, directly
+after the jewels, with an attended `python3 scripts/panel-consolidate.py add-knob --accept`; `remove-knob --accept`
+takes it out. Shipping or placing it enables no unit and applies no limit. Preview it from a checkout with:
 
     plasmoidviewer -a plasmoids/org.alienrobot.helixknob
 

@@ -112,7 +112,7 @@ grep -qF '"Id": "helix"' "$helix_style/metadata.json"
 cmp -s "$helix_style/widgets/panel-background.svg" "$helix_style/solid/widgets/panel-background.svg"
 # The panel applets are system-provided (desktop/plasmoids.nix), each a complete
 # KPackage: metadata with the matching Id and a QML entry point.
-for applet in org.alienrobot.hamstatus org.alienrobot.helixactivity org.alienrobot.helixtasks; do
+for applet in org.alienrobot.hamstatus org.alienrobot.helixactivity org.alienrobot.helixtasks org.alienrobot.helixknob; do
   applet_dir=$system_closure/sw/share/plasma/plasmoids/$applet
   [[ -r $applet_dir/metadata.json && -r $applet_dir/contents/ui/main.qml ]]
   grep -qF "\"Id\": \"$applet\"" "$applet_dir/metadata.json"
