@@ -171,6 +171,86 @@ runs it in the background: it is the owner's foreground `watch`.
 gaming candidates, fan events, maximum GPU and CPU temperatures, and the mean power-capped share while gaming.
 Simulated decisions cannot establish real savings.
 
+## Background shadow logger (`helix.environmentShadow`)
+
+Owner decision, 1 January 2027 (item 4): commission background shadow logging so that autonomous operation can be
+judged against actual workstation use. `services/environment-shadow.nix` runs the system unit
+`helix-environment-shadow.service`, which runs exactly `helix-environment watch --shadow --log ...` and nothing
+else. **It never actuates.** Physical knob commissioning stays attended.
+
+What it records, per sample (`helix-environment.shadow/v1`): use class, sample interval, arbiter and inferred
+workload, GPU board power, limits, temperature, load, P-state and limiters, power-capped share, CPU load and Tctl,
+case temperature, fan RPMs, GPU fan duty and fan events, and the shadow decision (action, proposal, gaming
+candidate, live policy).
+
+- **Use classes:** `game` (the arbiter holds a game lease or is draining for one), `locked`, `idle` (unlocked
+  but untouched for 5 minutes, or no graphical session), `interactive`, or `unknown`. They come from the arbiter
+  and the owner's logind session (read-only `loginctl show-user` and `show-session`). Logged-out time is
+  `idle`. Unverified: whether Plasma Wayland sets logind's `IdleHint`. If it never does, an unlocked but untouched
+  session is classed `interactive`, and locking the screen is what separates away time.
+- **Acoustic values are proxies.** Every record carries `"acoustic": {"kind": "proxy", "unit": "RPM",
+  "measured_level_db": null}`. Fan RPM and duty are never reported as a sound level; no microphone is used.
+- **Sampling.** Every 15 s outside games. Fan and GPU thermal changes settle over tens of seconds, and the
+  engine needs three consecutive binding samples before it would act, so 15 s resolves a 45 s decision. Inside
+  games it samples every 30 s. Play is the most valuable evidence, so the logger does not pause, but each
+  nvidia-smi call initialises NVML, so it samples less often. The logger always runs at `Nice=19`, with idle CPU
+  and I/O scheduling, `CPUQuota=10%` and `MemoryMax=192M`.
+- **Retention.** The log rotates at 4 MiB and keeps 15 generations, so it holds at most 64 MiB (plus one record).
+  Generations older than 30 days are deleted. Records are about 1 KB, so 15 s sampling writes about 6 MB a day
+  and the size cap covers about ten days (more with time spent in games at 30 s). At the defaults the size cap
+  binds before the 30-day age cap. The options are `interval`, `gamingInterval`, `maxBytes`, `keep` and
+  `maxAgeDays`.
+- **Time weighting.** Each record's `interval_s` is the real time since the previous sample, capped at twice the
+  planned interval so that suspend and gaps never count. The report weights every share by it.
+- **Failure isolation.**
+  - A failed provider blanks only its own section.
+  - A failed log write (a full disk) loses that sample, never the logger.
+  - The unit restarts on failure every 30 s, at most 5 times an hour, then stops.
+  - No other unit requires or wants it (invariant).
+  - Its per-sample stdout goes to `/dev/null`; only errors reach the journal.
+- **Why a system unit with its own user.** It must run while nobody is logged in and while the screen is
+  locked, which is when idle and locked evidence is gathered.
+  - It runs as the unprivileged system user `helix-env-shadow`, not the owner. polkit lets only the owner start
+    `helix-gpu-power-limit@`.
+  - `NoNewPrivileges` and an empty capability set apply, and NVML power-limit changes need root.
+  - `ProtectSystem=strict`, `ProtectHome`, `ProtectKernelTunables` (hwmon and sysfs read-only) and
+    `DevicePolicy=closed` and `SystemCallFilter=@system-service ~@privileged` apply. Only the NVIDIA control and
+    GPU nodes are allowed, and only loopback IP. Loopback reaches CoolerControl, whose write API is protected only
+    by its password (as for any local process), so keep the CoolerControl password changed from its default.
+  - It can write only its state directory, `/var/lib/helix-environment-shadow` (world-readable logs, no secrets).
+  - The owner's fan commissioning report is bind-mounted read-only for fan identity. The knob record is not
+    visible to it, so a knob-held limit is logged as an unknown setter and the engine abstains.
+  - `tests/invariants/environment-shadow.nix` asserts all of this. `tests/test-helix-environment.py` proves that
+    no knob or actuation function is reachable from the watch loop, both statically (call graph) and at runtime
+    (booby-trapped functions).
+
+Read the evidence: "would the governor have helped, and what would it have done, during real use?"
+
+```bash
+helix-environment shadow-report --log /var/lib/helix-environment-shadow/shadow.jsonl
+helix-environment shadow-report --log /var/lib/helix-environment-shadow/shadow.jsonl --json   # per use class
+```
+
+For each use class the report gives:
+- its share of time;
+- how often Adaptive would have acted, and to which caps. During games these are candidates only, because the
+  governor yields;
+- how often the cap was binding;
+- mean GPU board power and the mean watts above the step it would have taken. That is an upper bound on the
+  saving; frame-time impact is unmeasured;
+- fan events per hour (proxy) and maximum temperatures;
+- a verdict. Less than an hour of a class is reported as insufficient evidence.
+
+Disable and roll back:
+
+```bash
+systemctl status helix-environment-shadow      # running? (read-only)
+sudo systemctl stop helix-environment-shadow   # stop now, until the next boot or switch
+# Permanent: set helix.environmentShadow.enable = false; in configuration.nix and deploy.
+# The NixOS generation rollback also removes it. Delete the evidence with:
+sudo rm -r /var/lib/helix-environment-shadow
+```
+
 ## Qualification readiness
 
 `qualify [--json] [--require attended-knob|attended-calibration|unattended-calibration]` reads the snapshot, the

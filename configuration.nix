@@ -64,6 +64,7 @@ in
     ./services/helix-ci.nix
     ./services/helix-ci-shadow.nix
     ./services/gpu-power-limit.nix
+    ./services/environment-shadow.nix
     ./services/openssh.nix
 
     # Feature profiles. Each declares a helix.<feature>.enable option; the
@@ -95,6 +96,10 @@ in
     # profile and the environment governor (services/gpu-power-limit.nix,
     # docs/gpu-power-limit.md). Volatile: every boot restores the card default.
     gpuPowerLimit.enable = true;
+
+    # Background shadow logging for the environment governor (owner decision 2027-01-01, item 4;
+    # docs/environment-governor.md). Read-only and never actuates; set false to stop and remove it.
+    environmentShadow.enable = true;
 
     # Gaming-first arbitration of local inference (docs/resource-arbitration.md). Production-on: the owner's engineering factory
     # starts work only when `helix-resources status` is exactly idle, so without the arbiter local engineering stops and
