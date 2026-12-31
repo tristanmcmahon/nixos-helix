@@ -158,6 +158,27 @@ panel reservation, fullscreen behavior, actual monitoring content and
 return-state preservation need attended verification before merge. No
 claim is made that the existing panel has already been commissioned.
 
+### Gaze launches its own windows; the estate dashboard (2026-12-25)
+
+A slot may name a desktop entry in `"launch"` (file name only, e.g.
+`org.helix.estate.desktop`). The loader resolves it and generates one
+`helix-gaze-launch-<n>.service` per distinct entry (slots sharing a launcher
+share one unit); the KWin script receives only the unit name. Meta+Num+2 then
+starts the unit for any missing window, waits for the windows (one second's
+settle once all exist, 30 s at most), and enters Gaze; a required slot still
+missing after that refuses Gaze as before. Nothing is launched over a
+fullscreen window, and no other transition launches anything.
+
+`config/workspace/gaze.estate.json` binds the estate dashboard
+(`packages/helix-estate`): one Qt WebEngine process, app id `org.helix.estate`,
+four fixed-title windows: Hosts (cell 0), Bagger (1), Connectivity (2),
+Traffic (3). Data is read-only: the Netdata parent through a loopback proxy
+limited to the estate's hosts, Helix hwmon for CPU temperatures, and the
+hamLife programme ledger through hamLife's own loader in
+`~/Projects/hamlife-pilot`. The browser profile is off the record. Helix's
+Netdata child now runs `ping` (router, NAS, 1.1.1.1) and `dns_query`
+(1.1.1.1 and the router) jobs for the connectivity history.
+
 ## Games Plane
 
 Games is a left-region substitution of Prime. Steam, Heroic and hamCade

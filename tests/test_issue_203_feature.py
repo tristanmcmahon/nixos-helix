@@ -25,6 +25,7 @@ const fs = require("fs");
 const src = fs.readFileSync(process.argv[2], "utf8");
 const fx = JSON.parse(process.argv[3]);
 const timers = [];
+let clock = 1700000000000;
 class QTimer {
   constructor() { this.timeout = {connect: cb => { this.cb = cb; }}; this.running = false; timers.push(this); }
   start() { this.running = true; } stop() { this.running = false; }
@@ -44,7 +45,8 @@ const workspace = {screens: [output, other], desktops: [desktop], currentDesktop
   windowList: () => wins, raiseWindow: () => {}, activeWindow: null};
 const globals = {QTimer, workspace, console: {warn() {}, log() {}},
   registerShortcut: (n, t, k, f) => { shortcuts[n] = {key: k, f}; },
-  callDBus: (...a) => { launches.push(a[4]); }, Date};
+  // A started unit maps fx.launchOpens (the launcher's windows) at once, like a real launch.
+  callDBus: (...a) => { launches.push(a[4]); for (const w of fx.launchOpens || []) wins.push(mk(w)); }, Date: {now: () => clock}};
 if (fx.panelInset) globals.helixPanelInset = fx.panelInset;
 if (fx.gaze) globals.helixGazeConfig = fx.gaze;
 if (fx.games) globals.helixGamesConfig = fx.games;
@@ -55,10 +57,12 @@ if (fx.prime) for (const s of api.layout)
     frameGeometry: {x: s.x, y: s.y, width: s.width, height: s.height}}));
 for (const w of fx.windows || []) wins.push(mk(w));
 const strip = () => JSON.stringify(wins.map(w => Object.assign({}, w, {output: w.output.name})));
-const flush = () => { for (let i = 0; i < 20; i++) { const t = timers.find(t => t.running); if (!t) return; t.running = false; t.cb(); } };
+// QTimer semantics: a singleShot timer stops when it fires; a repeating one runs until stopped. Each tick is 500 ms.
+const flush = () => { for (let i = 0; i < 400; i++) { const t = timers.find(t => t.running); if (!t) return; clock += 500; if (t.singleShot) t.running = false; t.cb(); } };
 const states = [strip()];
 for (const step of fx.steps) {
   if (step.fullscreen !== undefined) Object.assign(wins[step.fullscreen], {fullScreen: true, minimized: false});
+  else if (step.open) wins.push(mk(step.open));
   else shortcuts[step].f();
   flush();
   states.push(strip());
@@ -115,12 +119,20 @@ class StaticTests(unittest.TestCase):
     def test_no_polling_or_launch_in_plane_transitions(self):
         start = SRC.index("function gazeRect")
         end = SRC.index("// Shell loader checks")
-        body = SRC[start:end]
+        # requestGaze is the single, owner-requested exception (2026-12-25): it launches a missing Gaze window's
+        # unit when Gaze is selected. No transition itself (enter/leave Gaze or Games) launches or polls.
+        launch_start = SRC.index("// A slot whose window is not open is launched")
+        launch_end = SRC.index("function toggleGaze")
+        body = SRC[start:launch_start] + SRC[launch_end:end]
         for bad in ("callDBus", "poll.start", "currentDesktop=", "currentDesktop =",
                     "desktops=", "desktops ="):
             self.assertNotIn(bad, body)
         # The only timers are the one-shot post-transition verifications.
         self.assertEqual(body.count("new QTimer()"), 2)
+        launcher = SRC[launch_start:launch_end]
+        self.assertEqual(launcher.count("callDBus("), 1)
+        self.assertIn('fullscreenPresent(ctx, "Gaze")', launcher)
+        self.assertEqual(launcher.count("new QTimer()"), 1)
 
 
 @unittest.skipUnless(HAVE_NODE, "node unavailable")
@@ -262,6 +274,47 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(r["states"][2], r["states"][1])
         self.unchanged(r)
         self.assertEqual(r["launches"], [])
+
+    LAUNCHED = [{"app": "org.helix.estate", "caption": "Estate · Hosts", "cell": 0,
+                 "launchUnit": "helix-gaze-launch-0.service"},
+                {"app": "org.helix.estate", "caption": "Estate · Bagger", "cell": 1,
+                 "launchUnit": "helix-gaze-launch-0.service"}]
+
+    def test_gaze_launches_missing_windows_once_then_enters(self):
+        fx = self.gaze_fixture(self.LAUNCHED, [])
+        fx["launchOpens"] = [{"resourceClass": "org.helix.estate", "caption": "Estate · Hosts"},
+                             {"resourceClass": "org.helix.estate", "caption": "Estate · Bagger"}]
+        fx["steps"] = [GAZE]
+        r = run(fx)
+        # Two slots share one launcher: one unit start, not two.
+        self.assertEqual(r["launches"], ["helix-gaze-launch-0.service"])
+        s = by_class(r["states"][-1])
+        self.assertTrue(s["com.mitchellh.ghostty"]["minimized"])
+        hosts = [w for w in r["states"][-1] if w["caption"] == "Estate · Hosts"][0]
+        self.assertEqual(hosts["frameGeometry"]["width"], 1919)
+        self.assertFalse(hosts["minimized"])
+
+    def test_gaze_launch_timeout_fails_closed(self):
+        fx = self.gaze_fixture(self.LAUNCHED, [])
+        fx["steps"] = [GAZE]
+        r = run(fx)
+        self.assertEqual(r["launches"], ["helix-gaze-launch-0.service"])
+        self.unchanged(r)
+
+    def test_gaze_present_windows_launch_nothing(self):
+        fx = self.gaze_fixture(self.LAUNCHED, [win("org.helix.estate", caption="Estate · Hosts"),
+                                               win("org.helix.estate", caption="Estate · Bagger")])
+        fx["steps"] = [GAZE]
+        r = run(fx)
+        self.assertEqual(r["launches"], [])
+        self.assertTrue(by_class(r["states"][1])["com.mitchellh.ghostty"]["minimized"])
+
+    def test_gaze_never_launches_over_fullscreen(self):
+        fx = self.gaze_fixture(self.LAUNCHED, [win("somegame", fullScreen=True)])
+        fx["steps"] = [GAZE]
+        r = run(fx)
+        self.assertEqual(r["launches"], [])
+        self.unchanged(r)
 
     def test_gaze_required_slot_absent_fails_closed(self):
         slots = [{"app": "firefox.webapp-obs", "resourceName": "obs", "cell": 0},

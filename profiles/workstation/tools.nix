@@ -12,6 +12,8 @@ lib.mkIf config.helix.workstation.enable {
     # The Signal and Google Chat messaging workspace (owner decision 7 of
     # 2026-12-22). Its state stays in the owner's home; this only installs it.
     (callPackage ../../packages/hamyak.nix { })
+    # The Gaze estate dashboard (owner request 2026-12-25): four windows Gaze launches and binds itself.
+    (callPackage ../../packages/helix-estate.nix { })
 
     unzip
     zip

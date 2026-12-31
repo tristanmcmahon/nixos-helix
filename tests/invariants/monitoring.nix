@@ -22,6 +22,9 @@ assert config.services.netdata.config."host labels".role == "workstation";
 assert builtins.hasAttr "go.d/nvidia_smi.conf" config.services.netdata.configDir;
 assert builtins.hasAttr "go.d/smartctl.conf" config.services.netdata.configDir;
 assert builtins.hasAttr "go.d/systemdunits.conf" config.services.netdata.configDir;
+# Estate connectivity for the Gaze dashboard.
+assert builtins.hasAttr "go.d/ping.conf" config.services.netdata.configDir;
+assert builtins.hasAttr "go.d/dns_query.conf" config.services.netdata.configDir;
 assert builtins.elem "netdata-stream-config.service" config.systemd.services.netdata.requires;
 assert builtins.elem "netdata-stream-config.service" config.systemd.services.netdata.after;
 assert !(builtins.elem 19999 config.networking.firewall.allowedTCPPorts);
