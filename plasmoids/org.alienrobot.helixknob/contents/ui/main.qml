@@ -91,6 +91,14 @@ PlasmoidItem {
             QQC2.Label { Kirigami.FormData.label: "Override:"; text: root.override() }
             QQC2.Label { Kirigami.FormData.label: "Why:"; text: root.status ? root.status.decision.headline : "…"; wrapMode: Text.Wrap; Layout.maximumWidth: Kirigami.Units.gridUnit * 16 }
             QQC2.Label { Kirigami.FormData.label: "Undo:"; text: root.status ? root.status.decision.undo : "…"; wrapMode: Text.Wrap; Layout.maximumWidth: Kirigami.Units.gridUnit * 16 }
+            QQC2.Label { Kirigami.FormData.label: "GPU temperature:"; text: root.gpu && root.gpu.temperature_c && root.gpu.temperature_c.value !== null ? Math.round(root.gpu.temperature_c.value) + " °C" : "unknown" }
+            QQC2.Label { Kirigami.FormData.label: "Governor:"; text: root.status && root.status.decision.live ? root.status.decision.live : "shadow only"; wrapMode: Text.Wrap; Layout.maximumWidth: Kirigami.Units.gridUnit * 16 }
+        }
+        // An interrupted knob action leaves a pending marker; recovery is a state-only CLI command, never run from here.
+        QQC2.Label {
+            visible: !!(root.knob && root.knob.pending)
+            text: "Last knob action's outcome is unknown: run `helix-environment knob recover` in a terminal"
+            color: Kirigami.Theme.neutralTextColor; wrapMode: Text.Wrap; Layout.fillWidth: true
         }
         RowLayout {
             Repeater {

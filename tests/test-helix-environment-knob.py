@@ -406,6 +406,9 @@ code = "\n".join(line.split("//", 1)[0] for line in qml.splitlines())
 assert '"helix-environment knob set " + mode + " --json"' in code
 assert code.count("knob set") == 1, code.count("knob set")
 assert re.search(r"interval:\s*root\.expanded\s*\?\s*5000\s*:\s*60000", qml), "poll fast only while expanded"
+# it shows the governor's live policy and points at `knob recover` (never runs it) when an action is pending
+assert "root.status.decision.live" in code and "root.knob.pending" in code
+assert "knob recover" in qml and len(re.findall(r"\bconnectSource\(", code)) == 2  # status and the dry-run preview only
 
 # --- the knob is in the Helix panel (shipped and placed), and that still enables nothing
 plasmoids_nix = (ROOT / "desktop/plasmoids.nix").read_text()
