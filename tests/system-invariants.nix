@@ -130,4 +130,8 @@ import ./lib/named-checks.nix [
     name = "gpu-power-limit";
     value = import ./invariants/gpu-power-limit.nix context;
   }
+  {
+    name = "environment-shadow";
+    value = import ./invariants/environment-shadow.nix context;
+  }
 ]

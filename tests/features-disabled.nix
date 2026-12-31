@@ -18,6 +18,8 @@ let
             benchmark = null;
             # Arbitration is shipped on and requires the local LLM profile, so it is switched off with it.
             resources = null;
+            # The read-only environment shadow logger (services/environment-shadow.nix).
+            environmentShadow = null;
           }
           // {
             # hamComp's worker and workspace are optional features too; its

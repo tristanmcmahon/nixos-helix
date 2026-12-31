@@ -919,4 +919,155 @@ with tempfile.TemporaryDirectory() as tmp:
     assert he.verified_modes(j) == ["quiet"]
     assert he.verified_modes(pathlib.Path(tmp) / "missing") == []
 
+# ======================================================== background shadow logger (owner decision 2027-01-01, item 4)
+
+# --- use classes: game, locked, idle, interactive, unknown
+assert he.use_class("gaming", {"locked": True}) == "game" and he.use_class("draining", {}) == "game"
+assert he.use_class("idle", {"locked": True, "idle_s": 0}) == "locked"
+assert he.use_class("idle", {"locked": False, "idle_s": he.INTERACTIVE_IDLE_S}) == "idle"
+assert he.use_class("idle", {"locked": False, "idle_s": 10.0}) == "interactive"
+assert he.use_class("idle", {"locked": None, "idle_s": None, "note": "no graphical session"}) == "idle"
+assert he.use_class(None, {}) == "unknown"
+
+
+# --- session state from logind (read-only loginctl), and its failure isolation
+class FakeLogind:
+    def __init__(self, display="2", props="LockedHint=no\nIdleHint=yes\nIdleSinceHintMonotonic=1000000", fail=False):
+        self.display, self.props, self.fail, self.calls = display, props, fail, []
+
+    def __call__(self, args, timeout, check=True):
+        self.calls.append(args)
+        if self.fail:
+            raise RuntimeError("logind unavailable")
+        assert args[0] == "loginctl" and args[1] in ("show-user", "show-session"), args  # read-only verbs only
+        return self.display if args[1] == "show-user" else self.props
+
+
+with patch.object(he, "_run", FakeLogind()), patch.object(he.time, "monotonic", lambda: 601.0):
+    assert he.session_state("tristan") == {"locked": False, "idle_s": 600.0}
+with patch.object(he, "_run", FakeLogind(display="")):
+    assert he.session_state("tristan")["note"] == "no graphical session"
+with patch.object(he, "_run", FakeLogind(fail=True)):
+    assert he.session_state("tristan") == {}
+
+# --- records: use class, sample interval, and acoustic values labelled as RPM proxies, never dB
+s = snap_of(load("gpu-bound-play"))
+d = he.decide(s, "adaptive", {"binding_streak": 10}, he.FixtureSource(load("gpu-bound-play")).now())
+rec = he.shadow_record(s, d, None, 0.4, {"locked": False, "idle_s": 3.0}, 30.0)
+assert rec["use"] == "game" and rec["interval_s"] == 30.0 and rec["binding_now"] is True
+assert rec["acoustic"] == {"kind": "proxy", "unit": "RPM", "measured_level_db": None,
+                           "note": "fan RPM proxies only; no sound level is measured (no microphone), never dB"}
+assert "db" not in " ".join(k.lower() for k in rec if k != "acoustic") and "dba" not in json.dumps(rec).lower()
+
+# --- retention: size rotation keeps `keep` generations; age deletes old generations
+with tempfile.TemporaryDirectory() as tmp:
+    log = pathlib.Path(tmp) / "shadow.jsonl"
+    for i in range(6):
+        he._append_shadow_log({"i": i}, log, max_bytes=1, keep=3, now=1000.0)
+    names = sorted(x.name for x in pathlib.Path(tmp).iterdir())
+    assert names == ["shadow.jsonl", "shadow.jsonl.1", "shadow.jsonl.2", "shadow.jsonl.3", "shadow.jsonl.lock"], names
+    assert [json.loads(g.read_text())["i"] for g in he.shadow_generations(log)] == [4, 3, 2]  # newest first
+    assert json.loads(log.read_text())["i"] == 5
+    old = he.shadow_generations(log)[-1]
+    os.utime(old, (0, 0))
+    he._append_shadow_log({"i": 6}, log, max_bytes=10**9, keep=3, max_age_s=86400, now=10**6)
+    assert old not in he.shadow_generations(log) and len(he.shadow_generations(log)) == 2
+
+# --- evaluation: "would the governor have helped, and what would it have done, during real use?"
+def rec_of(use, w, to=None, candidate=False, binding=False, dt=15.0, events=0):
+    change = {"from": 360.0, "to": to, "source": "adaptive"} if to else None
+    return {"schema": "helix-environment.shadow/v1", "t": "x", "use": use, "interval_s": dt, "binding_now": binding,
+            "gpu": {"w": w, "temp_c": 60, "power_capped_share": 0.5 if binding else 0.0}, "cpu": {"tctl_c": 70},
+            "fan_events": [{"event": "surge"}] * events,
+            "decision": {"action": "step-down" if change and not candidate else "none",
+                         "proposal": None if candidate else change, "shadow_candidate": change if candidate else None}}
+
+
+records = ([rec_of("game", 352.0, 330, candidate=True, binding=True)] * 200 + [rec_of("game", 200.0)] * 100
+           + [rec_of("interactive", 40.0, events=1)] * 300 + [rec_of("locked", 30.0)] * 10)
+ev = he.shadow_report([json.dumps(r) for r in records])["evaluation"]
+g = ev["game"]
+assert g["hours"] == 1.25 and g["would_have_acted_share"] == round(200 / 300, 3) and g["targets_w"] == {"330": 200}
+assert g["mean_w_above_step_upper_bound"] == 22.0 and g["binding_share"] == round(200 / 300, 3)
+assert "would have acted in 67% of game time, mostly stepping to 330 W" in g["verdict"]
+assert "yields during play" in g["verdict"] and "upper bound" in g["verdict"] and "no dB" in g["verdict"]
+assert ev["interactive"]["verdict"].startswith("would not have acted") and ev["interactive"]["fan_events_per_hour_proxy"] == 240.0
+assert ev["locked"]["verdict"].startswith("insufficient evidence")
+assert abs(sum(e["share_of_time"] for e in ev.values()) - 1.0) < 0.01
+assert he.shadow_report([])["evaluation"] == {}
+
+# --- the live logger loop: gaming interval, retention options, and a failed write never stops it
+with tempfile.TemporaryDirectory() as tmp:
+    slept: list = []
+    fake_time = type("T", (), {"time": staticmethod(lambda: 1.8e9), "sleep": staticmethod(slept.append),
+                               "monotonic": staticmethod(time.monotonic)})()
+    with patch.object(he, "time", fake_time), patch.object(he.os, "nice", lambda n: None), redirect_stdout(io.StringIO()):
+        assert he.main(["watch", "--shadow", "--fixture", str(FIXTURES / "gpu-bound-play.json"), "--count", "2",
+                        "--interval", "15", "--gaming-interval", "30", "--keep", "3", "--max-age-days", "30",
+                        "--log", str(pathlib.Path(tmp) / "s.jsonl")]) == 0
+        assert slept == [30.0]  # the fixture holds a game: the longer interval
+        lines = (pathlib.Path(tmp) / "s.jsonl").read_text().splitlines()
+        assert len(lines) == 2 and json.loads(lines[0])["interval_s"] == 30.0
+        assert json.loads(lines[0])["use"] == "game"
+
+        def full_disk(*a, **k):
+            raise OSError(28, "No space left on device")
+
+        err = io.StringIO()
+        with patch.object(he, "_append_shadow_log", full_disk), patch.object(he.sys, "stderr", err):
+            assert he.main(["watch", "--shadow", "--fixture", str(FIXTURES / "idle.json"), "--count", "2",
+                            "--log", str(pathlib.Path(tmp) / "s.jsonl")]) == 0
+        assert err.getvalue().count("shadow log write failed") == 2
+
+# --- NO ACTUATION PATH IS REACHABLE FROM THE LOGGER: static call graph from the watch loop and every live provider
+tree = ast.parse(source)
+functions: dict[str, ast.AST] = {}
+for node in ast.walk(tree):
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        functions.setdefault(node.name, node)
+
+
+def called(node: ast.AST) -> set[str]:
+    out = set()
+    for n in ast.walk(node):
+        if isinstance(n, ast.Call):
+            f = n.func
+            out.add(f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else "")
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in functions:
+            out.add(n.value)  # getattr(source, "name") style dispatch
+    return out
+
+
+main_fn = functions["main"]
+watch_branch = next(n for n in ast.walk(main_fn) if isinstance(n, ast.If) and "watch" in ast.unparse(n.test)
+                    and "args.command" in ast.unparse(n.test))
+live_source = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "LiveSource")
+roots = called(ast.Module(body=watch_branch.body, type_ignores=[])) | {m.name for m in live_source.body
+                                                                      if isinstance(m, ast.FunctionDef)}
+roots |= {"source_for"} | set(he.PROVIDERS)
+seen_fns: set[str] = set()
+todo = list(roots)
+while todo:
+    name = todo.pop()
+    if name in seen_fns or name not in functions:
+        continue
+    seen_fns.add(name)
+    todo.extend(called(functions[name]))
+FORBIDDEN = {"knob_set", "_apply_locked", "knob_release", "knob_forget", "knob_recover", "save_knob", "journal",
+             "_write_atomic", "knob_lock", "_default_runner", "_recover_files"}
+assert {"build_snapshot", "decide", "shadow_record", "_append_shadow_log", "session_state"} <= seen_fns, seen_fns
+assert not (seen_fns & FORBIDDEN), seen_fns & FORBIDDEN
+# and the watch branch never mentions the actuation unit or a setter
+assert "ACTUATION_UNIT" not in ast.unparse(watch_branch) and "--apply" not in ast.unparse(watch_branch)
+# runtime backstop: the logger loop runs with every actuation and knob-writing function booby-trapped
+traps = {n: (lambda *a, _n=n, **k: (_ for _ in ()).throw(AssertionError(f"logger reached {_n}"))) for n in FORBIDDEN
+         if hasattr(he, n)}
+with tempfile.TemporaryDirectory() as tmp, patch.multiple(he, **traps), patch.object(he.os, "nice", lambda n: None), \
+        patch.object(he, "time", type("T", (), {"time": staticmethod(lambda: 1.8e9), "sleep": staticmethod(lambda s: None),
+                                                 "monotonic": staticmethod(time.monotonic)})()), \
+        redirect_stdout(io.StringIO()):
+    for fx in ("gpu-bound-play", "idle", "coolercontrol-readonly"):
+        assert he.main(["watch", "--shadow", "--fixture", str(FIXTURES / f"{fx}.json"), "--count", "3",
+                        "--log", str(pathlib.Path(tmp) / "t.jsonl")]) == 0
+
 print("helix-environment: all offline tests passed")

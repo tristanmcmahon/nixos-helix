@@ -65,7 +65,9 @@ KNOB_SCHEMA = "helix-environment.knob/v1"
 
 ARBITER_ROOT = pathlib.Path("/run/helix-resources")
 STATE_DIR = pathlib.Path(os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local/state")) / "helix"
-COMMISSIONING_REPORT = STATE_DIR / "fan-commissioning.json"
+# The background shadow logger runs as its own unprivileged user and gets the owner's report bind-mounted read-only.
+COMMISSIONING_REPORT = pathlib.Path(os.environ.get("HELIX_ENV_COMMISSIONING_REPORT")
+                                    or STATE_DIR / "fan-commissioning.json")
 KNOB_STATE = STATE_DIR / "environment/knob.json"
 KNOB_JOURNAL = STATE_DIR / "environment/journal.jsonl"
 JOURNAL_LIMIT = 500
@@ -1825,11 +1827,21 @@ def knob_recover(runner: Callable[[list[str]], str] | None = None, state_path: p
 
 # ---------------------------------------------------------------- shadow log (watch --shadow --log)
 
+ACOUSTIC_PROXY_LABEL = {"kind": "proxy", "unit": "RPM", "measured_level_db": None,
+                        "note": "fan RPM proxies only; no sound level is measured (no microphone), never dB"}
+
+
 def shadow_record(snap: dict[str, Any], decision: dict[str, Any], behaviour: dict[str, Any] | None = None,
-                  capped_share: float | None = None) -> dict[str, Any]:
+                  capped_share: float | None = None, session: dict[str, Any] | None = None,
+                  interval_s: float | None = None) -> dict[str, Any]:
     """One compact, local, time-aligned shadow sample: readings, the decision, and what a live governor may do."""
     g, c = snap["gpu"], snap["cpu"]
+    arbiter = val(snap["workload"]["arbiter"])
     return {
+        "use": use_class(arbiter, session), "interval_s": interval_s,
+        "session": {k: (round(v) if isinstance(v, float) else v) for k, v in (session or {}).items()},
+        "acoustic": ACOUSTIC_PROXY_LABEL,
+        "binding_now": decision.get("binding_now"),
         "schema": "helix-environment.shadow/v1",
         "t": snap["taken_at"], "monotonic_s": snap["monotonic_s"], "revision": snap.get("configuration_revision"),
         "arbiter": val(snap["workload"]["arbiter"]), "workload": snap["workload"]["classification"]["value"],
@@ -1842,6 +1854,7 @@ def shadow_record(snap: dict[str, Any], decision: dict[str, Any], behaviour: dic
                 "tctl_c": val(c.get("temperature_c"))},
         "case_c": val(snap["temperatures"]["case_c"]),
         "fans_rpm": {f["channel"]: f["rpm"] for f in snap.get("acoustic", {}).get("fans", [])},
+        "gpu_fan_duty_pct": snap.get("acoustic", {}).get("gpu_fan_duty_pct"),
         "fan_events": (behaviour or {}).get("events", []),
         "decision": {k: decision.get(k) for k in ("profile", "action", "priority_layer", "limiting_constraint",
                                                    "proposal", "shadow_candidate", "live")},
@@ -1851,16 +1864,41 @@ def shadow_record(snap: dict[str, Any], decision: dict[str, Any], behaviour: dic
     }
 
 
+def shadow_generations(path: pathlib.Path) -> list[pathlib.Path]:
+    """Rotated generations of a shadow log, newest first (path.1, path.2, ...)."""
+    found = []
+    for g in path.parent.glob(path.name + ".*"):
+        suffix = g.name[len(path.name) + 1:]
+        if suffix.isdigit():
+            found.append((int(suffix), g))
+    return [g for _, g in sorted(found)]
+
+
 def _append_shadow_log(record: dict[str, Any], path: pathlib.Path | None = None,
-                       max_bytes: int = SHADOW_LOG_MAX_BYTES) -> None:
-    """The shadow log's only write site: append one line; past max_bytes keep a single previous generation."""
+                       max_bytes: int = SHADOW_LOG_MAX_BYTES, keep: int = 1, max_age_s: float | None = None,
+                       now: float | None = None) -> None:
+    """The shadow log's only write site: append one line. Past max_bytes the file becomes generation .1 (older ones
+    shift up); at most ``keep`` generations are kept, and generations last modified more than ``max_age_s`` ago
+    are deleted. Total size is bounded by (keep + 1) * max_bytes plus one record."""
     path = path or SHADOW_LOG
     path.parent.mkdir(parents=True, exist_ok=True)
+    now = time.time() if now is None else now
     with open(path.with_name(path.name + ".lock"), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # two watchers never rotate at once
         with contextlib.suppress(FileNotFoundError):
             if path.stat().st_size >= max_bytes:
+                for g in reversed(shadow_generations(path)):
+                    n = int(g.name.rsplit(".", 1)[1])
+                    if n >= keep:
+                        g.unlink()
+                    else:
+                        os.replace(g, path.with_name(f"{path.name}.{n + 1}"))
                 os.replace(path, path.with_name(path.name + ".1"))
+        if max_age_s is not None:
+            for g in shadow_generations(path):
+                with contextlib.suppress(FileNotFoundError):
+                    if now - g.stat().st_mtime > max_age_s:
+                        g.unlink()
         with open(path, "a") as handle:
             handle.write(json.dumps(record, sort_keys=True) + "\n")
 
@@ -1921,8 +1959,81 @@ def shadow_report(lines: list[str]) -> dict[str, Any]:
         "gpu_temp_c_max": max(gpu_temps) if gpu_temps else None,
         "tctl_c_max": max(tctl) if tctl else None,
         "power_capped_share_while_gaming_mean": round(sum(capped_gaming) / len(capped_gaming), 3) if capped_gaming else None,
+        "evaluation": evaluate_shadow(records),
         "note": "simulated decisions only; they cannot establish real savings (#831 increment 3)",
     }
+
+
+EVIDENCE_MIN_S = 3600.0  # less than an hour of a use class is reported as insufficient evidence
+DEFAULT_SAMPLE_S = 15.0
+
+
+def evaluate_shadow(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Would the governor have helped, and what would it have done, during real use? Per use class. Pure.
+
+    Every figure is an observation of real use plus a SIMULATED decision. "watts above the step" is an upper bound
+    on the GPU-board saving of the step it would have taken (frame-time impact is unmeasured); acoustic effects are
+    reported through fan-RPM proxies only, never as a sound level.
+    """
+    classes: dict[str, dict[str, Any]] = {}
+    for r in records:
+        c = classes.setdefault(r.get("use") or "unknown", {
+            "samples": 0, "seconds": 0.0, "acted_s": 0.0, "binding": 0, "targets_w": {}, "above_step_w": [],
+            "draw_w": [], "capped": [], "fan_events": 0, "gpu_temp_c_max": None, "tctl_c_max": None})
+        dt = float(r.get("interval_s") or DEFAULT_SAMPLE_S)
+        d = r.get("decision") or {}
+        g = r.get("gpu") or {}
+        c["samples"] += 1
+        c["seconds"] += dt
+        c["binding"] += bool(r.get("binding_now"))
+        change = d.get("proposal") if (d.get("proposal") or {}).get("source") == "adaptive" else d.get("shadow_candidate")
+        if change:
+            c["acted_s"] += dt
+            key = str(change.get("to"))
+            c["targets_w"][key] = c["targets_w"].get(key, 0) + 1
+            if g.get("w") is not None and change.get("to") is not None:
+                c["above_step_w"].append(max(0.0, g["w"] - change["to"]))
+        if g.get("w") is not None:
+            c["draw_w"].append(g["w"])
+        if g.get("power_capped_share") is not None:
+            c["capped"].append(g["power_capped_share"])
+        c["fan_events"] += len(r.get("fan_events") or [])
+        for key, value in (("gpu_temp_c_max", g.get("temp_c")), ("tctl_c_max", (r.get("cpu") or {}).get("tctl_c"))):
+            if value is not None and (c[key] is None or value > c[key]):
+                c[key] = value
+    total = sum(c["seconds"] for c in classes.values()) or 1.0
+    out: dict[str, Any] = {}
+    for name, c in sorted(classes.items()):
+        hours = c["seconds"] / 3600.0
+
+        def mean(xs: list[float]) -> float | None:
+            return round(sum(xs) / len(xs), 1) if xs else None
+
+        acted_share = c["acted_s"] / c["seconds"] if c["seconds"] else 0.0
+        top = max(c["targets_w"], key=c["targets_w"].get) if c["targets_w"] else None
+        above = mean(c["above_step_w"])
+        if c["seconds"] < EVIDENCE_MIN_S:
+            verdict = f"insufficient evidence: {hours * 60:.0f} min of {name} use (needs at least 60)"
+        elif not c["targets_w"]:
+            verdict = (f"would not have acted: the GPU cap was binding in {c['binding'] / c['samples']:.0%} of samples;"
+                       " no reduction would have taken effect")
+        else:
+            verdict = (f"would have acted in {acted_share:.0%} of {name} time, mostly stepping to {top} W"
+                       + ("" if name != "game" else " (held back: the governor yields during play; candidates only)")
+                       + (f"; GPU board drew on average {above} W above that step (upper bound of the saving)"
+                          if above is not None else "")
+                       + "; frame-time impact unmeasured; acoustic effect unknown (fan-RPM proxies only, no dB)")
+        out[name] = {
+            "share_of_time": round(c["seconds"] / total, 3), "hours": round(hours, 2), "samples": c["samples"],
+            "would_have_acted_share": round(acted_share, 3), "targets_w": c["targets_w"],
+            "binding_share": round(c["binding"] / c["samples"], 3), "mean_gpu_board_w": mean(c["draw_w"]),
+            "mean_w_above_step_upper_bound": above,
+            "mean_power_capped_share": round(sum(c["capped"]) / len(c["capped"]), 3) if c["capped"] else None,
+            "fan_events_per_hour_proxy": round(c["fan_events"] / hours, 1) if hours else None,
+            "gpu_temp_c_max": c["gpu_temp_c_max"], "tctl_c_max": c["tctl_c_max"],
+            "verdict": verdict,
+        }
+    return out
 
 
 # ---------------------------------------------------------------- qualification readiness (read-only)
@@ -2019,20 +2130,43 @@ def live_readiness_probe(timeout: float = PROVIDER_TIMEOUT_S) -> dict[str, Any]:
         with contextlib.suppress(OSError):
             rules.append(rule_file.read_text())
     probe["polkit_rule"] = any(POLKIT_UNIT_PATTERN in r and '"start"' in r for r in rules)
+    probe["session"] = session_state(str(os.getuid()), timeout)
+    probe["benchmark_tool"] = shutil.which("helix-benchmark") is not None
+    probe["verified_modes"] = verified_modes()
+    return probe
+
+
+def session_state(user: str, timeout: float = PROVIDER_TIMEOUT_S) -> dict[str, Any]:
+    """The user's graphical session: locked, idle seconds. Read-only logind properties; {} when unknown."""
     with contextlib.suppress(Exception):
-        display = _run(["loginctl", "show-user", str(os.getuid()), "-p", "Display", "--value"], timeout)
+        display = _run(["loginctl", "show-user", user, "-p", "Display", "--value"], timeout)
         if display:
             out = _run(["loginctl", "show-session", display, "-p", "LockedHint", "-p", "IdleHint",
                         "-p", "IdleSinceHintMonotonic"], timeout)
             props = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
             since = int(props.get("IdleSinceHintMonotonic") or 0)
-            probe["session"] = {
-                "locked": props.get("LockedHint") == "yes",
-                "idle_s": (time.monotonic() - since / 1e6) if props.get("IdleHint") == "yes" and since else 0.0,
-            }
-    probe["benchmark_tool"] = shutil.which("helix-benchmark") is not None
-    probe["verified_modes"] = verified_modes()
-    return probe
+            return {"locked": props.get("LockedHint") == "yes",
+                    "idle_s": (time.monotonic() - since / 1e6) if props.get("IdleHint") == "yes" and since else 0.0}
+        return {"locked": None, "idle_s": None, "note": "no graphical session"}
+    return {}
+
+
+# Use classes for evaluating autonomous operation against real use (owner decision 2027-01-01, item 4).
+INTERACTIVE_IDLE_S = 5 * 60  # unlocked but untouched this long counts as idle
+
+
+def use_class(arbiter: str | None, session: dict[str, Any] | None) -> str:
+    """game (the arbiter holds a game lease), locked, idle, interactive, or unknown. Pure."""
+    if arbiter in ("gaming", "draining"):
+        return "game"
+    session = session or {}
+    if session.get("locked"):
+        return "locked"
+    if session.get("note") == "no graphical session":
+        return "idle"
+    if session.get("idle_s") is None:
+        return "unknown"
+    return "idle" if session["idle_s"] >= INTERACTIVE_IDLE_S else "interactive"
 
 
 def render_readiness(r: dict[str, Any]) -> str:
@@ -2185,6 +2319,13 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--count", type=int, default=0, help="stop after N samples (0 = until interrupted)")
             p.add_argument("--log", nargs="?", const=SHADOW_LOG, type=pathlib.Path, default=None,
                            help=f"append each sample and decision to a local shadow log (default {SHADOW_LOG})")
+            p.add_argument("--gaming-interval", type=float, default=None,
+                           help="sample interval while a game holds the arbiter (default: --interval)")
+            p.add_argument("--max-bytes", type=int, default=SHADOW_LOG_MAX_BYTES, help="rotate the log past this size")
+            p.add_argument("--keep", type=int, default=1, help="rotated generations to keep")
+            p.add_argument("--max-age-days", type=float, default=None, help="delete generations older than this")
+            p.add_argument("--session-user", default=None,
+                           help="classify use from this user's graphical session (default: the caller)")
     q = sub.add_parser("qualify", help="read-only: what Helix is ready for (knob commissioning, calibration)")
     q.add_argument("--json", action="store_true")
     q.add_argument("--require", choices=("attended-knob", "attended-calibration", "unattended-calibration"),
@@ -2236,7 +2377,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "shadow-report":
         lines: list[str] = []
-        for path in (args.log.with_name(args.log.name + ".1"), args.log):
+        for path in list(reversed(shadow_generations(args.log))) + [args.log]:  # oldest first
             with contextlib.suppress(FileNotFoundError):
                 lines += path.read_text().splitlines()
         report = shadow_report(lines)
@@ -2249,6 +2390,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  gaming candidates {report['gaming_candidates']}; GPU max {report['gpu_temp_c_max']} C;"
                   f" Tctl max {report['tctl_c_max']} C; power-capped share while gaming"
                   f" {report['power_capped_share_while_gaming_mean']}")
+            print("Would the governor have helped? (real use, simulated decisions)")
+            for name, e in report["evaluation"].items():
+                print(f"  {name:<12} {e['share_of_time']:.0%} of time ({e['hours']} h): {e['verdict']}")
             print(f"  ({report['note']})")
         return 0
     if args.command == "watch":
@@ -2266,8 +2410,16 @@ def main(argv: list[str] | None = None) -> int:
                 behaviour = fan_behaviour((previous or {}).get("acoustic"), snap.get("acoustic") or {})
                 capped = power_capped_share(previous, snap)
                 previous = snap
+                gaming = val(snap["workload"]["arbiter"]) in ("gaming", "draining")
+                interval = max(1.0, args.gaming_interval if gaming and args.gaming_interval else args.interval)
                 if args.log:
-                    _append_shadow_log(shadow_record(snap, decision, behaviour, capped), args.log)
+                    session = session_state(args.session_user or str(os.getuid())) if args.fixture is None else {}
+                    try:
+                        _append_shadow_log(shadow_record(snap, decision, behaviour, capped, session, interval), args.log,
+                                           args.max_bytes, max(1, args.keep),
+                                           args.max_age_days * 86400 if args.max_age_days else None)
+                    except OSError as error:  # a full or unwritable disk loses this sample, never the logger
+                        print(f"helix-environment: shadow log write failed: {error}", file=sys.stderr, flush=True)
                 if args.json:
                     print(json.dumps({"snapshot": snap, "decision": decision, "fan_events": behaviour["events"],
                                       "power_capped_share": capped}), flush=True)
@@ -2278,7 +2430,7 @@ def main(argv: list[str] | None = None) -> int:
                 n += 1
                 if args.count and n >= args.count:
                     return 0
-                time.sleep(max(1.0, args.interval))
+                time.sleep(interval)
         except KeyboardInterrupt:
             return 0
     if args.command == "replay":
