@@ -109,4 +109,12 @@ assert !(builtins.elem "pidgin" packageNames);
 assert builtins.any (name: builtins.match "mpv.*" name != null) packageNames;
 assert !(builtins.elem "plexmediaserver" packageNames);
 assert builtins.hasAttr "ckb-next" config.systemd.services;
+# hamShell (Meta+Space) died on every reboot while it was hand-started
+# (2026-12-28, 2026-12-31): it must start with the session and be activatable.
+assert builtins.elem "graphical-session.target"
+  config.systemd.user.services.helix-hamshell.wantedBy;
+assert config.systemd.user.services.helix-hamshell.serviceConfig.BusName == "org.helix.hamShell";
+assert builtins.any (
+  p: (p.name or "") == "org.helix.hamShell.service"
+) config.services.dbus.packages;
 true

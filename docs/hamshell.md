@@ -60,12 +60,15 @@ its PTY and running jobs.
 
     bash scripts/hamshell-preview.sh stop
 
-## Deferred adoption
+## Login lifecycle (adopted 2026-12-31)
 
-After physical acceptance, package the proven configuration in a
-disableable NixOS module, establish login lifecycle and conflict-safe
-declarative shortcut ownership, migrate the temporary Meta+Space binding
-explicitly, and add post-publication palette reload. Build/validate in the
-existing pinned non-flake environment. Do not merge this draft as an
-accepted production component. No physical qualification or Nix build
-has been performed for this new candidate yet.
+`desktop/hamshell.nix` installs hamShell as the `helix-hamshell` user service:
+a dedicated Ghostty owning `org.helix.hamShell`, started with
+`graphical-session.target`, restarted on failure, and D-Bus activatable, so the
+Meta+Space toggle also revives it after a crash or a manual stop. Its shell
+inherits the session PATH. The owner adopted it after the hand-started
+instance died on the 2026-12-28 and 2026-12-31 reboots.
+
+Still open: declarative ownership of the Meta+Space binding (today
+`~/.local/share/applications/net.local.busctl.desktop`) and post-publication
+palette reload (`systemctl --user reload helix-hamshell` does it by hand).
