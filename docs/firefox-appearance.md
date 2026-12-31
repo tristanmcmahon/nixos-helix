@@ -45,3 +45,27 @@ unverified; no fabricated live PASS. Before removing the preview, ensure
 the signed policy and host are deployed. If adoption fails, retain or reload
 the isolated preview. Removing the signed artifact and its hash in a reviewed
 change withdraws managed installation; verify browser behavior on restart.
+
+## Optional local tab strip (without an extension)
+
+For an operator who wants only the tab strip to meet the Plasma panel's surface,
+`python3 scripts/firefox-panel-palette.py '/exact/firefox/profile/path'` installs
+a local, opt-in userChrome.css import and links its palette to
+`$XDG_CONFIG_HOME/helix/theme/current/palette.css` (~/.config by default).
+Use the Profile Directory shown in about:support and enable
+`toolkit.legacyUserProfileCustomizations.stylesheets` in about:config.
+Restart Firefox normally. No NixOS activation or extension signing is required.
+
+This matches the published surface role, keeps Firefox's selected-tab styling
+and the existing seam fix, and does not style web content. Firefox reads the
+current palette on browser startup: changing the palette during a session
+requires another Firefox restart. The signed native adapter remains the route
+for live theme switching; do not combine the two approaches. userChrome.css
+is an unsupported Firefox customization and may need adjustment after updates.
+Actual rendering and the seam must be checked at the desk.
+
+The installer preserves existing CSS, creates a backup when changing it, and
+refuses conflicting files. To opt out, remove only the import line marked
+`Helix panel palette` from userChrome.css (or restore the backup if no other
+edits have been made), then restart Firefox. The two unused Helix CSS files
+may also be removed from the profile chrome directory.
