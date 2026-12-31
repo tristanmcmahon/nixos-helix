@@ -40,14 +40,21 @@ const windows = workspace.windowList().filter(w => w.normalWindow &&
 const capture = {
     output: output ? {name:String(output.name), geometry:rect(output.geometry)} : null,
     desktop: String(workspace.currentDesktop.name),
-    windows: windows.map(w => ({
-        app:String(w.resourceClass), geometry:rect(w.frameGeometry),
-        ...(captureAll ? {caption:String(w.caption),resourceName:String(w.resourceName)} : {}),
-        output:w.output ? String(w.output.name) : null,
-        desktops:w.desktops.map(d => String(d.name)),
-        onAllDesktops:w.onAllDesktops,
-        minimized:w.minimized, noBorder:w.noBorder
-    }))
+    windows: windows.map(w => {
+        const record = {
+            app:String(w.resourceClass), geometry:rect(w.frameGeometry),
+            output:w.output ? String(w.output.name) : null,
+            desktops:w.desktops.map(d => String(d.name)),
+            onAllDesktops:w.onAllDesktops,
+            minimized:w.minimized, noBorder:w.noBorder
+        };
+        // KWin does not support object spread. Private captions remain opt-in.
+        if (captureAll) {
+            record.caption = String(w.caption);
+            record.resourceName = String(w.resourceName);
+        }
+        return record;
+    })
 };
 console.warn(marker + JSON.stringify(capture));
 JS
