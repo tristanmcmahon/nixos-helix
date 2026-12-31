@@ -198,9 +198,10 @@ candidate, live policy).
 - **Retention.** The log rotates at 4 MiB and keeps 15 generations, so it holds at most 64 MiB (plus one record).
   Generations older than 30 days are deleted. Records are about 1 KB, so 15 s sampling writes about 6 MB a day
   and the size cap covers about ten days (more with time spent in games at 30 s). At the defaults the size cap
-  binds before the 30-day age cap.
+  binds before the 30-day age cap. The options are `interval`, `gamingInterval`, `maxBytes`, `keep` and
+  `maxAgeDays`.
 - **Time weighting.** Each record's `interval_s` is the real time since the previous sample, capped at twice the
-  planned interval so that suspend and gaps never count. The report weights every share by it. The options are `interval`, `gamingInterval`, `maxBytes`, `keep` and `maxAgeDays`.
+  planned interval so that suspend and gaps never count. The report weights every share by it.
 - **Failure isolation.**
   - A failed provider blanks only its own section.
   - A failed log write (a full disk) loses that sample, never the logger.

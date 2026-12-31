@@ -165,6 +165,8 @@ in
           "@system-service"
           "~@privileged"
         ];
+        # An unexpected privileged call fails inside that provider instead of killing the logger.
+        SystemCallErrorNumber = "EPERM";
         # nvidia-smi needs the NVIDIA control and GPU nodes and nothing else.
         DevicePolicy = "closed";
         DeviceAllow = [

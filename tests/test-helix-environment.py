@@ -1070,6 +1070,14 @@ FORBIDDEN = {"knob_set", "_apply_locked", "knob_release", "knob_forget", "knob_r
              "_write_atomic", "knob_lock", "_default_runner", "_recover_files"}
 assert {"build_snapshot", "decide", "shadow_record", "_append_shadow_log", "session_state"} <= seen_fns, seen_fns
 assert not (seen_fns & FORBIDDEN), seen_fns & FORBIDDEN
+# only _run may start a process: no direct subprocess/os.system/exec/spawn elsewhere on the logger's path
+for name in seen_fns - {"_run"}:
+    for body in functions[name]:
+        for n in ast.walk(body):
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name):
+                base, attr = n.func.value.id, n.func.attr
+                assert base != "subprocess", (name, attr)
+                assert not (base == "os" and (attr == "system" or attr.startswith(("exec", "spawn", "posix_spawn")))), (name, attr)
 # no reachable body names the actuation unit, a setter flag, or a non-read-only systemctl verb inline
 READ_ONLY_VERBS = {"is-active", "show"}
 for name in seen_fns:
