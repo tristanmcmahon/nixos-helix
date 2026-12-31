@@ -165,6 +165,24 @@ s330 = snap_of(load("gpu-bound-play"))
 s330["gpu"]["limit_requested_w"]["value"] = s330["gpu"]["limit_enforced_w"]["value"] = 330.0
 assert he.decide(s330, "adaptive", h, now)["action"] != "yield"
 
+# a simulated (never applied) change in live watch is forgotten as soon as the card does not show it, so a later
+# external or knob limit at the same wattage is never taken for the governor's own and never "handed back"
+h: dict = {}
+he.update_history(h, {"proposal": {"from": 360.0, "to": 330, "source": "adaptive"}, "binding_now": True,
+                      "arbiter": "idle", "requested_w": 360.0}, now - 50)
+assert h["auto_cap"] == 330
+he.update_history(h, {"proposal": None, "binding_now": False, "requested_w": 360.0}, now - 40)  # watch: not applied
+assert "auto_cap" not in h, h
+s_ext = snap_of(load("gpu-bound-play"))
+s_ext["gpu"]["limit_requested_w"]["value"] = s_ext["gpu"]["limit_enforced_w"]["value"] = 330.0
+s_ext["control_owner"]["gpu_power_limit"] = "unknown external setter (limit differs from default and from the knob record)"
+stale = {"auto_cap": 330, "auto_from": 360.0, "auto_set_while": "idle"}
+d = he.decide(s_ext, "adaptive", dict(stale), now)  # even a stale history entry cannot claim a matching external limit
+assert d["action"] != "yield", d
+s_knob = copy.deepcopy(s_ext)
+s_knob["control_owner"]["gpu_power_limit"] = "owner knob (quiet)"
+assert he.decide(s_knob, "adaptive", dict(stale), now)["action"] != "yield"
+
 # --- never fight another writer: a limit set by something other than the knob, the default or the governor
 ext = snap_of(as_non_game(load("gpu-bound-play")))
 ext["gpu"]["limit_requested_w"]["value"] = ext["gpu"]["limit_enforced_w"]["value"] = 300.0
@@ -172,8 +190,12 @@ ext["control_owner"]["gpu_power_limit"] = "unknown external setter (limit differ
 d = he.decide(ext, "adaptive", {"binding_streak": 10}, now)
 assert d["proposal"] is None and "never fights" in d["abstentions"][0], d
 assert d["limiting_constraint"] == "another limit owner"
-# ...unless the limit is the governor's own (simulated) change
+# ...even with a history entry at the same wattage: only replay's simulation marks a limit as the governor's own
 d = he.decide(ext, "adaptive", {"binding_streak": 10, "auto_cap": 300.0, "auto_from": 360.0}, now)
+assert "never fights" in d["abstentions"][0], d
+own = copy.deepcopy(ext)
+own["control_owner"]["gpu_power_limit"] = "governor (simulated change in replay)"
+d = he.decide(own, "adaptive", {"binding_streak": 10, "auto_cap": 300.0, "auto_from": 360.0}, now)
 assert "never fights" not in " ".join(d["abstentions"]), d
 # owner profiles are owner choices, not automation: the rule does not apply to them
 assert he.decide(ext, "quiet", None, now)["limiting_constraint"] != "another limit owner"
@@ -777,8 +799,9 @@ class FakeRun:
 
 
 fake_run = FakeRun()
-with patch.object(he, "_run", fake_run):
+with patch.object(he, "_run", fake_run), patch.object(he.LiveSource, "extra_fields_ok", True):
     assert he.LiveSource().nvidia() == "base" and len(fake_run.calls) == 2
+    assert he.LiveSource().nvidia() == "base" and len(fake_run.calls) == 3  # remembered: one query per sample after
 
 # --- acoustic proxies: RPM as a share of commissioned top speed; never a control input
 ac = snap_of(load("idle"))["acoustic"]
@@ -790,6 +813,10 @@ assert not any(c.startswith("gpu/") for c in by)  # the GPU reports duty, not RP
 assert "Acoustic" in he.render_snapshot(snap_of(load("idle")))
 cc_ac = snap_of(load("coolercontrol-readonly"))["acoustic"]
 assert any(f["channel"].startswith("cc:") for f in cc_ac["fans"])  # CoolerControl readings with a read-only token
+dup = he.acoustic_proxies([{"channel": "nct6798/fan1", "rpm": he.sig(1000, "RPM", "hwmon"), "commissioned_high_rpm": 2000}],
+                          {"fans": [{"device": "nct6798", "channel": "fan1", "rpm": he.sig(1001, "RPM", "cc")},
+                                    {"device": "AIO", "channel": "pump", "rpm": he.sig(2500, "RPM", "cc")}]}, {})
+assert [f["channel"] for f in dup["fans"]] == ["nct6798/fan1", "cc:AIO/pump"] and dup["spinning"] == 2, dup
 # fan behaviour between samples: start/stop and surges
 before = {"fans": [{"channel": "a", "rpm": 0}, {"channel": "b", "rpm": 1000}, {"channel": "c", "rpm": 1000}]}
 after = {"fans": [{"channel": "a", "rpm": 800}, {"channel": "b", "rpm": 1500}, {"channel": "c", "rpm": 1100}]}
@@ -842,7 +869,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert log.read_text() == '{"schema": "x"}\n'
     he._append_shadow_log({"schema": "y"}, log, max_bytes=10)
     assert (log.parent / "shadow.jsonl.1").read_text() == '{"schema": "x"}\n'
-    assert sorted(x.name for x in log.parent.iterdir()) == ["shadow.jsonl", "shadow.jsonl.1"]
+    assert sorted(x.name for x in log.parent.iterdir()) == ["shadow.jsonl", "shadow.jsonl.1", "shadow.jsonl.lock"]
     # main(): watch --log writes the log; shadow-report reads both generations
     niced = []
     fake_time = type("T", (), {"time": staticmethod(lambda: 1.8e9), "sleep": staticmethod(lambda s: None),
@@ -875,6 +902,10 @@ assert {"actuation unit", "polkit start-only rule"} <= set(r["attended_knob"]["b
 pending = snap_of(load("idle"))
 pending["knob"] = {"pending": {"target_w": 300}, "in_effect": False}
 assert "no interrupted knob action" in he.qualification_readiness(pending, good_probe)["attended_knob"]["blocking"]
+blind = snap_of(load("idle"))
+blind["gpu"]["utilisation_pct"] = he.unavailable("x", "N/A", "%")
+blind["gpu"]["board_power_w"] = he.unavailable("x", "N/A", "W")
+assert "GPU idle" in he.qualification_readiness(blind, good_probe)["attended_calibration"]["blocking"]
 r = he.qualification_readiness(snap_of(load("missing-everything")), {})
 assert not r["attended_knob"]["ready"] and "designated GPU" in r["attended_knob"]["blocking"]
 away = he.qualification_readiness(snap_of(load("idle")), dict(good_probe, session={"locked": True, "idle_s": 60.0}))

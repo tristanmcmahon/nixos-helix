@@ -279,11 +279,17 @@ class LiveSource:
         return {"status": text, "mtime": path.stat().st_mtime,
                 "daemon": _run(["systemctl", "is-active", "helix-resource-arbiter.service"], self.timeout, check=False)}
 
+    extra_fields_ok = True  # cleared once the driver rejects an extra field, so later samples skip the failing query
+
     def nvidia(self) -> str:
+        if not LiveSource.extra_fields_ok:
+            return _run(["nvidia-smi", "--query-gpu=" + ",".join(NVIDIA_FIELDS), "--format=csv,noheader,nounits"],
+                        self.timeout)
         try:
             return _run(["nvidia-smi", "--query-gpu=" + ",".join(NVIDIA_FIELDS + NVIDIA_EXTRA_FIELDS),
                          "--format=csv,noheader,nounits"], self.timeout)
         except RuntimeError:  # a driver without one of the extra fields: the base fields still answer
+            LiveSource.extra_fields_ok = False
             return _run(["nvidia-smi", "--query-gpu=" + ",".join(NVIDIA_FIELDS), "--format=csv,noheader,nounits"],
                         self.timeout)
 
@@ -881,8 +887,11 @@ def acoustic_proxies(fans: list[dict[str, Any]], cooler: dict[str, Any], gpu: di
         high = f.get("commissioned_high_rpm")
         items.append({"channel": f["channel"], "rpm": rpm, "source": f["rpm"]["source"],
                       "share_of_commissioned_high": round(rpm / high, 2) if high else None})
+    seen = {i["channel"] for i in items}
     for f in cooler.get("fans") or []:  # CoolerControl readings (read-only token only)
         rpm = val(f.get("rpm"))
+        if f"{f.get('device')}/{f.get('channel')}" in seen:
+            continue  # the same physical fan already read from hwmon: count it once
         if rpm is not None:
             items.append({"channel": f"cc:{f.get('device')}/{f.get('channel')}", "rpm": rpm,
                           "source": f["rpm"]["source"], "share_of_commissioned_high": None})
@@ -1153,6 +1162,7 @@ def decide(snap: dict[str, Any], profile: str = "adaptive", history: dict[str, A
             "undo": undo_hint(knob),
             "writes": "none (shadow)",
             "binding_now": binding_now,
+            "requested_w": requested,
             "cooling_readings": {"items": readings, "note": CC_READINGS_NOTE},
             "arbiter": arbiter,
             "shadow_candidate": candidate,
@@ -1213,6 +1223,11 @@ def decide(snap: dict[str, Any], profile: str = "adaptive", history: dict[str, A
         # Gaming priority: an automatic reduction made outside play is handed back as soon as a game starts,
         # without waiting for thermal settling. Recover promptly; never slow the foreground game.
         auto_cap, auto_from = history.get("auto_cap"), history.get("auto_from")
+        owner_now = str(snap.get("control_owner", {}).get("gpu_power_limit", ""))
+        if auto_cap is not None and (requested != auto_cap or not owner_now.startswith("governor")):
+            # the governor's change is not what holds the card (live watch never applies one; only replay's
+            # simulation marks the limit as the governor's): never claim another writer's limit as its own
+            auto_cap = auto_from = None
         if arbiter == "gaming" and auto_cap is not None and auto_from is not None and requested == auto_cap \
                 and auto_from > requested and history.get("auto_set_while") != "gaming":
             layer = "interactive"
@@ -1226,8 +1241,7 @@ def decide(snap: dict[str, Any], profile: str = "adaptive", history: dict[str, A
             return finish("workload transition", "none")
         # Never fight another writer: a limit that neither the knob, the driver default nor the governor's own
         # (simulated) change explains belongs to someone else.
-        if str(snap.get("control_owner", {}).get("gpu_power_limit", "")).startswith("unknown external setter") \
-                and requested != auto_cap:
+        if owner_now.startswith("unknown external setter"):
             abstain.append(f"another writer set the GPU limit ({requested:.0f} W, not the knob, the default or the"
                            " governor); the governor never fights it")
             return finish("another limit owner", "none")
@@ -1327,6 +1341,10 @@ def update_history(history: dict[str, Any], decision: dict[str, Any], now: float
     """Carry the settling clock and the consecutive-binding count from one sample to the next."""
     history["binding_streak"] = history.get("binding_streak", 0) + 1 if decision.get("binding_now") else 0
     proposal = decision["proposal"]
+    if history.get("auto_cap") is not None and decision.get("requested_w") != history["auto_cap"]:
+        # the limit is not (or no longer) the governor's own change: forget it (live watch never applies one)
+        for key in ("auto_from", "auto_cap", "auto_set_while"):
+            history.pop(key, None)
     if proposal:
         history["last_change_at"] = now
         history["binding_streak"] = 0
@@ -1395,6 +1413,9 @@ def replay(samples: list[dict[str, Any]], profile: str = "adaptive") -> list[dic
                 fields[2] = f" {simulated_cap - 2:.2f}"  # a binding cap holds board power just under it
             raw["nvidia"] = ",".join(fields)
         snap = build_snapshot(FixtureSource(raw), deadline=2.0)
+        if simulated_cap is not None and val(snap["gpu"]["limit_requested_w"]) == simulated_cap \
+                and val(snap["gpu"]["limit_default_w"]) != simulated_cap:
+            snap["control_owner"]["gpu_power_limit"] = "governor (simulated change in replay)"
         now = FixtureSource(raw).now()
         decision = decide(snap, profile, history, now)
         decision["t"] = now
@@ -1429,6 +1450,9 @@ def load_knob(path: pathlib.Path | None = None) -> dict[str, Any] | None:
 # the exact polkit rule in the tree on every run, and fails if either drifts from this contract.
 ACTUATION_CONTRACT = {"status": "verified", "type": "oneshot", "remain_after_exit": False, "verb": "start"}
 SYSTEMCTL_TIMEOUT_S = 30.0
+# A timed-out `systemctl start` kills only the client; the job may still land. Recovery keeps a non-matching pending
+# marker this long before declaring that the action did not take effect.
+PENDING_GRACE_S = SYSTEMCTL_TIMEOUT_S + 90.0
 LOCK_WAIT_S = 5.0
 DEVICE_QUERY = ["nvidia-smi", "-i", "0", "--query-gpu=power.limit,enforced.power.limit,uuid,count",
                 "--format=csv,noheader,nounits"]
@@ -1752,12 +1776,23 @@ def knob_recover(runner: Callable[[list[str]], str] | None = None, state_path: p
                 return {"recovered": False, "actions": actions, "advice": advice,
                         "error": "cannot read the boot id, so the pending action cannot be tied to this boot"}
             target = pending.get("target_w")
+            matches = current is not None and target is not None and abs(current - float(target)) < 0.5
+            if pending.get("boot_id") == boot_id and current is None:
+                return {"recovered": False, "actions": actions, "advice": advice,
+                        "error": "the GPU limit is unreadable, so the pending action was kept, not reconciled"}
+            if pending.get("boot_id") == boot_id and not matches and now - float(pending.get("at") or 0) < PENDING_GRACE_S:
+                return {"recovered": False, "actions": actions, "advice": advice,
+                        "error": f"the pending action is under {PENDING_GRACE_S:.0f} s old and its systemd job may still"
+                                 " be running; kept. Try `knob recover` again in a minute"}
             if pending.get("boot_id") != boot_id:
                 outcome = "pending action from an earlier boot: the reboot restored the card default; dropped"
-            elif current is not None and target is not None and abs(current - float(target)) < 0.5:
+            elif matches:
                 outcome = f"the interrupted {pending.get('mode')} action took effect ({current:.0f} W)"
-                knob.update({"mode": pending.get("mode"), "requested_w": int(target), "applied_w": current,
-                             "override_until": pending.get("override_until"), "updated_at": now, "boot_id": boot_id})
+                released = knob.get("mode") == "released"  # a release after the interruption stays released
+                knob.update({"mode": "released" if released else pending.get("mode"), "requested_w": int(target),
+                             "applied_w": current, "updated_at": now, "boot_id": boot_id,
+                             # a marker without an expiry (older format) is treated as expired, never as "forever"
+                             "override_until": 0 if released else pending.get("override_until", 0)})
                 if pending.get("mode") == "restore":
                     knob["previous_w"] = None
             else:
@@ -1818,11 +1853,13 @@ def _append_shadow_log(record: dict[str, Any], path: pathlib.Path | None = None,
     """The shadow log's only write site: append one line; past max_bytes keep a single previous generation."""
     path = path or SHADOW_LOG
     path.parent.mkdir(parents=True, exist_ok=True)
-    with contextlib.suppress(FileNotFoundError):
-        if path.stat().st_size >= max_bytes:
-            os.replace(path, path.with_name(path.name + ".1"))
-    with open(path, "a") as handle:
-        handle.write(json.dumps(record, sort_keys=True) + "\n")
+    with open(path.with_name(path.name + ".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # two watchers never rotate at once
+        with contextlib.suppress(FileNotFoundError):
+            if path.stat().st_size >= max_bytes:
+                os.replace(path, path.with_name(path.name + ".1"))
+        with open(path, "a") as handle:
+            handle.write(json.dumps(record, sort_keys=True) + "\n")
 
 
 def power_capped_share(previous: dict[str, Any] | None, snap: dict[str, Any]) -> float | None:
@@ -1921,8 +1958,9 @@ def qualification_readiness(snap: dict[str, Any], probe: dict[str, Any]) -> dict
     ]
     not_gaming = check("not in a game", arbiter not in ("gaming", "draining", "restoring"), f"arbiter {arbiter}")
     attended_knob = base + [not_gaming]
-    gpu_idle = check("GPU idle", (val(g.get("utilisation_pct")) or 0) < 10 and (val(g.get("board_power_w")) or 0) < 100,
-                     f"GPU {val(g.get('utilisation_pct'))}% at {val(g.get('board_power_w'))} W")
+    util, draw = val(g.get("utilisation_pct")), val(g.get("board_power_w"))
+    gpu_idle = check("GPU idle", util is not None and draw is not None and util < 10 and draw < 100,
+                     f"GPU {util}% at {draw} W (both must be readable)")
     verified = set(probe.get("verified_modes") or [])
     attended_cal = attended_knob + [
         check("arbiter idle", arbiter == "idle", f"arbiter {arbiter}"),
@@ -2228,7 +2266,8 @@ def main(argv: list[str] | None = None) -> int:
                 if args.log:
                     _append_shadow_log(shadow_record(snap, decision, behaviour, capped), args.log)
                 if args.json:
-                    print(json.dumps({"snapshot": snap, "decision": decision}), flush=True)
+                    print(json.dumps({"snapshot": snap, "decision": decision, "fan_events": behaviour["events"],
+                                      "power_capped_share": capped}), flush=True)
                 else:
                     print(f"{snap['taken_at']}  {decision['headline']}  [{snap['workload']['classification']['value']};"
                           f" GPU {fmt(snap['gpu']['board_power_w'])}/{fmt(snap['gpu']['limit_enforced_w'])};"

@@ -33,7 +33,7 @@ provider can neither stall the output nor delay exit. A live snapshot normally t
 | Workload | `/run/helix-resources/status` and `systemctl is-active helix-resource-arbiter` ([resource arbitration](resource-arbitration.md)) | Status is `stale` if the arbiter daemon is not active. Inference (idle, light, cpu-heavy, gpu-bound, gpu-heavy, mixed, gaming-*) uses CPU and GPU load and whether the GPU is at its cap; `unknown` without load signals |
 | CPU | Netdata child `system.cpu` 10 s average (existing poller, via a proxy-free loopback opener), else a 0.25 s `/proc/stat` delta; busiest core from a 0.25 s per-core `/proc/stat` delta; k10temp Tctl/Tccd1; cpufreq; CPU PSI (optional) | Package power is **unavailable**: RAPL `energy_uj` is root-only on this kernel and Netdata does not collect it. It is never estimated |
 | GPU | one `nvidia-smi --query-gpu` call | Load, temperature, clock, board power, requested/enforced/default/min/max limit, fan duty (not RPM), throttle/clock-event reasons. Unrecognised reason bits are reported as such (Helix idles with `0x400`). Operating state: the P-state in words, memory clock, VRAM use, the driver's averaged board power, the limiters holding the clocks (including the driver-named `reliability` and `board_limit` reasons; on driver 620 `reliability` is the one active at idle, matching `0x400`), and the cumulative power-cap and thermal-slowdown counters. A driver that rejects any of these extra fields gets the base query instead, and the extras read `unavailable` |
-| Acoustic proxies | the fan readings above | Each spinning fan's RPM, as a share of its commissioned top speed where the commissioning report has one, plus the GPU fan duty. **Proxies, not sound**: no microphone is used, and the decision never reads them. `watch` compares samples and logs fans that start or stop and RPM changes of 300 RPM or more (surges and drops), which are the cycling and surging #831 asks to avoid |
+| Acoustic proxies | the fan readings above | Every fan's RPM (stopped fans included), as a share of its commissioned top speed where the commissioning report has one, plus the GPU fan duty. **Proxies, not sound**: no microphone is used, and the decision never reads them. `watch` compares samples and reports (in `--json` and `--log` output) fans that start or stop and RPM changes of 300 RPM or more (surges and drops), which are the cycling and surging #831 asks to avoid |
 | Power | the readings above | Only measured components are listed, each with source and coverage. Today that is the GPU board alone. **Wall power is unavailable**: Helix has no wall or PSU meter, and wall power is never inferred from a GPU reading |
 | Fans | nct6798 hwmon `fanN_input`, `pwmN`, `pwmN_enable`; the commissioning report `~/.local/state/helix/fan-commissioning.json` | Identity comes only from the commissioning report: commissioned channels are "CPU/case role not identified"; excluded channels carry the commissioner's reason. Owners are labelled **inferred**: `pwm_enable=1` on a commissioned channel with coolercontrold active is inferred to be CoolerControl; `5` is inferred to be board firmware; anything else is unknown. An unreadable RPM gives `spinning: null`, not "stopped". GPU fans are reported as firmware-owned duty |
 | CoolerControl | `systemctl is-active coolercontrold`; the credential-free `GET /handshake`; with an owner-provided **read-only** token only: `GET /status`, `/modes-active`, `/modes`, `/devices`, `/profiles` and `/devices/{uid}/settings` | **GET only, loopback only.** On coolercontrold 5.1.2 every endpoint except `/handshake` needs authentication. Without a token (the default) the tool reports reachability and reads fan RPM from hwmon. With one, it adds CoolerControl's fan/pump RPM and duty, its temperatures (coolant flagged by label), each channel's applied profile or fixed duty, and the active mode, all labelled **readings**. See [CoolerControl read-only access](#coolercontrol-read-only-access) |
@@ -142,7 +142,8 @@ cannot see a token's scope, so the owner's check in step 3 is the control.
   (Adaptive is shadow-only), `would hand back first`, or `owner action only` for the knob's profiles.
 
 **Never fight another writer.** Adaptive abstains when the GPU limit is held by an unknown external setter (it is
-neither the driver default, the knob's in-effect change, nor the governor's own simulated change), and while the
+neither the driver default nor the knob's in-effect change; only replay marks a simulated change as the
+governor's own, and live `watch` applies nothing, so there the governor never claims a limit), and while the
 arbiter is `draining`, `restoring` or in `error`. An owner override only counts while the knob's own change is in
 effect: after a reboot (the limit is volatile) or another setter, it no longer blocks the engine, and the
 never-fight rule covers the other setter.
@@ -185,6 +186,9 @@ It launches, starts and changes nothing; with `--require` it exits 4 when not re
 - **Unattended calibration:** all of the above, plus the session locked with 30 minutes of inactivity, and an
   explicit owner commissioning that this tool never assumes, so it is never ready today.
 
+The "knob commissioned" evidence comes from the knob journal, which keeps its last 500 entries; after many
+knob actions the original verified entries can roll off, and any later verified Quiet and Restore count again.
+
 ## Recovery after an interrupted operation
 
 `knob set ... --apply` persists the prior state and a `pending` marker before starting the unit, so an
@@ -199,6 +203,10 @@ Restore needs. `knob recover` reconciles it, under the same lock, writing knob s
   (nothing to undo; the next `--apply` re-captures the current limit as the state to restore);
 - an interrupted write's own temporary files (`.knob.json.*`, `.journal.jsonl.*`) are removed, and an unreadable
   `knob.json` is moved aside as `knob.json.unreadable-<time>`, never deleted;
+- a pending action whose target does not match is kept for 120 s (a timed-out `systemctl start` kills only the
+  client; the job may still land), and one whose limit reads back as unreadable is kept, not reconciled;
+- an action that took effect after the owner ran `knob release` stays released, and a marker without an expiry is
+  treated as expired;
 - with no knob state at all it creates nothing.
 
 `knob status` points at `knob recover` whenever a pending marker is present.

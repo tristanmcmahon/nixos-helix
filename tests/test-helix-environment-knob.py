@@ -513,9 +513,41 @@ with tempfile.TemporaryDirectory() as tmp:
 # the start did not take effect: the marker is dropped and nothing claims the knob is in effect
 with tempfile.TemporaryDirectory() as tmp:
     state, log, gpu = interrupted_quiet(tmp, takes_effect=False)
+    # within the grace period the systemd job may still land: kept, not declared failed
     r = he.knob_recover(runner=read_only(gpu), state_path=state, journal_path=log, now=1010.0, boot_id=BOOT)
+    assert not r["recovered"] and "may still be running" in r["error"] and "pending" in he.load_knob(state), r
+    r = he.knob_recover(runner=read_only(gpu), state_path=state, journal_path=log, now=1000.0 + he.PENDING_GRACE_S + 1,
+                        boot_id=BOOT)
     knob = he.load_knob(state)
     assert "did not take effect" in r["actions"][0] and "pending" not in knob and knob.get("applied_w") is None, r
+
+# an unreadable limit on readback keeps the marker
+with tempfile.TemporaryDirectory() as tmp:
+    state, log, gpu = interrupted_quiet(tmp)
+
+    def na(args):
+        assert args == he.DEVICE_QUERY
+        return f"[N/A], [N/A], {UUID}, 1"
+
+    r = he.knob_recover(runner=na, state_path=state, journal_path=log, now=5000.0, boot_id=BOOT)
+    assert not r["recovered"] and "unreadable" in r["error"] and "pending" in he.load_knob(state), r
+
+# released after the interruption: the action that took effect stays released (no re-armed override)
+with tempfile.TemporaryDirectory() as tmp:
+    state, log, gpu = interrupted_quiet(tmp)
+    he.knob_release(state_path=state)
+    he.knob_recover(runner=read_only(gpu), state_path=state, journal_path=log, now=1010.0, boot_id=BOOT)
+    knob = he.load_knob(state)
+    assert knob["mode"] == "released" and knob["override_until"] == 0 and knob["applied_w"] == 300.0, knob
+
+# an older marker without an expiry is treated as expired, never as an override that lasts forever
+with tempfile.TemporaryDirectory() as tmp:
+    state, log, gpu = interrupted_quiet(tmp)
+    knob = he.load_knob(state)
+    del knob["pending"]["override_until"]
+    he.save_knob(knob, state)
+    he.knob_recover(runner=read_only(gpu), state_path=state, journal_path=log, now=1010.0, boot_id=BOOT)
+    assert he.load_knob(state)["override_until"] == 0
 
 # a pending action from an earlier boot: the reboot reset the limit; dropped, never treated as applied
 with tempfile.TemporaryDirectory() as tmp:
