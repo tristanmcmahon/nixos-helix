@@ -391,12 +391,12 @@ if definitions:
     # Out of scope by design: an unrelated addRule that grants a user everything without naming this unit is a
     # tree-wide polkit policy question, not part of this contract.
     assert rules == [POLKIT_RULE], "the polkit rule for the unit differs from the reviewed start-only rule"
-    assert (he.ACTUATION_CONTRACT["type"], he.ACTUATION_CONTRACT["remain_after_exit"],
-            he.ACTUATION_CONTRACT["verb"]) == ("oneshot", False, "start")
+    assert he.ACTUATION_CONTRACT == {"status": "verified", "type": "oneshot", "remain_after_exit": False,
+                                     "verb": "start"}
     print("helix-environment knob: actuation unit found in", ", ".join(r for r, _ in definitions), "- contract checked")
 else:
-    assert he.ACTUATION_CONTRACT == {"status": "assumed", "type": "oneshot", "remain_after_exit": False, "verb": "start"}
-    print("helix-environment knob: actuation unit not in tree; contract is ASSUMED (RemainAfterExit=no)")
+    raise AssertionError("the actuation unit helix-gpu-power-limit@ (#282) is no longer in the tree, but"
+                         " ACTUATION_CONTRACT says verified")
 
 # --- the KDE prototype can never apply, and does not poll a full snapshot every 5 s while collapsed
 qml = (ROOT / "plasmoids/org.alienrobot.helixknob/contents/ui/main.qml").read_text()

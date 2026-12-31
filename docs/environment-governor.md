@@ -187,7 +187,7 @@ token (synthetic fixture `coolercontrol-readonly`) the output adds:
   cooling readings (shown, never acted on): CoolerControl mode Quiet; coolant Liquid 29.4 C; nct6798/fan1 'fan1' 1229 RPM, duty 50% (profile Helix CPU curve); ...
 ```
 
-## The knob and its actuation adapter (awaiting review and attended activation)
+## The knob and its actuation adapter (awaiting attended activation)
 
 ```bash
 helix-environment knob status [--json]              # mode, requested/enforced/measured W, headroom, override, why, undo
@@ -203,18 +203,18 @@ helix-environment knob forget                       # clear the knob record (sta
 The knob is an **owner override, separate from the shadow engine**: the engine only proposes, and nothing runs
 the adapter except an explicit `knob set ... --apply` typed or hotkey-bound by the owner.
 
-`--apply` is a thin adapter over the separately owned root unit `helix-gpu-power-limit@<NNN|default>.service`
-(nixos-helix branch `gpu/power-limit-profile`, another session's work; **not part of this change and not yet
-merged**). Its contract is **assumed** until that unit lands and is reviewed:
+`--apply` is a thin adapter over the root unit `helix-gpu-power-limit@<NNN|default>.service`
+(`services/gpu-power-limit.nix`, nixos-helix #282, merged and deployed; see `docs/gpu-power-limit.md`). Its
+contract is **verified** (`ACTUATION_CONTRACT`), from the tree and from the deployed unit on 31 December 2026:
 
-- a root oneshot running `nvidia-smi -i 0 -pl N` for a whole-watt N within `helix.gpuPowerLimit.minWatts` and
+- a root oneshot running `nvidia-smi -i 0 -pl N` for a three-digit N within `helix.gpuPowerLimit.minWatts` and
   `maxWatts` (250 and 360 by default), or the card default for `default`;
-- `RemainAfterExit=no`, because `systemctl start` on a still-active instance would be a silent no-op. The knob
-  test checks this as soon as the unit file is in the tree;
+- `RemainAfterExit=no`, because `systemctl start` on a still-active instance would be a silent no-op;
 - polkit lets the owner `start` it and nothing else;
-- no state file, and the limit is volatile: boot restores the default.
+- no state file, and the limit is volatile: boot (and possibly suspend/resume) restores the default.
 
-Until the unit exists, `--apply` fails at `systemctl start` (recorded as `failed`) and changes nothing.
+The knob test re-reads the unit and the exact polkit rule from the tree on every run and fails if either drifts
+from this contract, or if the unit disappears.
 
 The adapter itself never sets a limit. On `--apply`, holding an flock on
 `~/.local/state/helix/environment/knob.lock` so that `set`, `release` and `forget` never race, it:
@@ -262,13 +262,10 @@ CLI (for example Meta+Alt+Q for `helix-environment knob set quiet --apply --expi
 
 ### Attended activation (owner steps, in order)
 
-1. Review, merge and attended-activate the actuation unit PR (`gpu/power-limit-profile`) on its own terms. Then
-   check it with `systemctl cat helix-gpu-power-limit@.service`: it must be `Type=oneshot` with
-   `RemainAfterExit=no`, and polkit must allow the owner `start` only. The knob test searches the whole tree for a
-   definition of `helix-gpu-power-limit@` and enforces these as soon as one exists. If the unit differs from the assumed
-   contract (for example `RemainAfterExit=yes`), stop and adjust the adapter, using `restart` only if polkit allows
-   it. Then change `ACTUATION_CONTRACT` from `assumed` to `verified` in a reviewed commit.
-2. Merge the read-only snapshot PR, then this one. No service, timer or configuration import is added by either.
+1. The actuation unit (#282) is merged and deployed, and its contract is verified (above). Confirm on the day with
+   `systemctl cat helix-gpu-power-limit@.service` (`Type=oneshot`, `RemainAfterExit=false`).
+2. The adapter needs nothing else from the system, so steps 3-5 can run from a checkout of this branch
+   (`python3 scripts/helix-environment.py ...`) before it is merged; after merge and switch, use `helix-environment`.
 3. Outside a game: run `helix-environment knob status`, then `helix-environment knob set quiet` (a dry run: check
    the printed unit). Then run `helix-environment knob set quiet --apply` and expect `"verified": true` and a
    readback of 300 W. Confirm independently with

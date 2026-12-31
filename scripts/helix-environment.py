@@ -1252,12 +1252,13 @@ def load_knob(path: pathlib.Path | None = None) -> dict[str, Any] | None:
 # The knob is an OWNER OVERRIDE, separate from the shadow engine: the engine only ever proposes, and nothing
 # calls this adapter except an explicit `knob set ... --apply` typed (or hotkey-bound) by the owner.
 #
-# ASSUMED actuation contract, until the separately owned unit (nixos-helix #282, branch gpu/power-limit-profile,
-# session hamlife-70) is merged: `helix-gpu-power-limit@<NNN|default>.service` is a root oneshot
-# running `nvidia-smi -i 0 -pl N` (or the card default), with RemainAfterExit=no so every `start` re-runs it
-# (a RemainAfterExit=yes instance that is still active would make `start` a silent no-op), and polkit lets the
-# owner `start` it only. tests/test-helix-environment-knob.py checks this contract against the unit once it is in the tree.
-ACTUATION_CONTRACT = {"status": "assumed", "type": "oneshot", "remain_after_exit": False, "verb": "start"}
+# VERIFIED actuation contract (nixos-helix #282, merged as 5a3fdd2 and deployed): `helix-gpu-power-limit@<NNN|default>.service`
+# is a root oneshot running `nvidia-smi -i 0 -pl N` (or the card default), with RemainAfterExit=no so every `start`
+# re-runs it (a RemainAfterExit=yes instance that is still active would make `start` a silent no-op), and polkit lets
+# the owner `start` it only. Verified by reading the deployed unit (`systemctl cat`: Type=oneshot,
+# RemainAfterExit=false) and polkit rule on 2026-12-31; tests/test-helix-environment-knob.py re-checks the unit and
+# the exact polkit rule in the tree on every run, and fails if either drifts from this contract.
+ACTUATION_CONTRACT = {"status": "verified", "type": "oneshot", "remain_after_exit": False, "verb": "start"}
 SYSTEMCTL_TIMEOUT_S = 30.0
 LOCK_WAIT_S = 5.0
 DEVICE_QUERY = ["nvidia-smi", "-i", "0", "--query-gpu=power.limit,enforced.power.limit,uuid,count",
