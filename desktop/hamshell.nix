@@ -9,9 +9,40 @@
 # Meta+Space failed with "The name is not activatable" (2026-12-28 and again
 # 2026-12-31). It now starts with the graphical session and is D-Bus
 # activatable, so the shortcut also revives it after a crash or a manual stop.
+#
+# Glass (owner visual acceptance 2026-12-31): the top-left half of DP-3, 28% of
+# the height, flush with the right-hand panel, at 85% background opacity with
+# fully opaque text. Two findings behind the shape of this change:
+#   * Ghostty's own layer-shell placement centres a top-anchored quick terminal;
+#     the small patch below anchors it to the left edge and ignores panels'
+#     reserved zones. It is byte-for-byte the build preview/hamshell-descent
+#     produced, so switching reuses that store path: no Ghostty recompilation.
+#   * No blur: Helix deliberately disables KWin's Blur effect (desktop/theme.nix),
+#     so KWin offers ext-background-effect-v1 with no blur capability and a blur
+#     request would be a silent no-op. Translucency alone is what was accepted.
+#   * The earlier "glass" experiment never became translucent because its
+#     launcher passed "--background-opacity=0.85 --window-decoration=none" as ONE
+#     argument, which Ghostty rejects; every argument here is its own list item,
+#     and the invariant test checks the exact opacity argument.
+# Rollback: revert this commit (or boot the previous generation); the previous
+# geometry was 28%,72% with the stock pkgs.ghostty and no opacity.
 let
   helix = import ../config/helix.nix;
   app = "org.helix.hamShell";
+  ghostty = pkgs.ghostty.overrideAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+      cat >> pkg/gtk4-layer-shell/src/main.zig <<'ZIG'
+
+      pub fn ignoreReservedEdges(window: *gtk.Window) void {
+          c.gtk_layer_set_exclusive_zone(@ptrCast(window), -1);
+      }
+      ZIG
+      substituteInPlace src/apprt/gtk/winproto/wayland.zig \
+        --replace-fail 'if (edge == anchored) {' 'if (edge == anchored or edge == .left) {' \
+        --replace-fail 'const anchored_edge: ?layer_shell.ShellEdge' 'layer_shell.ignoreReservedEdges(window);
+      const anchored_edge: ?layer_shell.ShellEdge'
+    '';
+  });
   args = [
     "--config-default-files=false"
     "--config-file=${helix.configHome}/helix/theme/current/ghostty.ghostty"
@@ -24,11 +55,12 @@ let
     "--shell-integration=bash"
     "--shell-integration-features=ssh-env"
     "--quick-terminal-position=top"
-    "--quick-terminal-size=28%,72%"
+    "--quick-terminal-size=28%,50%"
     "--quick-terminal-autohide=false"
     "--quick-terminal-keyboard-interactivity=on-demand"
     "--gtk-quick-terminal-layer=top"
     "--gtk-quick-terminal-namespace=hamshell"
+    "--background-opacity=0.85"
     "--window-decoration=none"
     "--window-padding-x=24"
     "--window-padding-y=18"
@@ -72,7 +104,7 @@ in
       # Ghostty 1.4.0 exits 1 with no message on +validate-config with CLI
       # options, so the arguments are not pre-validated.
       # "%" is a systemd specifier: 28%,72% must reach Ghostty as written.
-      ExecStart = "${pkgs.ghostty}/bin/ghostty ${
+      ExecStart = "${ghostty}/bin/ghostty ${
         lib.replaceStrings [ "%" ] [ "%%" ] (lib.escapeShellArgs args)
       }";
       ExecReload = "${pkgs.coreutils}/bin/kill -USR2 $MAINPID";

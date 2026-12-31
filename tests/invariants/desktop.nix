@@ -117,4 +117,20 @@ assert config.systemd.user.services.helix-hamshell.serviceConfig.BusName == "org
 assert builtins.any (
   p: (p.name or "") == "org.helix.hamShell.service"
 ) config.services.dbus.packages;
+# hamShell glass (owner visual acceptance 2026-12-31). The opacity must reach
+# Ghostty as its own shell-quoted argument: an earlier experiment merged two
+# flags into one argv element, Ghostty rejected the value and stayed opaque.
+# Top-left half, 28% high; no blur request (KWin's Blur effect is off on Helix,
+# so a request would be a silent no-op); the left-anchoring Ghostty build.
+assert
+  let
+    exec = config.systemd.user.services.helix-hamshell.serviceConfig.ExecStart;
+  in
+  context.lib.hasInfix "'--background-opacity=0.85' " exec
+  && context.lib.hasInfix "'--quick-terminal-size=28%%,50%%'" exec
+  && !(context.lib.hasInfix "background-blur" exec)
+  && !(context.lib.hasInfix "--background-opacity=0.85 --" exec);
+assert
+  builtins.match ".*/nix/store/[a-z0-9]+-ghostty-1\\.4\\.0/bin/ghostty .*" config.systemd.user.services.helix-hamshell.serviceConfig.ExecStart
+  != null;
 true
