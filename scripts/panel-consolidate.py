@@ -63,13 +63,15 @@ def mutate(js, sentinel):
 
 TASKS = {"org.kde.plasma.icontasks", "org.kde.plasma.taskmanager"}
 ACTIVITY = "org.alienrobot.helixactivity"
+# The Helix power knob (hamLife #831): preview-only applet, placed after the jewels by `add-knob` (attended).
+KNOB = "org.alienrobot.helixknob"
 # Helix prototypes that may sit in the preview panel alongside the stock widgets; undo removes them.
-PROTOTYPES = {"org.alienrobot.helixtasks"}
+PROTOTYPES = {"org.alienrobot.helixtasks", KNOB}
 HEALTH = "org.alienrobot.hamstatus"
 
 # Right-justified group, in left-to-right rank order: the seven jewels (hamStatus pips + three activity lamps), the
-# clock and the utility drawer (system tray chevron).
-RIGHT_GROUP = [HEALTH, ACTIVITY, "org.kde.plasma.digitalclock", "org.kde.plasma.systemtray"]
+# power knob (when placed), the clock and the utility drawer (system tray chevron).
+RIGHT_GROUP = [HEALTH, ACTIVITY, KNOB, "org.kde.plasma.digitalclock", "org.kde.plasma.systemtray"]
 
 # Retired panel widgets (owner decision, 15 Dec 2026: redundant clutter). This tuple is the single declaration. The
 # plan records each retired widget with its General configuration so undo can recreate it; nothing else is removed.
@@ -521,10 +523,11 @@ var oldIds = oldB.widgets.concat(oldR.widgets).map(function(w){return w.id;})
     .filter(function(id){return !retiredIds.includes(id);});
 var all = b.widgets().concat(r.widgets());
 if (!oldIds.every(function(id){return all.some(function(w){return w.id===id;});}) ||
-    all.some(function(w){return !oldIds.includes(w.id) && w.type!=="org.alienrobot.helixactivity" && w.type!=="org.alienrobot.helixtasks";}))
+    all.some(function(w){return !oldIds.includes(w.id) && w.type!=="org.alienrobot.helixactivity" && w.type!=="org.alienrobot.helixtasks" && w.type!=="org.alienrobot.helixknob";}))
     throw Error("Applet identity changed; use offline backup");
 for (var w of b.widgets("org.alienrobot.helixactivity")) w.remove();
 for (var w of b.widgets("org.alienrobot.helixtasks")) w.remove();
+for (var w of b.widgets("org.alienrobot.helixknob")) w.remove();
 // Recreate each retired widget with its recorded General configuration. Plasma assigns a new id, so keep a map.
 var idmap = {};
 retired.forEach(function(item) {
@@ -569,6 +572,104 @@ for (var p of [b,r]) {
 }
 print("Original two-panel layout restoration requested.");
 """
+
+def knob_script(action):
+    """Plasma script that adds (once) or removes the power knob on the one panel holding hamStatus.
+
+    Only the knob moves: every other widget keeps its id, configuration and relative order. The knob goes directly
+    after the activity lamps (or hamStatus without them), which is its RIGHT_GROUP rank. Layout only: the applet is
+    preview-only and nothing here touches a service, polkit or the GPU."""
+    if action not in ("add", "remove"):
+        raise ValueError(action)
+    plan = json.dumps(dict(action=action, knob=KNOB, health=HEALTH, activity=ACTIVITY))
+    return "var plan = "+plan+";\n"+r"""
+function arrange(p, wanted) {
+    function current() {
+        return p.widgets().sort(function(a, c){return a.index - c.index;}).map(function(w){return w.id;});
+    }
+    for (var pass = 0; pass < 3; pass++) {
+        for (var i = 0; i < wanted.length; i++) {
+            if (current()[i] !== wanted[i]) p.widgetById(wanted[i]).index = i;
+        }
+        if (JSON.stringify(current()) === JSON.stringify(wanted)) return;
+    }
+}
+var hosts = panels().filter(function(p){return p.widgets(plan.health).length > 0;});
+if (hosts.length !== 1) throw Error("Expected exactly one panel holding hamStatus");
+var b = hosts[0];
+if (b.location !== "top" || b.alignment !== "right") throw Error("The hamStatus panel is not the accepted top-right Helix panel");
+if (plan.action === "remove") {
+    b.widgets(plan.knob).forEach(function(w){w.remove();});
+    print("Knob removal requested.");
+} else {
+    if (!knownWidgetTypes.includes(plan.knob)) throw Error("The knob applet is not installed; rebuild first");
+    if (b.widgets(plan.knob).length > 1) throw Error("More than one knob on the panel; remove-knob first");
+    var knob = b.widgets(plan.knob)[0] || b.addWidget(plan.knob);
+    if (!knob) throw Error("Knob widget creation failed");
+    var order = b.widgets().filter(function(w){return w.id !== knob.id;})
+        .sort(function(a, c){return a.index - c.index;});
+    var anchor = -1;
+    order.forEach(function(w, i){ if (w.type === plan.health || w.type === plan.activity) anchor = i; });
+    var ids = order.map(function(w){return w.id;});
+    ids.splice(anchor + 1, 0, knob.id);
+    arrange(b, ids);
+    print("Knob placement requested.");
+}
+"""
+
+def knob_host(report):
+    hosts = [p for p in report["panels"] if any(w["type"] == HEALTH for w in p["widgets"])]
+    if len(hosts) != 1:
+        raise ValueError("Expected exactly one panel holding hamStatus")
+    return hosts[0]
+
+def validate_knob(before, after, action):
+    """Readback check: only the knob changed, and it sits directly after the jewels (or is gone)."""
+    old, new = knob_host(before), knob_host(after)
+    if old["id"] != new["id"] or {p["id"] for p in before["panels"]} != {p["id"] for p in after["panels"]}:
+        raise ValueError("Panel topology changed")
+    strip = lambda ws: [(w["id"], w["type"], w["launchers"], w.get("general")) for w in sorted(ws, key=lambda w: w["index"])
+                        if w["type"] != KNOB]
+    if strip(old["widgets"]) != strip(new["widgets"]):
+        raise ValueError("Widgets other than the knob changed")
+    for p in after["panels"]:
+        if p["id"] != new["id"] and any(w["type"] == KNOB for w in p["widgets"]):
+            raise ValueError("A knob is on another panel")
+    order = [w["type"] for w in sorted(new["widgets"], key=lambda w: w["index"])]
+    knobs = [i for i, kind in enumerate(order) if kind == KNOB]
+    if action == "remove":
+        if knobs:
+            raise ValueError("The knob is still on the panel")
+        return
+    if len(knobs) != 1:
+        raise ValueError("Expected exactly one knob on the panel")
+    jewels = [i for i, kind in enumerate(order) if kind in (HEALTH, ACTIVITY)]
+    if knobs[0] != max(jewels) + 1:
+        raise ValueError("The knob is not directly after the jewels")
+
+def knob_command(action):
+    """Attended add/remove. A failed add (script error or readback mismatch) removes a knob it created and verifies
+    the removal. A knob that was already on the panel is moved to its rank by `add` and is left where `add` put it
+    if the add then fails: its earlier index is not restored (move it by hand, or run remove-knob)."""
+    before = inventory()
+    knob_host(before)
+    had_knob = any(w["type"] == KNOB for p in before["panels"] for w in p["widgets"])
+    backup()
+    try:
+        mutate(knob_script(action), "Knob placement requested" if action == "add" else "Knob removal requested")
+        after = inventory()
+        validate_knob(before, after, action)
+    except (ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        if action == "add" and not had_knob:
+            print(f"Knob add failed ({exc}); removing it again.", file=sys.stderr, flush=True)
+            try:
+                mutate(knob_script("remove"), "Knob removal requested")
+                validate_knob(before, inventory(), "remove")
+            except (ValueError, RuntimeError, subprocess.SubprocessError) as failure:
+                raise RuntimeError(f"Knob add failed and its removal did not verify ({failure}); run remove-knob "
+                                   "--accept or restore the on-disk backup") from exc
+        raise
+    print(f"Knob {action} verified on panel {knob_host(after)['id']}.")
 
 def rollback(active, plan):
     """Restore the original two-panel layout and clear the active record only after the readback matches."""
@@ -623,6 +724,9 @@ def main():
     b.add_argument("--duplicate", type=int, nargs="*", default=[])
     b.add_argument("--side", choices=("left", "right"), default="right")
     b.add_argument("--accept", action="store_true", required=True)
+    for name in ("add-knob", "remove-knob"):
+        k = commands.add_parser(name, help="Attended: place or remove the preview-only power knob after the jewels")
+        k.add_argument("--accept", action="store_true", required=True)
     args = p.parse_args()
     if args.command == "inventory":
         print(json.dumps(inventory(), indent=2))
@@ -670,6 +774,8 @@ def main():
             raise ValueError("Retirement readback failed; retain backup")
         write_reservation(plan)
         active.unlink()
+    elif args.command in ("add-knob", "remove-knob"):
+        knob_command(args.command.split("-")[0])
     elif args.command == "preview":
         backup()
         mutate(preview(args.bottom,args.right,args.height,args.width,args.move,args.duplicate,side=args.side), "Preview requested")

@@ -8,7 +8,7 @@
 # referenced by Id, which is unchanged.
 set -euo pipefail
 
-ids=(org.alienrobot.hamstatus org.alienrobot.helixactivity org.alienrobot.helixtasks)
+ids=(org.alienrobot.hamstatus org.alienrobot.helixactivity org.alienrobot.helixtasks org.alienrobot.helixknob)
 user_dir=${XDG_DATA_HOME:-$HOME/.local/share}/plasma/plasmoids
 state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/helix/plasmoid-user-copies
 

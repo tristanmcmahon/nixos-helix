@@ -205,6 +205,19 @@ Keep the estate tracker read-only. Keep the service-health feed the authority an
 
 > **Resuming?** Read `docs/operation-planes-handoff.md` first: it records the live preview state, the open lamp-rendering defect, backups and the ordered next steps.
 
+## Power knob (hamLife #831, owner decision)
+
+The preview-only Helix Power Knob (`org.alienrobot.helixknob`) belongs in this panel, directly after the jewels and
+before the clock. `RIGHT_GROUP` ranks it there, so `panel_order()`, the preview script and `validate_preview` all
+agree. It is listed in `PROTOTYPES` too: a preview tolerates it and `undo-preview` removes it. To place it on the
+accepted panel, run `python3 scripts/panel-consolidate.py add-knob --accept`. This works only when exactly one
+top-right panel holds hamStatus and the package is installed. It takes the on-disk backup, adds the knob once and
+moves only the knob. It then reads the panel back: every other widget must keep its id, configuration and order.
+If the script errors or the readback fails, a knob the command created is removed again and the removal is
+verified. A knob that was already on the panel is moved to its rank by `add-knob`; if that add fails, it is left
+where it is and its earlier position is not restored. `remove-knob --accept` takes it out. Both are layout
+changes only. See [environment-governor.md](environment-governor.md) for what the knob can and cannot do.
+
 ## Retired widgets (owner decision, 15 Dec 2026)
 
 The pager and the show-desktop button are redundant: there is one virtual desktop and the KWin shortcut Meta+D

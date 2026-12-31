@@ -256,7 +256,13 @@ for example after a reboot, `knob status` marks the knob NOT IN EFFECT and the o
 measured GPU board draw, headroom, override status, why and undo, by running `helix-environment knob status
 --json`. It polls every 5 seconds while its popup is open and every 60 seconds otherwise, because each call
 takes a full read-only snapshot. Its profile buttons run `knob set <mode>` **without** `--apply` and show the plan.
-It is deliberately not in `desktop/plasmoids.nix`. Hotkeys are KDE custom shortcuts the owner binds to the same
+`desktop/plasmoids.nix` ships it with the other Helix panel applets (owner decision: the knob goes in the Helix
+panel). It sits directly after the jewels (hamStatus and the activity lamps) and before the clock (`KNOB` in
+`RIGHT_GROUP`, `scripts/panel-consolidate.py`). An existing panel gets it from an attended
+`python3 scripts/panel-consolidate.py add-knob --accept`. That takes the usual on-disk backup, moves only the knob,
+reads the panel back and removes the knob again if the readback differs. `remove-knob --accept` takes it out.
+Shipping or placing the applet enables no unit and applies no limit. Activation stays the attended steps below,
+and the applet stays preview-only until a separate, reviewed change. Hotkeys are KDE custom shortcuts the owner binds to the same
 CLI (for example Meta+Alt+Q for `helix-environment knob set quiet --apply --expires 120` and Meta+Alt+R for
 `helix-environment knob set restore --apply`), so all three share one state file.
 
@@ -274,8 +280,10 @@ CLI (for example Meta+Alt+Q for `helix-environment knob set quiet --apply --expi
    `helix-environment knob set stock --apply` and expect a verified 360 W via `@default`.
 5. During a real game, from a hotkey or a second terminal, apply Quiet, then Restore. Check that the game keeps
    focus and does not restart, and that the readback is verified.
-6. Optional applet preview: `plasmoidviewer -a plasmoids/org.alienrobot.helixknob` from the checkout. Listing it in
-   `desktop/plasmoids.nix` is a separate decision.
+6. After the rebuild that ships the applet, place it: `python3 scripts/panel-consolidate.py add-knob --accept`
+   (attended; `remove-knob --accept` undoes it). If a user copy in `~/.local/share/plasma/plasmoids` shadows it,
+   run `scripts/plasmoids-adopt-system.sh --dry-run`, then `--apply`. Its buttons still only preview: they print
+   the plan, never apply.
 
 Rollback: `helix-environment knob set stock --apply`, or a reboot, since the limit is volatile. The NixOS
 generation rollback removes the unit and polkit rule. Deleting `~/.local/state/helix/environment/` forgets the knob

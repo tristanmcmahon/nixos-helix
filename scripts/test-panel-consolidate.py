@@ -247,6 +247,113 @@ class JustificationTests(unittest.TestCase):
             self.assertIn(needle, qml)
         self.assertNotIn("Layout.minimumWidth: tasksModel.count", qml)   # minimum must not equal natural width
 
+class KnobPlacementTests(unittest.TestCase):
+    """hamLife #831: the preview-only power knob sits directly after the jewels; placing it moves nothing else."""
+    KICK, TASKS = "org.kde.plasma.kickoff", "org.kde.plasma.icontasks"
+    CLOCK, TRAY = "org.kde.plasma.digitalclock", "org.kde.plasma.systemtray"
+
+    def report(self, kinds, extra=()):
+        ws = [{"id": 10 + i, "type": k, "index": i, "launchers": [], "general": {}} for i, k in enumerate(kinds)]
+        return {"panels": [{"id": 2, "location": "top", "alignment": "right", "widgets": ws}, *extra]}
+
+    def base(self):
+        return [self.KICK, self.TASKS, panel.HEALTH, panel.ACTIVITY, self.CLOCK, self.TRAY]
+
+    def with_knob(self, at):
+        before = self.report(self.base())
+        after = json.loads(json.dumps(before))
+        ws = after["panels"][0]["widgets"]
+        for w in ws:
+            if w["index"] >= at:
+                w["index"] += 1
+        ws.append({"id": 99, "type": panel.KNOB, "index": at, "launchers": [], "general": {}})
+        return before, after
+
+    def test_knob_ranks_after_the_jewels_and_before_the_clock(self):
+        self.assertEqual(panel.RIGHT_GROUP[:3], [panel.HEALTH, panel.ACTIVITY, panel.KNOB])
+        current = [(3, self.KICK), (5, self.TASKS), (99, panel.KNOB), (7, self.TRAY), (19, self.CLOCK),
+                   (77, panel.HEALTH), (90, panel.ACTIVITY)]
+        self.assertEqual([t for _, t in panel.panel_order(current)],
+                         [self.KICK, self.TASKS, panel.HEALTH, panel.ACTIVITY, panel.KNOB, self.CLOCK, self.TRAY])
+        self.assertIn(panel.KNOB, panel.PROTOTYPES)  # tolerated by validate_preview, removed by undo-preview
+        self.assertIn('b.widgets("org.alienrobot.helixknob")) w.remove()', panel.undo({"bottom": 1, "right": 2}))
+
+    def test_add_verifies_only_the_knob_moved_and_where(self):
+        before, after = self.with_knob(4)
+        panel.validate_knob(before, after, "add")
+        for at in (2, 3, 5):   # before hamStatus, between hamStatus and lamps, after the clock
+            b, a = self.with_knob(at)
+            with self.assertRaises(ValueError):
+                panel.validate_knob(b, a, "add")
+        moved = json.loads(json.dumps(after))
+        moved["panels"][0]["widgets"][1]["general"] = {"changed": "1"}
+        with self.assertRaises(ValueError):
+            panel.validate_knob(before, moved, "add")
+        twice = json.loads(json.dumps(after))
+        twice["panels"][0]["widgets"].append({"id": 98, "type": panel.KNOB, "index": 9, "launchers": [], "general": {}})
+        with self.assertRaises(ValueError):
+            panel.validate_knob(before, twice, "add")
+        with self.assertRaises(ValueError):
+            panel.validate_knob(before, after, "remove")
+        panel.validate_knob(after, before, "remove")
+
+    def test_two_hamstatus_panels_refuse(self):
+        r = self.report(self.base(), extra=({"id": 3, "location": "left", "widgets": [
+            {"id": 50, "type": panel.HEALTH, "index": 0, "launchers": [], "general": {}}]},))
+        with self.assertRaises(ValueError):
+            panel.knob_host(r)
+
+    def test_script_is_layout_only_and_checks_its_preconditions(self):
+        add, remove = panel.knob_script("add"), panel.knob_script("remove")
+        self.assertIn("knownWidgetTypes.includes(plan.knob)", add)
+        self.assertIn('b.location !== "top" || b.alignment !== "right"', add)
+        self.assertIn("Knob placement requested.", add)
+        self.assertIn("Knob removal requested.", remove)
+        for js in (add, remove):
+            for forbidden in ("--apply", "systemctl", "helix-gpu-power-limit", "polkit", "writeConfig"):
+                self.assertNotIn(forbidden, js)
+        with self.assertRaises(ValueError):
+            panel.knob_script("apply")
+
+    def test_a_failed_add_readback_removes_the_new_knob(self):
+        before, _ = self.with_knob(4)
+        _, wrong = self.with_knob(2)
+        calls = []
+        with mock.patch.object(panel, "inventory", side_effect=[before, wrong, before]), \
+                mock.patch.object(panel, "backup"), \
+                mock.patch.object(panel, "mutate", side_effect=lambda js, s: calls.append(s)), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            with self.assertRaises(ValueError):
+                panel.knob_command("add")
+        self.assertEqual(calls, ["Knob placement requested", "Knob removal requested"])
+
+    def test_a_script_error_during_add_still_removes_and_verifies(self):
+        before, _ = self.with_knob(4)
+        calls = []
+
+        def mutate(js, sentinel):
+            calls.append(sentinel)
+            if sentinel == "Knob placement requested":
+                raise RuntimeError("Plasma did not confirm the change")
+
+        with mock.patch.object(panel, "inventory", side_effect=[before, before]), \
+                mock.patch.object(panel, "backup"), mock.patch.object(panel, "mutate", side_effect=mutate), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            with self.assertRaises(RuntimeError):
+                panel.knob_command("add")
+        self.assertEqual(calls, ["Knob placement requested", "Knob removal requested"])
+
+    def test_a_knob_that_was_already_placed_is_not_removed_by_a_failed_add(self):
+        _, placed = self.with_knob(4)
+        calls = []
+        with mock.patch.object(panel, "inventory", side_effect=[placed]), mock.patch.object(panel, "backup"), \
+                mock.patch.object(panel, "mutate", side_effect=lambda js, s: (calls.append(s), (_ for _ in ()).throw(
+                    RuntimeError("boom")))), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            with self.assertRaises(RuntimeError):
+                panel.knob_command("add")
+        self.assertEqual(calls, ["Knob placement requested"])
+
+
 META_D = "Meta+D,Meta+D,Peek at Desktop"
 
 
