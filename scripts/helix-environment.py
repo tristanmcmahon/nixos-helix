@@ -1978,19 +1978,19 @@ def evaluate_shadow(records: list[dict[str, Any]]) -> dict[str, Any]:
     classes: dict[str, dict[str, Any]] = {}
     for r in records:
         c = classes.setdefault(r.get("use") or "unknown", {
-            "samples": 0, "seconds": 0.0, "acted_s": 0.0, "binding": 0, "targets_w": {}, "above_step_w": [],
+            "samples": 0, "seconds": 0.0, "acted_s": 0.0, "binding": 0.0, "targets_w": {}, "above_step_w": [],
             "draw_w": [], "capped": [], "fan_events": 0, "gpu_temp_c_max": None, "tctl_c_max": None})
         dt = float(r.get("interval_s") or DEFAULT_SAMPLE_S)
         d = r.get("decision") or {}
         g = r.get("gpu") or {}
         c["samples"] += 1
         c["seconds"] += dt
-        c["binding"] += bool(r.get("binding_now"))
+        c["binding"] += dt if r.get("binding_now") else 0.0
         change = d.get("proposal") if (d.get("proposal") or {}).get("source") == "adaptive" else d.get("shadow_candidate")
         if change:
             c["acted_s"] += dt
             key = str(change.get("to"))
-            c["targets_w"][key] = c["targets_w"].get(key, 0) + 1
+            c["targets_w"][key] = round(c["targets_w"].get(key, 0) + dt / 60.0, 2)  # minutes at that target
             if g.get("w") is not None and change.get("to") is not None:
                 c["above_step_w"].append(max(0.0, g["w"] - change["to"]))
         if g.get("w") is not None:
@@ -2015,7 +2015,7 @@ def evaluate_shadow(records: list[dict[str, Any]]) -> dict[str, Any]:
         if c["seconds"] < EVIDENCE_MIN_S:
             verdict = f"insufficient evidence: {hours * 60:.0f} min of {name} use (needs at least 60)"
         elif not c["targets_w"]:
-            verdict = (f"would not have acted: the GPU cap was binding in {c['binding'] / c['samples']:.0%} of samples;"
+            verdict = (f"would not have acted: the GPU cap was binding in {c['binding'] / c['seconds']:.0%} of the time;"
                        " no reduction would have taken effect")
         else:
             verdict = (f"would have acted in {acted_share:.0%} of {name} time, mostly stepping to {top} W"
@@ -2025,8 +2025,8 @@ def evaluate_shadow(records: list[dict[str, Any]]) -> dict[str, Any]:
                        + "; frame-time impact unmeasured; acoustic effect unknown (fan-RPM proxies only, no dB)")
         out[name] = {
             "share_of_time": round(c["seconds"] / total, 3), "hours": round(hours, 2), "samples": c["samples"],
-            "would_have_acted_share": round(acted_share, 3), "targets_w": c["targets_w"],
-            "binding_share": round(c["binding"] / c["samples"], 3), "mean_gpu_board_w": mean(c["draw_w"]),
+            "would_have_acted_share": round(acted_share, 3), "target_minutes_by_w": c["targets_w"],
+            "binding_share": round(c["binding"] / c["seconds"], 3), "mean_gpu_board_w": mean(c["draw_w"]),
             "mean_w_above_step_upper_bound": above,
             "mean_power_capped_share": round(sum(c["capped"]) / len(c["capped"]), 3) if c["capped"] else None,
             "fan_events_per_hour_proxy": round(c["fan_events"] / hours, 1) if hours else None,
@@ -2139,7 +2139,12 @@ def live_readiness_probe(timeout: float = PROVIDER_TIMEOUT_S) -> dict[str, Any]:
 def session_state(user: str, timeout: float = PROVIDER_TIMEOUT_S) -> dict[str, Any]:
     """The user's graphical session: locked, idle seconds. Read-only logind properties; {} when unknown."""
     with contextlib.suppress(Exception):
-        display = _run(["loginctl", "show-user", user, "-p", "Display", "--value"], timeout)
+        try:
+            display = _run(["loginctl", "show-user", user, "-p", "Display", "--value"], timeout)
+        except RuntimeError as error:  # logind answers "not logged in or lingering" for a logged-out user
+            if "not logged in" in str(error) or "lingering" in str(error):
+                return {"locked": None, "idle_s": None, "note": "no graphical session"}
+            raise
         if display:
             out = _run(["loginctl", "show-session", display, "-p", "LockedHint", "-p", "IdleHint",
                         "-p", "IdleSinceHintMonotonic"], timeout)
@@ -2399,6 +2404,8 @@ def main(argv: list[str] | None = None) -> int:
         history: dict[str, Any] = {}
         n = 0
         previous: dict[str, Any] | None = None
+        previous_mono: float | None = None
+        planned = max(1.0, args.interval)
         with contextlib.suppress(OSError):
             os.nice(10)  # gaming priority: the shadow watcher never competes with the foreground for CPU
         try:
@@ -2412,10 +2419,18 @@ def main(argv: list[str] | None = None) -> int:
                 previous = snap
                 gaming = val(snap["workload"]["arbiter"]) in ("gaming", "draining")
                 interval = max(1.0, args.gaming_interval if gaming and args.gaming_interval else args.interval)
+                # Weight each sample by the real time since the previous one (sampling itself takes time, more so
+                # at idle priority under load), capped at twice the planned interval so suspend or gaps never count.
+                if previous_mono is None:
+                    elapsed = interval
+                else:
+                    elapsed = min(max(0.0, snap["monotonic_s"] - previous_mono), 2 * planned)
+                previous_mono, planned = snap["monotonic_s"], interval
                 if args.log:
                     session = session_state(args.session_user or str(os.getuid())) if args.fixture is None else {}
                     try:
-                        _append_shadow_log(shadow_record(snap, decision, behaviour, capped, session, interval), args.log,
+                        _append_shadow_log(shadow_record(snap, decision, behaviour, capped, session, round(elapsed, 2)),
+                                           args.log,
                                            args.max_bytes, max(1, args.keep),
                                            args.max_age_days * 86400 if args.max_age_days else None)
                     except OSError as error:  # a full or unwritable disk loses this sample, never the logger

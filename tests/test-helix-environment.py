@@ -950,6 +950,14 @@ with patch.object(he, "_run", FakeLogind(display="")):
 with patch.object(he, "_run", FakeLogind(fail=True)):
     assert he.session_state("tristan") == {}
 
+
+def logged_out(args, timeout, check=True):
+    raise RuntimeError("loginctl exited 1: Failed to get user: User ID 1000 is not logged in or lingering")
+
+
+with patch.object(he, "_run", logged_out):  # logged-out time is idle, not unknown
+    assert he.use_class("idle", he.session_state("tristan")) == "idle"
+
 # --- records: use class, sample interval, and acoustic values labelled as RPM proxies, never dB
 s = snap_of(load("gpu-bound-play"))
 d = he.decide(s, "adaptive", {"binding_streak": 10}, he.FixtureSource(load("gpu-bound-play")).now())
@@ -987,7 +995,7 @@ records = ([rec_of("game", 352.0, 330, candidate=True, binding=True)] * 200 + [r
            + [rec_of("interactive", 40.0, events=1)] * 300 + [rec_of("locked", 30.0)] * 10)
 ev = he.shadow_report([json.dumps(r) for r in records])["evaluation"]
 g = ev["game"]
-assert g["hours"] == 1.25 and g["would_have_acted_share"] == round(200 / 300, 3) and g["targets_w"] == {"330": 200}
+assert g["hours"] == 1.25 and g["would_have_acted_share"] == round(200 / 300, 3) and g["target_minutes_by_w"] == {"330": 50.0}
 assert g["mean_w_above_step_upper_bound"] == 22.0 and g["binding_share"] == round(200 / 300, 3)
 assert "would have acted in 67% of game time, mostly stepping to 330 W" in g["verdict"]
 assert "yields during play" in g["verdict"] and "upper bound" in g["verdict"] and "no dB" in g["verdict"]
@@ -995,6 +1003,10 @@ assert ev["interactive"]["verdict"].startswith("would not have acted") and ev["i
 assert ev["locked"]["verdict"].startswith("insufficient evidence")
 assert abs(sum(e["share_of_time"] for e in ev.values()) - 1.0) < 0.01
 assert he.shadow_report([])["evaluation"] == {}
+# time-weighted throughout: 30 s game samples count twice a 15 s sample, for acting, binding and targets alike
+mixed_dt = [rec_of("game", 352.0, 330, candidate=True, binding=True, dt=30.0)] * 100 + [rec_of("game", 200.0, dt=15.0)] * 200
+e = he.evaluate_shadow(mixed_dt)["game"]
+assert e["would_have_acted_share"] == 0.5 and e["binding_share"] == 0.5 and e["target_minutes_by_w"] == {"330": 50.0}, e
 
 # --- the live logger loop: gaming interval, retention options, and a failed write never stops it
 with tempfile.TemporaryDirectory() as tmp:
@@ -1021,10 +1033,10 @@ with tempfile.TemporaryDirectory() as tmp:
 
 # --- NO ACTUATION PATH IS REACHABLE FROM THE LOGGER: static call graph from the watch loop and every live provider
 tree = ast.parse(source)
-functions: dict[str, ast.AST] = {}
+functions: dict[str, list[ast.AST]] = {}
 for node in ast.walk(tree):
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        functions.setdefault(node.name, node)
+        functions.setdefault(node.name, []).append(node)  # every definition of a name, not just the first
 
 
 def called(node: ast.AST) -> set[str]:
@@ -1038,7 +1050,7 @@ def called(node: ast.AST) -> set[str]:
     return out
 
 
-main_fn = functions["main"]
+main_fn = functions["main"][0]
 watch_branch = next(n for n in ast.walk(main_fn) if isinstance(n, ast.If) and "watch" in ast.unparse(n.test)
                     and "args.command" in ast.unparse(n.test))
 live_source = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "LiveSource")
@@ -1052,11 +1064,25 @@ while todo:
     if name in seen_fns or name not in functions:
         continue
     seen_fns.add(name)
-    todo.extend(called(functions[name]))
+    for body in functions[name]:
+        todo.extend(called(body))
 FORBIDDEN = {"knob_set", "_apply_locked", "knob_release", "knob_forget", "knob_recover", "save_knob", "journal",
              "_write_atomic", "knob_lock", "_default_runner", "_recover_files"}
 assert {"build_snapshot", "decide", "shadow_record", "_append_shadow_log", "session_state"} <= seen_fns, seen_fns
 assert not (seen_fns & FORBIDDEN), seen_fns & FORBIDDEN
+# no reachable body names the actuation unit, a setter flag, or a non-read-only systemctl verb inline
+READ_ONLY_VERBS = {"is-active", "show"}
+for name in seen_fns:
+    for body in functions[name]:
+        for n in ast.walk(body):
+            assert not (isinstance(n, ast.Name) and n.id == "ACTUATION_UNIT"), name
+            assert not (isinstance(n, ast.Constant) and n.value in ("-pl", "--power-limit", "-lgc", "-ac", "-pm")), name
+            if isinstance(n, (ast.List, ast.Tuple)) and n.elts and isinstance(n.elts[0], ast.Constant):
+                consts = [e.value for e in n.elts if isinstance(e, ast.Constant)]
+                if consts[0] == "systemctl":
+                    assert len(consts) > 1 and consts[1] in READ_ONLY_VERBS, (name, consts)
+                if consts[0] == "loginctl":
+                    assert len(consts) > 1 and consts[1] in ("show-user", "show-session"), (name, consts)
 # and the watch branch never mentions the actuation unit or a setter
 assert "ACTUATION_UNIT" not in ast.unparse(watch_branch) and "--apply" not in ast.unparse(watch_branch)
 # runtime backstop: the logger loop runs with every actuation and knob-writing function booby-trapped
@@ -1069,5 +1095,41 @@ with tempfile.TemporaryDirectory() as tmp, patch.multiple(he, **traps), patch.ob
     for fx in ("gpu-bound-play", "idle", "coolercontrol-readonly"):
         assert he.main(["watch", "--shadow", "--fixture", str(FIXTURES / f"{fx}.json"), "--count", "3",
                         "--log", str(pathlib.Path(tmp) / "t.jsonl")]) == 0
+
+# runtime pass through the LIVE provider path: every command is checked against a read-only allowlist
+ran: list = []
+
+
+def read_only_run(args, timeout, check=True):
+    ran.append(list(args))
+    if args[0] == "nvidia-smi":
+        assert all(a.startswith(("--query-gpu=", "--format=")) for a in args[1:]), args
+        return load("idle")["nvidia"]
+    if args[0] == "systemctl":
+        assert args[1] in READ_ONLY_VERBS, args
+        return "active"
+    if args[0] == "loginctl":
+        assert args[1] in ("show-user", "show-session"), args
+        return "2" if args[1] == "show-user" else "LockedHint=yes\nIdleHint=yes\nIdleSinceHintMonotonic=1"
+    raise AssertionError(f"logger ran {args}")
+
+
+def no_network(*a, **k):
+    raise OSError("no network in tests")
+
+
+with tempfile.TemporaryDirectory() as tmp, patch.multiple(he, **traps), patch.object(he, "_run", read_only_run), \
+        patch.object(he, "cc_get", no_network), patch.object(he.LOOPBACK, "open", no_network), \
+        patch.object(he, "ARBITER_ROOT", pathlib.Path(tmp)), patch.object(he.os, "nice", lambda n: None), \
+        patch.object(he, "time", type("T", (), {"time": staticmethod(time.time), "sleep": staticmethod(lambda s: None),
+                                                 "monotonic": staticmethod(time.monotonic)})()), \
+        redirect_stdout(io.StringIO()):
+    (pathlib.Path(tmp) / "status").write_text("idle\n")
+    assert he.main(["watch", "--shadow", "--count", "2", "--session-user", "nobody-test",
+                    "--log", str(pathlib.Path(tmp) / "live.jsonl")]) == 0
+    live = [json.loads(x) for x in (pathlib.Path(tmp) / "live.jsonl").read_text().splitlines()]
+    assert len(live) == 2 and live[0]["use"] == "locked" and live[0]["gpu"]["w"] is not None
+    assert live[1]["interval_s"] <= 2 * 10.0  # real elapsed time, capped at twice the planned interval
+assert any(a[0] == "nvidia-smi" for a in ran) and any(a[0] == "loginctl" for a in ran)
 
 print("helix-environment: all offline tests passed")

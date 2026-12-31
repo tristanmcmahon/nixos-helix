@@ -37,6 +37,7 @@ assert sc.ProtectSystem == "strict" && sc.ProtectHome == true && sc.ProtectKerne
 assert sc.StateDirectory == "helix-environment-shadow";
 assert !(sc ? ReadWritePaths);
 assert sc.DevicePolicy == "closed";
+assert builtins.elem "~@privileged" sc.SystemCallFilter;
 assert
   sc.DeviceAllow == [
     "char-nvidiactl rw"

@@ -61,7 +61,7 @@ in
     keep = lib.mkOption {
       type = lib.types.ints.between 1 64;
       default = 15;
-      description = "Rotated generations kept; total size stays below (keep + 1) * maxBytes (64 MiB by default).";
+      description = "Rotated generations kept; total size is at most (keep + 1) * maxBytes plus one record (64 MiB by default).";
     };
 
     maxAgeDays = lib.mkOption {
@@ -161,6 +161,10 @@ in
         RestrictSUIDSGID = true;
         LockPersonality = true;
         SystemCallArchitectures = "native";
+        SystemCallFilter = [
+          "@system-service"
+          "~@privileged"
+        ];
         # nvidia-smi needs the NVIDIA control and GPU nodes and nothing else.
         DevicePolicy = "closed";
         DeviceAllow = [
