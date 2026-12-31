@@ -454,4 +454,141 @@ for fine in ('enable = lib.mkEnableOption "owner-settable NVIDIA power limit (he
     assert not STARTERS.search(fine), fine
 assert ENABLES.search("helix.gpuPowerLimit.enable = lib.mkForce true;") and ENABLES.search("gpuPowerLimit = { enable = true; };")
 
+# --- RECOVERY after an interrupted operation: `knob recover` is state only and resolves the pending marker
+BOOT = "boot-a"
+
+
+class Interrupted(FakeGPU):
+    """systemctl start takes effect, then the knob process is interrupted before its readback (Ctrl-C or kill)."""
+
+    def __call__(self, args):
+        out = super().__call__(args)
+        if args[:2] == ["systemctl", "start"]:
+            raise KeyboardInterrupt
+        return out
+
+
+def read_only(gpu: FakeGPU):
+    def runner(args):
+        assert args == he.DEVICE_QUERY, f"recover may only read the GPU, ran {args}"
+        return gpu(args)
+    return runner
+
+
+def interrupted_quiet(tmp: str, takes_effect: bool = True):
+    state, log = paths(tmp)
+    gpu = Interrupted(takes_effect=takes_effect)
+    try:
+        he.knob_set(snap, "quiet", None, True, 3600, runner=gpu, state_path=state, journal_path=log, now=1000.0,
+                    boot_id=BOOT)
+        raise AssertionError("expected the interruption to propagate")
+    except KeyboardInterrupt:
+        pass
+    knob = he.load_knob(state)
+    assert knob["pending"]["target_w"] == 300 and knob["previous_w"] == 360.0, knob  # persisted before acting
+    assert knob["pending"]["override_until"] == 4600.0
+    return state, log, gpu
+
+
+# the start took effect: recover records it as applied, with the override the owner asked for
+with tempfile.TemporaryDirectory() as tmp:
+    state, log, gpu = interrupted_quiet(tmp)
+    r = he.knob_recover(runner=read_only(gpu), state_path=state, journal_path=log, now=1010.0, boot_id=BOOT)
+    knob = he.load_knob(state)
+    assert r["recovered"] and "took effect (300 W)" in r["actions"][0], r
+    assert "pending" not in knob and knob["applied_w"] == 300.0 and knob["mode"] == "quiet", knob
+    assert knob["override_until"] == 4600.0 and knob["previous_w"] == 360.0
+    assert he.knob_in_effect(knob, 300.0, BOOT)
+    assert outcomes(log)[-1].startswith("reconciled: the interrupted quiet action took effect"), outcomes(log)
+    assert any("knob set restore --apply" in a for a in r["advice"]), r
+    assert len(gpu.starts()) == 1  # recover started nothing
+    # and Restore then works from the recovered record
+    r = he.knob_set(snap, "restore", None, True, None, runner=FakeGPU(limit=300.0), state_path=state, journal_path=log,
+                    now=1020.0, boot_id=BOOT)
+    assert r["outcome"] == "verified" and r["readback_w"] == [360.0, 360.0], r
+
+# the start did not take effect: the marker is dropped and nothing claims the knob is in effect
+with tempfile.TemporaryDirectory() as tmp:
+    state, log, gpu = interrupted_quiet(tmp, takes_effect=False)
+    r = he.knob_recover(runner=read_only(gpu), state_path=state, journal_path=log, now=1010.0, boot_id=BOOT)
+    knob = he.load_knob(state)
+    assert "did not take effect" in r["actions"][0] and "pending" not in knob and knob.get("applied_w") is None, r
+
+# a pending action from an earlier boot: the reboot reset the limit; dropped, never treated as applied
+with tempfile.TemporaryDirectory() as tmp:
+    state, log, gpu = interrupted_quiet(tmp)
+    rebooted = FakeGPU(limit=300.0)  # even if the watts happen to match after the reboot
+    r = he.knob_recover(runner=read_only(rebooted), state_path=state, journal_path=log, now=9000.0, boot_id="boot-b")
+    knob = he.load_knob(state)
+    assert "earlier boot" in r["actions"][0] and "pending" not in knob and knob.get("applied_w") is None, r
+
+# a record whose change a reboot undid: advice only, nothing to undo
+with tempfile.TemporaryDirectory() as tmp:
+    state, log = paths(tmp)
+    he.knob_set(snap, "quiet", None, True, None, runner=FakeGPU(), state_path=state, journal_path=log, now=1000.0,
+                boot_id=BOOT)
+    before = state.read_text()
+    r = he.knob_recover(runner=read_only(FakeGPU(limit=360.0)), state_path=state, journal_path=log, now=9000.0,
+                        boot_id="boot-b")
+    assert r["actions"] == ["nothing to reconcile"] and "no longer in effect" in r["advice"][0], r
+    assert state.read_text() == before  # nothing rewritten
+
+# an expired override is reported, and the limit is left alone
+with tempfile.TemporaryDirectory() as tmp:
+    state, log = paths(tmp)
+    he.knob_set(snap, "quiet", None, True, 60, runner=FakeGPU(), state_path=state, journal_path=log, now=1000.0,
+                boot_id=BOOT)
+    r = he.knob_recover(runner=read_only(FakeGPU(limit=300.0)), state_path=state, journal_path=log, now=2000.0,
+                        boot_id=BOOT)
+    assert any("override expired" in a for a in r["advice"]), r
+
+# a record bound to another card is never reconciled against this one
+with tempfile.TemporaryDirectory() as tmp:
+    state, log, gpu = interrupted_quiet(tmp)
+    other = FakeGPU(limit=300.0, uuid="GPU-11111111-other-card-1111")
+    r = he.knob_recover(runner=read_only(other), state_path=state, journal_path=log, now=1010.0, boot_id=BOOT)
+    assert not r["recovered"] and "different GPU" in r["advice"][0] and "pending" in he.load_knob(state), r
+
+# a failed readback reconciles nothing
+with tempfile.TemporaryDirectory() as tmp:
+    state, log, gpu = interrupted_quiet(tmp)
+
+    def broken(args):
+        raise RuntimeError("nvidia-smi: driver not responding")
+
+    r = he.knob_recover(runner=broken, state_path=state, journal_path=log, now=1010.0, boot_id=BOOT)
+    assert not r["recovered"] and "nothing was reconciled" in r["error"] and "pending" in he.load_knob(state), r
+
+# interrupted-write leftovers: our own temporary files go; an unreadable record is moved aside, never deleted
+with tempfile.TemporaryDirectory() as tmp:
+    state, log = paths(tmp)
+    (pathlib.Path(tmp) / ".knob.json.abc123").write_text("{half")
+    (pathlib.Path(tmp) / ".journal.jsonl.def456").write_text("x")
+    (pathlib.Path(tmp) / "someone-elses.txt").write_text("keep")
+    state.write_text('{"schema": "helix-environment.knob/v1", "previous_w": 3')  # truncated
+    r = he.knob_recover(runner=never, state_path=state, journal_path=log, now=1234.0, boot_id=BOOT)
+    names = sorted(x.name for x in pathlib.Path(tmp).iterdir())
+    assert names == ["knob.json.unreadable-1234", "knob.lock", "someone-elses.txt"], names
+    assert len([a for a in r["actions"] if "temporary file" in a]) == 2 and "moved aside" in r["actions"][-1], r
+
+# never touched: no state directory means nothing is created, not even the lock
+with tempfile.TemporaryDirectory() as tmp:
+    missing = pathlib.Path(tmp) / "absent" / "knob.json"
+    r = he.knob_recover(runner=never, state_path=missing, now=1.0, boot_id=BOOT)
+    assert r["recovered"] and r["writes"] == "none" and not (pathlib.Path(tmp) / "absent").exists(), r
+
+# main() wiring: `knob recover` exits 0 when recovered, 1 when not, and starts nothing
+with tempfile.TemporaryDirectory() as tmp:
+    state, log, gpu = interrupted_quiet(tmp)
+    with patch.object(he, "KNOB_STATE", state), patch.object(he, "_default_runner", read_only(gpu)), \
+            patch.object(he, "read_boot_id", lambda: BOOT):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            assert he.main(["knob", "recover"]) == 0
+        assert json.loads(out.getvalue())["recovered"]
+    with patch.object(he, "KNOB_STATE", state), patch.object(he, "_default_runner", read_only(FakeGPU(uuid="GPU-x"))), \
+            patch.object(he, "read_boot_id", lambda: BOOT):
+        with redirect_stdout(io.StringIO()):
+            assert he.main(["knob", "recover"]) == 1
+
 print("helix-environment knob: all offline tests passed")
