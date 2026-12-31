@@ -17,8 +17,11 @@ deadline, so a hung provider can only make its own section ``unavailable``:
 * GPU: one ``nvidia-smi --query-gpu`` call (load, temperature, board power,
   requested/enforced/default/min/max limits, clock, fan duty, throttle reasons);
 * fans: nct6798 hwmon RPM and pwm mode, identified only by the existing fan
-  commissioning report (scripts/helix-fan-commission.py); CoolerControl is probed
-  for reachability without credentials;
+  commissioning report (scripts/helix-fan-commission.py);
+* CoolerControl: reachability via its credential-free ``GET /handshake``; fan RPM/duty,
+  temperatures and the active mode only when the owner has provided a READ-ONLY access
+  token file (see ``load_cc_token``). Requests are GET-only, to a fixed allowlist of
+  loopback paths, through ``cc_get``; the tool never writes to CoolerControl;
 * power: what is measured is listed with its source and coverage. Wall power and
   CPU package power are reported unavailable, never inferred from the GPU reading.
 
@@ -37,6 +40,8 @@ import json
 import math
 import os
 import pathlib
+import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -78,6 +83,20 @@ def knob_in_effect(knob: dict[str, Any], requested: float | None, boot_id: str |
     return knob.get("boot_id") is not None and boot_id is not None and knob.get("boot_id") == boot_id
 NETDATA = "http://127.0.0.1:19999"
 COOLERCONTROL = "http://127.0.0.1:11987"
+# Optional, owner-provided CoolerControl access token, created in the CoolerControl UI with Write Access OFF
+# (read-only). Absent means unconfigured: only the credential-free handshake is used. Must be a regular file
+# owned by the user with mode 0600; its contents are never logged, printed or stored in a snapshot.
+CC_TOKEN_FILE = pathlib.Path(os.environ.get("HELIX_COOLERCONTROL_TOKEN_FILE") or (
+    pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config")) / "helix/coolercontrol-readonly.token"))
+# The only CoolerControl requests this tool can make: GET, to these loopback paths (plus one device's settings).
+CC_READ_PATHS = ("/handshake", "/status", "/devices", "/modes-active", "/modes", "/profiles")
+CC_UID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+CC_SETTINGS_PATH = re.compile(r"/devices/[A-Za-z0-9_-]{1,128}/settings")
+CC_HANDSHAKE_BODY = {"shake": True}  # what coolercontrold answers; anything else gets no token
+CC_HTTP_TIMEOUT_S = 1.0    # per read, and never more than what is left of the budget
+CC_BUDGET_S = 2.5          # every CoolerControl read, from provider start; later reads are skipped, not waited for
+CC_MAX_BODY = 8 * 1024 * 1024
+CC_MAX_DEVICES = 8
 HWMON = pathlib.Path("/sys/class/hwmon")
 
 # Approved discrete caps (#831, increment 1). Clamped to what the card reports and to
@@ -150,6 +169,74 @@ def val(s: dict[str, Any] | None) -> Any:
 
 # Loopback probes (Netdata, CoolerControl) never go through an environment proxy.
 LOOPBACK = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: a bearer token must not leave the fixed loopback URL."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+CC_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+class CoolerControlRefused(ValueError):
+    """A request outside the GET-only allowlist; raised before anything is sent."""
+
+
+def cc_get(path: str, token: str | None = None, timeout: float = CC_HTTP_TIMEOUT_S) -> tuple[int, Any]:
+    """The ONLY way this tool talks to CoolerControl: a GET to an allowlisted loopback path.
+
+    There is deliberately no method or body parameter. Raises urllib.error.HTTPError for a
+    non-2xx answer (including 3xx, which is never followed) and OSError when unreachable.
+    """
+    if path not in CC_READ_PATHS and not CC_SETTINGS_PATH.fullmatch(path):
+        raise CoolerControlRefused(f"path not in the read allowlist: {path[:80]}")
+    headers = {"Accept": "application/json"}
+    if token is not None:
+        headers["Authorization"] = "Bearer " + token
+    request = urllib.request.Request(COOLERCONTROL + path, headers=headers, method="GET")
+    if request.get_method() != "GET" or request.data is not None or request.host != "127.0.0.1:11987":
+        raise CoolerControlRefused("only a body-less GET to 127.0.0.1:11987 is allowed")
+    with CC_OPENER.open(request, timeout=timeout) as response:
+        body = response.read(CC_MAX_BODY + 1)
+        if len(body) > CC_MAX_BODY:
+            raise ValueError(f"{path} answer larger than {CC_MAX_BODY} bytes")
+        return response.status, json.loads(body) if body else None
+
+
+def load_cc_token(path: pathlib.Path | None = None) -> tuple[str | None, str]:
+    """Read the owner's read-only token file, or explain why not. Never returns or logs file contents on error."""
+    path = path or CC_TOKEN_FILE
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None, "unconfigured"
+    except OSError as error:
+        return None, f"refused: token file unreadable ({type(error).__name__})"
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+            return None, "refused: token file must be a regular file you own with mode 0600"
+        text = os.read(fd, 256).decode("ascii", errors="replace").strip()
+    finally:
+        os.close(fd)
+    if not re.fullmatch(r"cc_[A-Za-z0-9-]{16,64}", text):
+        return None, "refused: token file does not hold a CoolerControl access token (cc_...)"
+    return text, "configured"
+
+
+def _cc_slim_status(body: Any) -> Any:
+    """Keep only each device's latest status entry (GET /status returns recent history, oldest first)."""
+    if not isinstance(body, dict) or not isinstance(body.get("devices"), list):
+        return body
+    devices = []
+    for d in body["devices"]:
+        if isinstance(d, dict):
+            history = d.get("status_history") if isinstance(d.get("status_history"), list) else []
+            devices.append({**{k: v for k, v in d.items() if k != "status_history"}, "status_history": history[-1:]})
+    return {"devices": devices}
 
 
 class LiveSource:
@@ -225,14 +312,53 @@ class LiveSource:
         return out
 
     def coolercontrol(self) -> dict[str, Any]:
+        end = time.monotonic() + min(CC_BUDGET_S, self.timeout)  # the budget covers every read, from provider start
         unit = _run(["systemctl", "is-active", "coolercontrold.service"], self.timeout, check=False)
+        out: dict[str, Any] = {"unit": unit}
         try:
-            with LOOPBACK.open(f"{COOLERCONTROL}/health", timeout=min(self.timeout, 1.5)) as response:
-                return {"unit": unit, "http": response.status}
+            out["http"], out["handshake"] = cc_get("/handshake", timeout=max(0.1, min(1.5, end - time.monotonic())))
         except urllib.error.HTTPError as error:
-            return {"unit": unit, "http": error.code}
-        except OSError as error:
-            return {"unit": unit, "error": str(getattr(error, "reason", error))}
+            out["http"] = error.code
+        except (OSError, ValueError) as error:
+            out["error"] = str(getattr(error, "reason", error))[:160]
+            return out
+        # A credential goes only to a running coolercontrold that answered its own handshake. While the daemon is
+        # down, another local process could listen on 11987; the unit check and the exact answer narrow that window
+        # (the listener's owner cannot be verified without root).
+        if not 200 <= out["http"] < 300:
+            return out
+        if unit != "active" or out.get("handshake") != CC_HANDSHAKE_BODY:
+            if os.path.lexists(CC_TOKEN_FILE):  # existence only; the file is not opened
+                out["token"] = "withheld: coolercontrold not active or its handshake not recognised"
+            return out
+        token, out["token"] = load_cc_token()
+        if token is None:
+            return out
+        reads: dict[str, Any] = {}
+
+        def read(path: str) -> dict[str, Any]:
+            if time.monotonic() >= end:
+                return {"error": "skipped: read budget spent"}
+            try:
+                code, body = cc_get(path, token, timeout=max(0.1, min(CC_HTTP_TIMEOUT_S, end - time.monotonic())))
+                return {"http": code, "body": _cc_slim_status(body) if path == "/status" else body}
+            except urllib.error.HTTPError as error:
+                return {"http": error.code}
+            except (OSError, ValueError) as error:  # the token is never part of these messages
+                return {"error": type(error).__name__}
+
+        for path in ("/status", "/modes-active", "/modes", "/devices", "/profiles"):
+            reads[path] = read(path)
+            if reads[path].get("http") in (401, 403):
+                break  # token rejected or expired: stop, never retry with anything else
+        status = (reads.get("/status") or {}).get("body") or {}
+        fan_devices = [d.get("uid") for d in status.get("devices", []) if isinstance(d, dict) and d.get("uid")
+                       and any(c.get("rpm") is not None or c.get("duty") is not None
+                               for e in d.get("status_history", []) for c in e.get("channels", []) if isinstance(c, dict))]
+        for uid in [u for u in fan_devices if isinstance(u, str) and CC_UID.fullmatch(u)][:CC_MAX_DEVICES]:
+            reads[f"/devices/{uid}/settings"] = read(f"/devices/{uid}/settings")
+        out["reads"] = reads
+        return out
 
     def commissioning(self) -> dict[str, Any] | None:
         try:
@@ -529,17 +655,162 @@ def parse_fans(hwmon: dict[str, Any] | None, report: dict[str, Any] | None, gpu:
     return fans
 
 
-def parse_cooler(raw: dict[str, Any] | None, meta: dict[str, Any]) -> dict[str, Any]:
+COOLANT_WORDS = ("liquid", "coolant", "water")
+CC_READINGS_NOTE = "CoolerControl readings only: the governor never writes to CoolerControl or acts on cooling"
+
+
+def _cc_body(reads: dict[str, Any], path: str) -> Any:
+    entry = reads.get(path) or {}
+    return entry.get("body") if isinstance(entry.get("http"), int) and 200 <= entry["http"] < 300 else None
+
+
+def _cc_age(timestamp: Any, now: float) -> float | None:
+    try:
+        return max(0.0, now - _dt.datetime.fromisoformat(str(timestamp).replace("Z", "+00:00")).timestamp())
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_cooler(raw: dict[str, Any] | None, meta: dict[str, Any], now: float | None = None) -> dict[str, Any]:
+    """CoolerControl reachability and readings. A malformed answer blanks only the readings, never the snapshot."""
+    try:
+        return _parse_cooler(raw, meta, now)
+    except (AttributeError, KeyError, TypeError, ValueError, IndexError) as error:
+        unit = raw.get("unit", "unknown") if isinstance(raw, dict) else "unknown"
+        return {"mode": unavailable("CoolerControl GET /modes-active", "malformed answer"), "fans": [], "temps": [],
+                "readings": "unavailable", "note": CC_READINGS_NOTE, "unit": unit if isinstance(unit, str) else "unknown",
+                "api": f"malformed CoolerControl answer ({type(error).__name__})", "status": "degraded",
+                "access": "unknown: answer could not be read"}
+
+
+def _parse_cooler(raw: Any, meta: dict[str, Any], now: float | None) -> dict[str, Any]:
+    base = {"mode": unavailable("CoolerControl GET /modes-active", "no readings"), "fans": [], "temps": [],
+            "readings": "unavailable", "note": CC_READINGS_NOTE}
     if raw is None:
-        return {"unit": "unknown", "api": f"unavailable ({meta.get('status')})", "status": "unavailable"}
+        return {**base, "unit": "unknown", "api": f"unavailable ({meta.get('status')})", "status": "unavailable",
+                "access": "none"}
+    if not isinstance(raw, dict):
+        raise TypeError("provider answer is not an object")
     unit = raw.get("unit") or "unknown"
-    if "http" in raw:
-        api = "reachable; authentication required (no credentials used, read-only probe)" if raw["http"] in (401, 403) \
-            else f"reachable (HTTP {raw['http']})"
-        status = "ok" if unit == "active" else "degraded"
+    if "http" not in raw:
+        return {**base, "unit": unit, "api": f"unreachable: {raw.get('error', 'no answer')}", "status": "disconnected",
+                "access": "none"}
+    code = raw["http"]
+    api = "reachable; authentication required (no credentials used, read-only probe)" if code in (401, 403) \
+        else "reachable (credential-free handshake)" if 200 <= code < 300 else f"reachable (HTTP {code})"
+    status = "ok" if unit == "active" else "degraded"
+    token = raw.get("token", "unconfigured")
+    reads = raw.get("reads") or {}
+    if not isinstance(reads, dict) or not isinstance(code, int):
+        raise TypeError("reads or handshake status malformed")
+    if token == "unconfigured":
+        access = "none: no read-only token configured; readings need one (credential-free handshake only)"
+    elif token != "configured":
+        access = f"none: {token}"
+    elif any((r or {}).get("http") in (401, 403) for r in reads.values()):
+        access = "token rejected by CoolerControl (expired, deleted or wrong); readings unavailable"
     else:
-        api, status = f"unreachable: {raw.get('error', 'no answer')}", "disconnected"
-    return {"unit": unit, "api": api, "status": status}
+        access = "owner-provided read-only token (GET only)"
+    out = {**base, "unit": unit, "api": api, "status": status, "access": access}
+    now = time.time() if now is None else now
+
+    names = {}
+    labels: dict[tuple[str, str], str] = {}
+    for d in (_cc_body(reads, "/devices") or {}).get("devices", []) or []:
+        if not isinstance(d, dict):
+            continue
+        names[d.get("uid")] = d.get("name") or d.get("uid")
+        info = d.get("info") or {}
+        for kind in ("channels", "temps"):
+            for key, spec in (info.get(kind) or {}).items():
+                if isinstance(spec, dict) and spec.get("label"):
+                    labels[(d.get("uid"), key)] = str(spec["label"])
+    profiles = {p.get("uid"): p.get("name") for p in (_cc_body(reads, "/profiles") or {}).get("profiles", []) or []
+                if isinstance(p, dict)}
+    settings: dict[tuple[str, str], str] = {}
+    for path, entry in reads.items():
+        if path.startswith("/devices/") and path.endswith("/settings"):
+            uid = path[len("/devices/"):-len("/settings")]
+            for s in (_cc_body(reads, path) or {}).get("settings", []) or []:
+                if not isinstance(s, dict) or not s.get("channel_name"):
+                    continue
+                if s.get("profile_uid"):
+                    setting = f"profile {profiles.get(s['profile_uid']) or 'unnamed'}"
+                elif s.get("speed_fixed") is not None:
+                    setting = f"fixed {s['speed_fixed']}%"
+                else:
+                    setting = "device default"
+                settings[(uid, s["channel_name"])] = setting
+
+    status_body = _cc_body(reads, "/status")
+    if isinstance(status_body, dict):
+        for d in status_body.get("devices", []) or []:
+            if not isinstance(d, dict) or not d.get("status_history"):
+                continue
+            uid, latest = d.get("uid"), d["status_history"][-1]
+            age = _cc_age(latest.get("timestamp"), now)
+            fresh = "ok" if age is not None and age <= SAMPLE_STALE_S else "stale"
+            device = names.get(uid) or uid or "unknown"
+            src = f"CoolerControl GET /status ({device})"
+            for c in latest.get("channels", []) or []:
+                if not isinstance(c, dict) or (c.get("rpm") is None and c.get("duty") is None):
+                    continue
+                key = (uid, c.get("name"))
+                out["fans"].append({
+                    "device": device, "channel": c.get("name"), "label": labels.get(key),
+                    "rpm": sig(c["rpm"], "RPM", src, fresh, age) if c.get("rpm") is not None
+                    else unavailable(src, "no RPM reading", "RPM"),
+                    "duty_pct": sig(c["duty"], "%", src, fresh, age) if c.get("duty") is not None
+                    else unavailable(src, "no duty reading", "%"),
+                    "setting": settings.get(key),
+                })
+            for temp in latest.get("temps", []) or []:
+                if not isinstance(temp, dict) or temp.get("temp") is None:
+                    continue
+                label = labels.get((uid, temp.get("name")))
+                words = f"{temp.get('name')} {label or ''}".lower()
+                out["temps"].append({"device": device, "name": temp.get("name"), "label": label,
+                                     "coolant": any(w in words for w in COOLANT_WORDS),
+                                     "temp_c": sig(temp["temp"], "C", src, fresh, age)})
+        out["readings"] = "ok"
+    active = _cc_body(reads, "/modes-active")
+    if isinstance(active, dict):
+        uid = active.get("current_mode_uid")
+        modes = {m.get("uid"): m.get("name") for m in (_cc_body(reads, "/modes") or {}).get("modes", []) or []
+                 if isinstance(m, dict)}
+        out["mode"] = sig(modes.get(uid) or ("unnamed mode" if uid else "none active"), None,
+                          "CoolerControl GET /modes-active")
+    return out
+
+
+def cooling_readings(snap: dict[str, Any], limit: int = 6) -> list[str]:
+    """Human-readable CoolerControl readings for explanations. Labelled as readings; never acted on."""
+    try:
+        return _cooling_readings(snap, limit)
+    except (AttributeError, KeyError, TypeError, ValueError, IndexError):
+        return []
+
+
+def _cooling_readings(snap: dict[str, Any], limit: int) -> list[str]:
+    cc = snap.get("cooling", {}).get("coolercontrol") or {}
+    if cc.get("readings") != "ok":
+        return []
+    items = []
+    if ok(cc.get("mode")):
+        items.append(f"reading: CoolerControl mode {val(cc['mode'])}")
+    for t in cc.get("temps", []):
+        if t.get("coolant") and t["temp_c"].get("value") is not None:
+            items.append(f"reading: coolant {t.get('label') or t['name']} {t['temp_c']['value']:.1f} C"
+                         + ("" if t["temp_c"]["status"] == "ok" else f" ({t['temp_c']['status']})"))
+    for f in cc.get("fans", []):
+        rpm, duty = f["rpm"].get("value"), f["duty_pct"].get("value")
+        if rpm is None and duty is None:
+            continue
+        parts = ([f"{rpm:.0f} RPM"] if rpm is not None else []) + ([f"duty {duty:.0f}%"] if duty is not None else [])
+        stale = "" if f["rpm"]["status"] == "ok" or f["duty_pct"]["status"] == "ok" else " (stale)"
+        items.append(f"reading: {f['device']}/{f['channel']}{' ' + repr(f['label']) if f.get('label') else ''} "
+                     f"{', '.join(parts)}{' (' + f['setting'] + ')' if f.get('setting') else ''}{stale}")
+    return items[:limit]
 
 
 def classify(arbiter: str | None, cpu: float | None, gpu: float | None, gpu_power: float | None,
@@ -614,7 +885,7 @@ def build_snapshot(source: Any, deadline: float = DEADLINE_S) -> dict[str, Any]:
     gpu = parse_nvidia(raw.get("nvidia"), ages.get("nvidia"))
     util = parse_cpu_util(raw.get("cpu_util"), now)
     cpu = parse_cpu(raw.get("hwmon"), raw.get("cpufreq"), util, ages.get("hwmon"), raw.get("cpu_cores"))
-    cooler = parse_cooler(raw.get("coolercontrol"), meta["coolercontrol"])
+    cooler = parse_cooler(raw.get("coolercontrol"), meta["coolercontrol"], now)
     fans = parse_fans(raw.get("hwmon"), raw.get("commissioning"), gpu, cooler)
 
     nct = _hw(raw.get("hwmon"), "nct6798") or {}
@@ -670,6 +941,8 @@ def build_snapshot(source: Any, deadline: float = DEADLINE_S) -> dict[str, Any]:
             issues.append(f"{label}: {s['status']}" + (f" - {s.get('note')}" if s.get("note") else ""))
     if cooler["status"] != "ok":
         issues.append(f"CoolerControl: {cooler['status']} ({cooler['api']})")
+    if cooler["access"].startswith(("none: refused", "none: withheld", "token rejected")):
+        issues.append(f"CoolerControl readings: {cooler['access']}")
     if raw.get("commissioning") is None:
         issues.append("fan commissioning report missing: fan identity unknown")
 
@@ -747,6 +1020,7 @@ def decide(snap: dict[str, Any], profile: str = "adaptive", history: dict[str, A
     proposal: dict[str, Any] | None = None
     layer = "noise-energy"
     binding_now = False
+    readings = cooling_readings(snap)
 
     def finish(constraint: str, action: str) -> dict[str, Any]:
         headline = explain_headline(snap, proposal, action)
@@ -766,6 +1040,7 @@ def decide(snap: dict[str, Any], profile: str = "adaptive", history: dict[str, A
             "undo": undo_hint(knob),
             "writes": "none (shadow)",
             "binding_now": binding_now,
+            "cooling_readings": {"items": readings, "note": CC_READINGS_NOTE},
         }
 
     # 1. Hardware and thermal protection, and trustworthy safety signals.
@@ -792,7 +1067,9 @@ def decide(snap: dict[str, Any], profile: str = "adaptive", history: dict[str, A
         abstain.append("current GPU limit unreadable: cannot preserve prior state")
         return finish("limit unreadable", "none")
     if cpu["temperature_c"].get("status") == "ok" and val(cpu["temperature_c"]) >= CPU_TEMP_HOT_C:
-        reasons.append(f"CPU {val(cpu['temperature_c']):.0f} C: CPU cooling is CoolerControl's job; noted only")
+        fan_note = next((r for r in readings if " RPM" in r), None)
+        reasons.append(f"CPU {val(cpu['temperature_c']):.0f} C: CPU cooling is CoolerControl's job; noted only"
+                       + (f" ({fan_note}; not acted on)" if fan_note else ""))
 
     # 2. Owner override wins over any automatic policy.
     if profile in ("stock", "restore", "manual") or _override_active(knob, now):
@@ -975,12 +1252,13 @@ def load_knob(path: pathlib.Path | None = None) -> dict[str, Any] | None:
 # The knob is an OWNER OVERRIDE, separate from the shadow engine: the engine only ever proposes, and nothing
 # calls this adapter except an explicit `knob set ... --apply` typed (or hotkey-bound) by the owner.
 #
-# ASSUMED actuation contract, until the separately owned unit (nixos-helix #282, branch gpu/power-limit-profile,
-# session hamlife-70) is merged: `helix-gpu-power-limit@<NNN|default>.service` is a root oneshot
-# running `nvidia-smi -i 0 -pl N` (or the card default), with RemainAfterExit=no so every `start` re-runs it
-# (a RemainAfterExit=yes instance that is still active would make `start` a silent no-op), and polkit lets the
-# owner `start` it only. tests/test-helix-environment-knob.py checks this contract against the unit once it is in the tree.
-ACTUATION_CONTRACT = {"status": "assumed", "type": "oneshot", "remain_after_exit": False, "verb": "start"}
+# VERIFIED actuation contract (nixos-helix #282, merged as 5a3fdd2 and deployed): `helix-gpu-power-limit@<NNN|default>.service`
+# is a root oneshot running `nvidia-smi -i 0 -pl N` (or the card default), with RemainAfterExit=no so every `start`
+# re-runs it (a RemainAfterExit=yes instance that is still active would make `start` a silent no-op), and polkit lets
+# the owner `start` it only. Verified by reading the deployed unit (`systemctl cat`: Type=oneshot,
+# RemainAfterExit=false) and polkit rule on 2026-12-31; tests/test-helix-environment-knob.py re-checks the unit and
+# the exact polkit rule in the tree on every run, and fails if either drifts from this contract.
+ACTUATION_CONTRACT = {"status": "verified", "type": "oneshot", "remain_after_exit": False, "verb": "start"}
 SYSTEMCTL_TIMEOUT_S = 30.0
 LOCK_WAIT_S = 5.0
 DEVICE_QUERY = ["nvidia-smi", "-i", "0", "--query-gpu=power.limit,enforced.power.limit,uuid,count",
@@ -1281,7 +1559,15 @@ def render_snapshot(snap: dict[str, Any]) -> str:
     if stopped:
         lines.append(f"  (no fan spinning on {', '.join(stopped)})")
     cc = snap["cooling"]["coolercontrol"]
-    lines.append(f"Cooling    coolercontrold {cc['unit']}; API {cc['api']}")
+    lines.append(f"Cooling    coolercontrold {cc['unit']}; API {cc['api']}; access: {cc['access']}")
+    if cc.get("readings") == "ok":
+        lines.append(f"  CoolerControl mode {fmt(cc['mode'])} (readings only; never written)")
+        for f in cc["fans"]:
+            lines.append(f"  cc {f['device'] + '/' + str(f['channel']):<22} {fmt(f['rpm']):<10} duty {fmt(f['duty_pct'])}"
+                         f"{'; ' + f['label'] if f.get('label') else ''}{'; ' + f['setting'] if f.get('setting') else ''}")
+        for tc in cc["temps"]:
+            lines.append(f"  cc {tc['device'] + '/' + str(tc['name']):<22} {fmt(tc['temp_c'], 1)}"
+                         f"{'; ' + tc['label'] if tc.get('label') else ''}{'; coolant' if tc.get('coolant') else ''}")
     o = snap["control_owner"]
     lines.append(f"Owners     GPU limit: {o['gpu_power_limit']}; board fans: {', '.join(o['motherboard_fans'])};"
                  f" automation: {o['automation']}")
@@ -1297,6 +1583,9 @@ def render_decision(d: dict[str, Any]) -> str:
              f"  layer {d['priority_layer']}; limiting constraint: {d['limiting_constraint']}; writes: {d['writes']}"]
     lines.extend(f"  because {r}" for r in d["reasons"])
     lines.extend(f"  abstaining: {a}" for a in d["abstentions"])
+    readings = (d.get("cooling_readings") or {}).get("items") or []
+    if readings:
+        lines.append("  cooling readings (shown, never acted on): " + "; ".join(r.removeprefix("reading: ") for r in readings))
     lines.append(f"  undo: {d['undo']}")
     return "\n".join(lines)
 

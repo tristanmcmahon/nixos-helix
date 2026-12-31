@@ -66,6 +66,40 @@ GAME = dict(draw="352.40", temp="71", util="99", clock="2730", fan="55", pstate=
 BUILD = dict(draw="31.20", temp="44", util="3", clock="1100", fan="0", pstate="P5", reasons="0x0000000000000001")
 
 
+# CoolerControl 5.1.2 reader input. The handshake answer is REAL (one unauthenticated loopback GET /handshake on
+# Helix, 2026-12-30). Every authenticated body below is SYNTHETIC, shaped like the daemon's documented GET
+# responses (/status: per-device status_history, oldest first; /devices: info.channels/info.temps keyed by name;
+# /modes-active: current_mode_uid; /devices/{uid}/settings: per-channel settings). No token was used to make them.
+CC_NOW_ISO = "2026-12-29T08:02:20+00:00"  # BASE["now"] - 1 s
+CC_HWMON_UID = "synthetic-nct6798-uid"
+CC_AIO_UID = "synthetic-aio-uid"
+CC_READS = {
+    "/status": {"http": 200, "body": {"devices": [
+        {"type": "Hwmon", "type_index": 1, "uid": CC_HWMON_UID, "status_history": [
+            {"timestamp": CC_NOW_ISO, "temps": [{"name": "temp1", "temp": 31.0}],
+             "channels": [{"name": "fan1", "rpm": 1229, "duty": 50.2, "freq": None, "watts": None},
+                          {"name": "fan2", "rpm": 1026, "duty": 50.2, "freq": None, "watts": None}]}]},
+        {"type": "Liquidctl", "type_index": 1, "uid": CC_AIO_UID, "status_history": [
+            {"timestamp": CC_NOW_ISO, "temps": [{"name": "liquid", "temp": 29.4}],
+             "channels": [{"name": "pump", "rpm": 2400, "duty": 60.0, "freq": None, "watts": None}]}]}]}},
+    "/modes-active": {"http": 200, "body": {"current_mode_uid": "synthetic-mode-quiet", "previous_mode_uid": None}},
+    "/modes": {"http": 200, "body": {"modes": [{"uid": "synthetic-mode-quiet", "name": "Quiet"}]}},
+    "/devices": {"http": 200, "body": {"devices": [
+        {"uid": CC_HWMON_UID, "name": "nct6798", "type": "Hwmon", "type_index": 1,
+         "info": {"channels": {"fan1": {"label": "fan1"}, "fan2": {"label": "fan2"}},
+                  "temps": {"temp1": {"label": "SYSTIN"}}}},
+        {"uid": CC_AIO_UID, "name": "Synthetic AIO", "type": "Liquidctl", "type_index": 1,
+         "info": {"channels": {"pump": {"label": "Pump"}}, "temps": {"liquid": {"label": "Liquid"}}}}]}},
+    "/profiles": {"http": 200, "body": {"profiles": [{"uid": "synthetic-profile-cpu", "name": "Helix CPU curve"}]}},
+    f"/devices/{CC_HWMON_UID}/settings": {"http": 200, "body": {"settings": [
+        {"channel_name": "fan1", "profile_uid": "synthetic-profile-cpu", "speed_fixed": None},
+        {"channel_name": "fan2", "profile_uid": "synthetic-profile-cpu", "speed_fixed": None}]}},
+    f"/devices/{CC_AIO_UID}/settings": {"http": 200, "body": {"settings": [
+        {"channel_name": "pump", "profile_uid": None, "speed_fixed": 60}]}},
+}
+CC_HANDSHAKE = {"unit": "active", "http": 200, "handshake": {"shake": True}}
+
+
 def write(name: str, data: dict) -> None:
     (HERE / f"{name}.json").write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
 
@@ -87,6 +121,22 @@ def main() -> None:
     write("coolercontrol-disconnected", scenario(
         "coolercontrol-disconnected", "coolercontrold stopped; board fans left in manual duty.",
         cpu=20, tctl=70, coolercontrol={"unit": "inactive", "error": "[Errno 111] Connection refused"}))
+    write("coolercontrol-readonly", scenario(
+        "coolercontrol-readonly", "Idle with an owner-provided read-only CoolerControl token: fan, pump and coolant"
+        " readings plus the active mode (synthetic API bodies; real handshake).",
+        coolercontrol={**CC_HANDSHAKE, "token": "configured", "reads": CC_READS}))
+    write("coolercontrol-token-unconfigured", scenario(
+        "coolercontrol-token-unconfigured", "Daemon up, credential-free handshake only, no token configured.",
+        coolercontrol={**CC_HANDSHAKE, "token": "unconfigured"}))
+    write("coolercontrol-token-rejected", scenario(
+        "coolercontrol-token-rejected", "Token configured but CoolerControl answers 401 (expired or deleted).",
+        coolercontrol={**CC_HANDSHAKE, "token": "configured", "reads": {"/status": {"http": 401}}}))
+    write("coolercontrol-stale", scenario(
+        "coolercontrol-stale", "Readings present but CoolerControl's latest status entry is two minutes old.",
+        coolercontrol={**CC_HANDSHAKE, "token": "configured", "reads": {
+            **CC_READS, "/status": {"http": 200, "body": {"devices": [
+                {**d, "status_history": [{**d["status_history"][0], "timestamp": "2026-12-29T08:00:21+00:00"}]}
+                for d in CC_READS["/status"]["body"]["devices"]]}}}}))
     write("gaming-cpu-limited", scenario(
         "gaming-cpu-limited", "Main-thread-bound game: one core saturated, total CPU low, GPU 72% well below its cap,"
         " with a transient sw_power_cap event.", arbiter="gaming", cpu=22, busiest=98, tctl=73, fans=(1300, 1240),
