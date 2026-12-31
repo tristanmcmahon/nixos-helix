@@ -507,9 +507,9 @@ with patch.dict("os.environ", {"http_proxy": "http://proxy.invalid:3128"}):
     assert any(isinstance(h, urllib.request.ProxyHandler) and h.proxies for h in urllib.request.build_opener().handlers)
 
 # --- static guard, by AST: every filesystem write and every non-read-only command has an allowlisted home
-# (the read-only tool has none). A mutant that adds one anywhere else fails here.
-ALLOWED_WRITERS: set[str] = set()
-ALLOWED_ACTUATORS: set[str] = set()
+# (only the knob's attended actuation adapter has any). A mutant that adds one anywhere else fails here.
+ALLOWED_WRITERS: set[str] = {"_write_atomic", "knob_lock"}  # knob.json/journal.jsonl writes, and the knob flock
+ALLOWED_ACTUATORS: set[str] = {"knob_set", "_apply_locked"}  # the explicit `knob set ... --apply` path only
 WRITE_CALLS = {"write_text", "write_bytes", "write", "mkdir", "unlink", "rename", "touch", "mkstemp", "chmod", "flock",
                "symlink_to", "rmdir"}
 READ_ONLY_SYSTEMCTL = {"is-active"}
@@ -537,7 +537,7 @@ def violations(text: str, writers: set[str], actuators: set[str]) -> list[str]:
             is_write = name in WRITE_CALLS
             is_write |= name == "replace" and len(node.args) == 1 and not node.keywords  # Path.replace, not str.replace
             is_write |= name == "replace" and isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "os"
-            if name == "open":
+            if name in ("open", "fdopen"):
                 modes = [a for a in node.args[1:2]] + [k.value for k in node.keywords if k.arg == "mode"]
                 is_write |= any(isinstance(m, ast.Constant) and set(str(m.value)) & set("wax+") for m in modes)
             if is_write and home(node) not in writers:
