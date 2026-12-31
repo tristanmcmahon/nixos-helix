@@ -1414,7 +1414,8 @@ def replay(samples: list[dict[str, Any]], profile: str = "adaptive") -> list[dic
             raw["nvidia"] = ",".join(fields)
         snap = build_snapshot(FixtureSource(raw), deadline=2.0)
         if simulated_cap is not None and val(snap["gpu"]["limit_requested_w"]) == simulated_cap \
-                and val(snap["gpu"]["limit_default_w"]) != simulated_cap:
+                and val(snap["gpu"]["limit_default_w"]) != simulated_cap \
+                and not str(snap["control_owner"]["gpu_power_limit"]).startswith("owner knob"):
             snap["control_owner"]["gpu_power_limit"] = "governor (simulated change in replay)"
         now = FixtureSource(raw).now()
         decision = decide(snap, profile, history, now)
@@ -1695,6 +1696,7 @@ def knob_release(state_path: pathlib.Path | None = None, lock_wait: float = LOCK
             return {"released": False, "note": "no knob state"}
         knob["override_until"] = 0
         knob["mode"] = "released"
+        knob["released_at"] = time.time()
         save_knob(knob, state_path)
     return {"released": True, "note": "override released; the current limit is unchanged and automation stays off (shadow only)"}
 
@@ -1788,7 +1790,8 @@ def knob_recover(runner: Callable[[list[str]], str] | None = None, state_path: p
                 outcome = "pending action from an earlier boot: the reboot restored the card default; dropped"
             elif matches:
                 outcome = f"the interrupted {pending.get('mode')} action took effect ({current:.0f} W)"
-                released = knob.get("mode") == "released"  # a release after the interruption stays released
+                # a release AFTER the interrupted action stays released; an action started after a release does not
+                released = knob.get("mode") == "released" and float(knob.get("released_at") or 0) > float(pending.get("at") or 0)
                 knob.update({"mode": "released" if released else pending.get("mode"), "requested_w": int(target),
                              "applied_w": current, "updated_at": now, "boot_id": boot_id,
                              # a marker without an expiry (older format) is treated as expired, never as "forever"

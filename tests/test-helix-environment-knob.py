@@ -540,6 +540,23 @@ with tempfile.TemporaryDirectory() as tmp:
     knob = he.load_knob(state)
     assert knob["mode"] == "released" and knob["override_until"] == 0 and knob["applied_w"] == 300.0, knob
 
+# released BEFORE a new interrupted action: the new action's override is kept
+with tempfile.TemporaryDirectory() as tmp:
+    state, log = paths(tmp)
+    he.knob_set(snap, "quiet", None, True, None, runner=FakeGPU(), state_path=state, journal_path=log, now=500.0,
+                boot_id=BOOT)
+    with patch.object(he.time, "time", lambda: 600.0):
+        he.knob_release(state_path=state)
+    gpu = Interrupted(limit=300.0)
+    try:
+        he.knob_set(snap, "manual", 275, True, 3600, runner=gpu, state_path=state, journal_path=log, now=1000.0,
+                    boot_id=BOOT)
+    except KeyboardInterrupt:
+        pass
+    he.knob_recover(runner=read_only(gpu), state_path=state, journal_path=log, now=1010.0, boot_id=BOOT)
+    knob = he.load_knob(state)
+    assert knob["mode"] == "manual" and knob["override_until"] == 4600.0 and knob["applied_w"] == 275.0, knob
+
 # an older marker without an expiry is treated as expired, never as an override that lasts forever
 with tempfile.TemporaryDirectory() as tmp:
     state, log, gpu = interrupted_quiet(tmp)
