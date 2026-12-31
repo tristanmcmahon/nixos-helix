@@ -26,7 +26,8 @@ assert cfg.enable;
 # It can only run the shadow watcher, never the knob or anything that applies.
 assert lib.hasInfix " watch --shadow " exec;
 assert lib.hasInfix "--log /var/lib/helix-environment-shadow/shadow.jsonl" exec;
-assert !(lib.hasInfix "knob" exec) && !(lib.hasInfix "--apply" exec) && !(lib.hasInfix "systemctl" exec);
+assert
+  !(lib.hasInfix "knob" exec) && !(lib.hasInfix "--apply" exec) && !(lib.hasInfix "systemctl" exec);
 # Not the owner (whom polkit lets start helix-gpu-power-limit@) and not root.
 assert sc.User == "helix-env-shadow" && sc.User != helix.user && sc.User != "root";
 assert config.users.users.helix-env-shadow.isSystemUser;
@@ -50,6 +51,8 @@ assert sc.Restart == "on-failure";
 assert unit.unitConfig.StartLimitBurst == 5 && unit.unitConfig.StartLimitIntervalSec == 3600;
 assert lib.filterAttrs dependsOnLogger others == { };
 # Bounded retention: size and age caps reach the logger.
-assert lib.hasInfix "--keep ${toString cfg.keep}" exec && lib.hasInfix "--max-age-days ${toString cfg.maxAgeDays}" exec;
+assert
+  lib.hasInfix "--keep ${toString cfg.keep}" exec
+  && lib.hasInfix "--max-age-days ${toString cfg.maxAgeDays}" exec;
 assert (cfg.keep + 1) * cfg.maxBytes <= 64 * 1024 * 1024;
 true
