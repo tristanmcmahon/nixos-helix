@@ -31,11 +31,72 @@ provider can neither stall the output nor delay exit. A live snapshot normally t
 | GPU | one `nvidia-smi --query-gpu` call | Load, temperature, clock, board power, requested/enforced/default/min/max limit, fan duty (not RPM), throttle/clock-event reasons. Unrecognised reason bits are reported as such (Helix idles with `0x400`, which this tool does not name) |
 | Power | the readings above | Only measured components are listed, each with source and coverage. Today that is the GPU board alone. **Wall power is unavailable**: Helix has no wall or PSU meter, and wall power is never inferred from a GPU reading |
 | Fans | nct6798 hwmon `fanN_input`, `pwmN`, `pwmN_enable`; the commissioning report `~/.local/state/helix/fan-commissioning.json` | Identity comes only from the commissioning report: commissioned channels are "CPU/case role not identified"; excluded channels carry the commissioner's reason. Owners are labelled **inferred**: `pwm_enable=1` on a commissioned channel with coolercontrold active is inferred to be CoolerControl; `5` is inferred to be board firmware; anything else is unknown. An unreadable RPM gives `spinning: null`, not "stopped". GPU fans are reported as firmware-owned duty |
-| CoolerControl | `systemctl is-active coolercontrold`; an unauthenticated `GET /health` | Every CoolerControl endpoint, including GET, needs authentication on this version. The tool uses **no credentials**: it reports reachability (`401` means reachable, authentication required) and reads RPM from hwmon instead. A read-only CoolerControl access token is a later option |
+| CoolerControl | `systemctl is-active coolercontrold`; the credential-free `GET /handshake`; with an owner-provided **read-only** token only: `GET /status`, `/modes-active`, `/modes`, `/devices`, `/profiles` and `/devices/{uid}/settings` | **GET only, loopback only.** On coolercontrold 5.1.2 every endpoint except `/handshake` needs authentication. Without a token (the default) the tool reports reachability and reads fan RPM from hwmon. With one, it adds CoolerControl's fan/pump RPM and duty, its temperatures (coolant flagged by label), each channel's applied profile or fixed duty, and the active mode, all labelled **readings**. See [CoolerControl read-only access](#coolercontrol-read-only-access) |
 | Owners | the above plus the knob state file | GPU limit owner is the driver default, the owner knob (when its recorded applied limit matches), or an explicitly named unknown external setter |
 
 Values carry `status`: `ok`, `stale` (older than 15 s), `unavailable`, or `unsupported`. Every failed provider
 appears under `issues` and in the human view's "Unavailable/stale" block.
+
+## CoolerControl read-only access
+
+The owner decided on a genuinely read-only CoolerControl integration with no cooling write permission. The
+reader keeps to that in code, whatever token it is handed:
+
+- `cc_get` is the only function that talks to CoolerControl. It takes no method or body argument, builds only a
+  body-less `GET` to `127.0.0.1:11987` and accepts only the paths listed above (`CC_READ_PATHS`, plus
+  `/devices/{uid}/settings` for a uid of 1 to 128 characters from `[A-Za-z0-9_-]`; other uids are skipped). It
+  never follows a redirect and never uses an environment proxy. Anything else raises before a byte is sent.
+- `tests/test-helix-environment.py` has an AST guard. It forbids:
+  - a `POST`, `PUT`, `PATCH` or `DELETE` string anywhere in the tool;
+  - a `Request` outside `cc_get`, without `method="GET"`, or with a body;
+  - `urlopen`, `build_opener` outside module level, and `.open` on anything but `CC_OPENER`, `LOOPBACK` or `os`;
+  - `http`, `requests` or `socket` imports, `from urllib… import`, `importlib`, `__import__`, and `getattr` on a
+    network or os module;
+  - `os.system`, `os.popen`, `exec*` and `spawn*`, and command lines that start with `curl`, `wget`, `nc` or
+    similar tools;
+  - assignment to `.method`, `.data` or `.get_method`, including class-level overrides;
+  - any way to reach CoolerControl around `cc_get`.
+
+  Injected mutants prove each rule fires. At runtime, a fake opener checks every request the live reader sends.
+  A backstop also patches both openers and `urlopen` across every fixture. Every request must be a body-less GET
+  to an allowlisted path, with credentials only on token reads.
+- One budget of 2.5 s covers every CoolerControl read, counted from the start of the provider. Each read's timeout
+  is 1 s or whatever is left of the budget, whichever is less (the handshake may take up to 1.5 s). Reads that would
+  start after the budget are skipped, not waited for. The hard cap is the snapshot deadline (`DEADLINE_S`, 5 s): a
+  provider still blocked at that point is abandoned and its section is marked unavailable.
+- A down daemon, a timeout, an answer larger than 8 MB or a malformed answer makes only the CoolerControl readings
+  unavailable. A malformed answer never breaks the snapshot or the decision, and the `WRONG_SHAPES` test cases
+  prove it.
+- The token is read and sent only when `coolercontrold.service` is active and `/handshake` answered `2xx` with
+  exactly `{"shake": true}`. Otherwise it is withheld and the snapshot says so. While the daemon is down, another
+  local process could listen on port 11987 and collect a token. These checks narrow that window but cannot close
+  it: proving who owns the listening socket would need root.
+- A `401` or `403` stops the reads at once and is reported ("token rejected"). Nothing is retried.
+- The engine may cite these values in explanations (`cooling_readings` in the decision, and a hot CPU names a fan
+  reading), always prefixed `reading:` and marked "never acted on". Readings never change a decision: a test
+  checks every profile gives the same proposal with and without them. The governor's only variable is still the
+  GPU power limit.
+
+**Token (optional, owner action, not configured).** The tool never creates, guesses or reads any CoolerControl
+password or session, and it uses no credentials unless the owner provides this file. CoolerControl 5.1.2 supports
+read-only access tokens: in its UI, the token dialog has a **Write Access** switch ("When disabled, the token can
+only read data"). To enable readings:
+
+1. Open the CoolerControl UI (`helix-monitor cooling`), then Access, then Access Tokens. If a token with Write
+   Access on already exists for this purpose, delete it. Create a token with a label such as
+   `helix-environment read-only`, **Write Access off**, and an expiry if wanted.
+2. Save the token it shows (once) to `~/.config/helix/coolercontrol-readonly.token`, with nothing else in the file,
+   then `chmod 600` it. `HELIX_COOLERCONTROL_TOKEN_FILE` overrides the path.
+3. Check that the token list shows Write Access **"No"** for it. If it shows "Yes", delete it and start again.
+
+The file must be a regular file (not a symlink; it is opened with `O_NOFOLLOW` and `O_NONBLOCK`) owned by the user
+with mode `0600`, and must hold one `cc_...` token. Otherwise it is refused and the reason is shown without the file's contents. The token is sent only as an
+`Authorization: Bearer` header to loopback. It is never printed, logged or stored in a snapshot. Delete the token in
+the CoolerControl UI to revoke it.
+
+**A token with Write Access is unacceptable under the owner's requirement of no cooling write permission.** The tool
+would still send only GETs, but the token itself would grant writes to anyone who could read the file. The tool
+cannot see a token's scope, so the owner's check in step 3 is the control.
 
 ## Shadow policy engine
 
@@ -76,7 +137,9 @@ logic.
 
 `tests/fixtures/helix-environment/` holds `base-live-idle.json`, real provider output captured read-only on Helix
 on 2026-12-29 with UIDs removed, and **synthetic** scenarios generated from it by `generate.py`: idle, GPU-bound
-play, CPU-heavy build, mixed load, missing meter, stale sensors, disconnected CoolerControl, hung providers,
+play, CPU-heavy build, mixed load, missing meter, stale sensors, disconnected CoolerControl, CoolerControl with a
+read-only token (`coolercontrol-readonly`: synthetic bodies in the documented shapes of the 5.1.2 API, plus the
+real `{"shake": true}` handshake answer), without a token, with a rejected token and with stale readings, hung providers,
 nothing available, a CPU-limited game (one core saturated, GPU 72% at 215 W, transient software power-cap event), a
 busy GPU below its cap, and CPU-heavy work while the GPU draws near its cap (to test each Adaptive guard alone). It
 also has 30-second replay traces of a CPU-bound build, GPU-bound play and a CPU-limited game.
@@ -90,6 +153,11 @@ sysfs) checks among other things that:
   then settles, so the first test is not vacuous;
 - an AST allowlist finds no filesystem write, no non-read-only `systemctl` and no `nvidia-smi` setter anywhere in
   the tool, and the guard catches injected mutants;
+- a second AST guard keeps every HTTP request GET-only through `cc_get`. A fake opener checks the requests, and
+  the CoolerControl token file rules hold (absent means unconfigured; refused unless a regular file, owned, mode
+  0600 and token-shaped; never echoed);
+- CoolerControl readings show up as readings, flag coolant, go stale with their timestamp, and never change a
+  decision;
 - hung providers are cut off at the deadline (1 s in the test) and mark only their own sections unavailable;
 - stale or missing safety signals and thermal protection inhibit every automatic profile;
 - an owner override holds until released or expired, and caps clamp to the reported range.
@@ -106,6 +174,17 @@ Power      GPU board 29 W via nvidia-smi --query-gpu power.draw (coverage: GPU b
 Cooling    coolercontrold active; API reachable; authentication required (no credentials used, read-only probe)
 Shadow [adaptive]: Helix idle. GPU below its cap. Leaving GPU alone.
   abstaining: workload idle: a GPU cap reduction would be ineffective here
+```
+
+That sample predates the reader, which now probes `GET /handshake`. With no token the line reads
+`API reachable (credential-free handshake); access: none: no read-only token configured; ...`. With a read-only
+token (synthetic fixture `coolercontrol-readonly`) the output adds:
+
+```text
+  CoolerControl mode Quiet (readings only; never written)
+  cc nct6798/fan1           1229 RPM   duty 50%; fan1; profile Helix CPU curve
+  cc Synthetic AIO/liquid   29.4 C; Liquid; coolant
+  cooling readings (shown, never acted on): CoolerControl mode Quiet; coolant Liquid 29.4 C; nct6798/fan1 'fan1' 1229 RPM, duty 50% (profile Helix CPU curve); ...
 ```
 
 ## The knob and its actuation adapter (awaiting review and attended activation)
