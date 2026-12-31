@@ -2,7 +2,7 @@
 
 hamLife #831 (DAOT #56), first build ticket and the shadow decision engine. Status: **read-only and shadow only**.
 Nothing here writes to hardware, starts a service or listens to a microphone. The GPU knob's actuation path
-is a separate change for attended activation (see [the knob](#the-knob-and-its-actuation-adapter-awaiting-review-and-attended-activation)).
+is a separate change for attended activation (see [the knob](#the-knob-and-its-actuation-adapter-awaiting-attended-activation)).
 
 ## Commands
 
@@ -11,6 +11,10 @@ helix-environment explain                     # live snapshot plus what the gove
 helix-environment snapshot --json             # versioned JSON (helix-environment.snapshot/v1)
 helix-environment explain --json              # {snapshot, decision} (decision is helix-environment.decision/v1)
 helix-environment watch --shadow --interval 10   # one line per sample until Ctrl-C; never acts
+helix-environment watch --shadow --log        # the same, also appending each sample to the local shadow log
+helix-environment shadow-report               # summarise the shadow log: what the governor would have done
+helix-environment qualify                     # read-only: ready for knob commissioning / calibration, and why not
+helix-environment knob recover                # reconcile after an interrupted knob action (state only)
 helix-environment explain --profile quiet     # evaluate another profile, still shadow
 helix-environment replay tests/fixtures/helix-environment/trace-gpu-play.json   # offline replay
 helix-environment knob status                 # the knob view: mode, watts, headroom, override, why
@@ -28,7 +32,8 @@ provider can neither stall the output nor delay exit. A live snapshot normally t
 |---|---|---|
 | Workload | `/run/helix-resources/status` and `systemctl is-active helix-resource-arbiter` ([resource arbitration](resource-arbitration.md)) | Status is `stale` if the arbiter daemon is not active. Inference (idle, light, cpu-heavy, gpu-bound, gpu-heavy, mixed, gaming-*) uses CPU and GPU load and whether the GPU is at its cap; `unknown` without load signals |
 | CPU | Netdata child `system.cpu` 10 s average (existing poller, via a proxy-free loopback opener), else a 0.25 s `/proc/stat` delta; busiest core from a 0.25 s per-core `/proc/stat` delta; k10temp Tctl/Tccd1; cpufreq; CPU PSI (optional) | Package power is **unavailable**: RAPL `energy_uj` is root-only on this kernel and Netdata does not collect it. It is never estimated |
-| GPU | one `nvidia-smi --query-gpu` call | Load, temperature, clock, board power, requested/enforced/default/min/max limit, fan duty (not RPM), throttle/clock-event reasons. Unrecognised reason bits are reported as such (Helix idles with `0x400`, which this tool does not name) |
+| GPU | one `nvidia-smi --query-gpu` call | Load, temperature, clock, board power, requested/enforced/default/min/max limit, fan duty (not RPM), throttle/clock-event reasons. Unrecognised reason bits are reported as such (Helix idles with `0x400`). Operating state: the P-state in words, memory clock, VRAM use, the driver's averaged board power, the limiters holding the clocks (including the driver-named `reliability` and `board_limit` reasons; on driver 620 `reliability` is the one active at idle, matching `0x400`), and the cumulative power-cap and thermal-slowdown counters. A driver that rejects any of these extra fields gets the base query instead, and the extras read `unavailable` |
+| Acoustic proxies | the fan readings above | Every fan's RPM (stopped fans included), as a share of its commissioned top speed where the commissioning report has one, plus the GPU fan duty. **Proxies, not sound**: no microphone is used, and the decision never reads them. `watch` compares samples and reports (in `--json` and `--log` output) fans that start or stop and RPM changes of 300 RPM or more (surges and drops), which are the cycling and surging #831 asks to avoid |
 | Power | the readings above | Only measured components are listed, each with source and coverage. Today that is the GPU board alone. **Wall power is unavailable**: Helix has no wall or PSU meter, and wall power is never inferred from a GPU reading |
 | Fans | nct6798 hwmon `fanN_input`, `pwmN`, `pwmN_enable`; the commissioning report `~/.local/state/helix/fan-commissioning.json` | Identity comes only from the commissioning report: commissioned channels are "CPU/case role not identified"; excluded channels carry the commissioner's reason. Owners are labelled **inferred**: `pwm_enable=1` on a commissioned channel with coolercontrold active is inferred to be CoolerControl; `5` is inferred to be board firmware; anything else is unknown. An unreadable RPM gives `spinning: null`, not "stopped". GPU fans are reported as firmware-owned duty |
 | CoolerControl | `systemctl is-active coolercontrold`; the credential-free `GET /handshake`; with an owner-provided **read-only** token only: `GET /status`, `/modes-active`, `/modes`, `/devices`, `/profiles` and `/devices/{uid}/settings` | **GET only, loopback only.** On coolercontrold 5.1.2 every endpoint except `/handshake` needs authentication. Without a token (the default) the tool reports reachability and reads fan RPM from hwmon. With one, it adds CoolerControl's fan/pump RPM and duty, its temperatures (coolant flagged by label), each channel's applied profile or fixed duty, and the active mode, all labelled **readings**. See [CoolerControl read-only access](#coolercontrol-read-only-access) |
@@ -125,6 +130,24 @@ cannot see a token's scope, so the owner's check in step 3 is the control.
    never models more than one step (its floor is the provisional Balanced cap), because it cannot see frame-time
    pressure in order to recover.
 
+**Gaming priority.** During play the governor yields:
+
+- with the arbiter reporting `gaming`, Adaptive never proposes a reduction. The step it would otherwise model is
+  kept in the decision as `shadow_candidate`, for shadow qualification only, and the headline says "Yielding to
+  the game". Only a qualified per-game profile (none exists; increment 3) gets past this;
+- an automatic reduction made **outside** play (for example local inference at the cap) is handed back the
+  moment a game starts (action `yield`), without waiting for thermal settling;
+- `watch` lowers its own CPU priority (nice 10), so the shadow watcher never competes with the foreground;
+- every decision carries `live`, what a live governor would be allowed to do with it today: `hold`, `withheld`
+  (Adaptive is shadow-only), `would hand back first`, or `owner action only` for the knob's profiles.
+
+**Never fight another writer.** Adaptive abstains when the GPU limit is held by an unknown external setter (it is
+neither the driver default nor the knob's in-effect change; only replay marks a simulated change as the
+governor's own, and live `watch` applies nothing, so there the governor never claims a limit), and while the
+arbiter is `draining`, `restoring` or in `error`. An owner override only counts while the knob's own change is in
+effect: after a reboot (the limit is volatile) or another setter, it no longer blocks the engine, and the
+never-fight rule covers the other setter.
+
 After any (simulated) change the engine waits 120 s for thermal settling before proposing again. Approved caps are
 360, 330, 300, 275 and 250 W, clamped to the card's reported range and to the actuation unit's bounds (250 to
 360 W). The RTX 5080 reports 250 to 450 W with a 360 W default.
@@ -132,6 +155,61 @@ After any (simulated) change the engine waits 120 s for thermal settling before 
 Replay applies accepted proposals to later samples of a trace (the enforced limit, and board power held just
 below a binding cap). **Simulated actions cannot establish real savings**; replay only exercises the decision
 logic.
+
+## Shadow log and report
+
+`watch --shadow --log [PATH]` appends one compact JSON line per sample (`helix-environment.shadow/v1`) to
+`~/.local/state/helix/environment/shadow.jsonl`: time and monotonic time, configuration revision, arbiter and
+inferred workload, GPU draw, limits, temperature, load, P-state, limiters and the share of the interval it spent
+power-capped (from the driver's cumulative counter), CPU load and Tctl, case temperature, fan RPMs and fan
+events, the decision (action, layer, constraint, proposal, shadow candidate, live policy) and the knob mode. No
+hardware identity, audio or personal data. The file is appended, never rewritten; past 2 MiB it is renamed to
+`shadow.jsonl.1` (one generation), so a 10 s watch writes about 7 MB a day and keeps at most about 4 MiB. Nothing
+runs it in the background: it is the owner's foreground `watch`.
+
+`shadow-report [--log PATH] [--json]` summarises both generations: workloads, actions, live policies, proposals,
+gaming candidates, fan events, maximum GPU and CPU temperatures, and the mean power-capped share while gaming.
+Simulated decisions cannot establish real savings.
+
+## Qualification readiness
+
+`qualify [--json] [--require attended-knob|attended-calibration|unattended-calibration]` reads the snapshot, the
+deployed unit's properties (`systemctl show`), the deployed polkit rule, the graphical session's lock and idle
+hints (`loginctl show-session`) and the knob journal, and reports three verdicts with every blocking check named.
+It launches, starts and changes nothing; with `--require` it exits 4 when not ready.
+
+- **Attended knob commissioning:** the RTX 5080; the unit loaded as `oneshot` with `RemainAfterExit=no`; the
+  start-only polkit rule deployed; a known limit (the default, or the knob in effect); no interrupted knob action;
+  the GPU at least 10 C below the protection threshold; no game.
+- **Attended calibration (increment 2):** all of the above, plus the arbiter idle, the GPU idle, verified Quiet and
+  Restore actions in the knob journal, and `helix-benchmark` present.
+- **Unattended calibration:** all of the above, plus the session locked with 30 minutes of inactivity, and an
+  explicit owner commissioning that this tool never assumes, so it is never ready today.
+
+The "knob commissioned" evidence comes from the knob journal, which keeps its last 500 entries; after many
+knob actions the original verified entries can roll off, and any later verified Quiet and Restore count again.
+
+## Recovery after an interrupted operation
+
+`knob set ... --apply` persists the prior state and a `pending` marker before starting the unit, so an
+interruption (Ctrl-C, a kill, a crash or a systemctl timeout between the start and the readback) never loses what
+Restore needs. `knob recover` reconciles it, under the same lock, writing knob state only:
+
+- a pending action from this boot whose target matches a fresh readback is recorded as applied, with the override
+  expiry the owner asked for; one whose target does not match is dropped as "did not take effect";
+- a pending action from an earlier boot is dropped: the reboot restored the card default;
+- a record bound to another card, or a failed readback, reconciles nothing and says so;
+- a change that a reboot, suspend/resume or another setter has undone, and an expired override, are reported
+  (nothing to undo; the next `--apply` re-captures the current limit as the state to restore);
+- an interrupted write's own temporary files (`.knob.json.*`, `.journal.jsonl.*`) are removed, and an unreadable
+  `knob.json` is moved aside as `knob.json.unreadable-<time>`, never deleted;
+- a pending action whose target does not match is kept for 120 s (a timed-out `systemctl start` kills only the
+  client; the job may still land), and one whose limit reads back as unreadable is kept, not reconciled;
+- an action that took effect after the owner ran `knob release` stays released, and a marker without an expiry is
+  treated as expired;
+- with no knob state at all it creates nothing.
+
+`knob status` points at `knob recover` whenever a pending marker is present.
 
 ## Fixtures and tests
 

@@ -10,6 +10,7 @@ import ast
 import os
 import copy
 import importlib.util
+import io
 import json
 import pathlib
 import subprocess
@@ -19,6 +20,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -39,6 +41,15 @@ def snap_of(raw: dict, deadline: float = 2.0) -> dict:
 
 def decide(raw: dict, profile: str = "adaptive", history: dict | None = None) -> dict:
     return he.decide(snap_of(raw), profile, history, he.FixtureSource(raw).now())
+
+
+def as_non_game(raw: dict, status: str = "idle") -> dict:
+    """The same readings with the arbiter not reporting a game: a GPU-bound non-game load (local inference, render)."""
+    raw = copy.deepcopy(raw)
+    for sample in raw.get("samples", [raw]):
+        if sample.get("arbiter"):
+            sample["arbiter"]["status"] = status
+    return raw
 
 
 def is_reduction(decision: dict) -> bool:
@@ -102,8 +113,8 @@ for profile in ("adaptive",):
 for raw in trace:
     assert not is_reduction(decide(raw)), raw["name"]
 
-# --- a GPU-bound trace DOES propose a step (so the test above is not vacuous), one step, then settles
-decisions = he.replay(load("trace-gpu-play")["samples"], "adaptive")
+# --- a GPU-bound non-game trace DOES propose a step (so the test above is not vacuous), one step, then settles
+decisions = he.replay(as_non_game(load("trace-gpu-play"))["samples"], "adaptive")
 steps = [i for i, x in enumerate(decisions) if x["proposal"]]
 assert steps == [he.BINDING_SAMPLES - 1], [x["headline"] for x in decisions]  # only once binding is sustained
 first = decisions[steps[0]]["proposal"]
@@ -113,7 +124,7 @@ assert decisions[steps[0] + 1]["priority_layer"] == "settling"  # thermal settli
 assert "deepest cap modelled without frame-time telemetry" in decisions[-1]["abstentions"][0]
 
 # settling: a second step is only proposed after SETTLE_S, when frame-time evidence would allow it
-gpu_raw = load("gpu-bound-play")
+gpu_raw = as_non_game(load("gpu-bound-play"))
 snap = snap_of(gpu_raw)
 snap["frame_time_qualified"] = True
 now = he.FixtureSource(gpu_raw).now()
@@ -121,6 +132,85 @@ assert he.decide(snap, "adaptive", {"last_change_at": now - 30}, now)["proposal"
 assert he.decide(snap, "adaptive", {"last_change_at": now - he.SETTLE_S - 1}, now)["proposal"] is None  # not sustained
 sustained = {"last_change_at": now - he.SETTLE_S - 1, "binding_streak": he.BINDING_SAMPLES - 1}
 assert he.decide(snap, "adaptive", sustained, now)["proposal"]["to"] == 330
+
+# --- GAMING PRIORITY: during play the governor yields. The same GPU-bound trace with the arbiter reporting a game
+# never proposes a change; the step it would model is kept only as a shadow candidate, and the live policy is hold.
+game = he.replay(load("trace-gpu-play")["samples"], "adaptive")
+assert not any(x["proposal"] for x in game), [x["headline"] for x in game]
+cands = [i for i, x in enumerate(game) if x["shadow_candidate"]]
+assert cands and cands[0] == he.BINDING_SAMPLES - 1, cands
+assert game[cands[0]]["shadow_candidate"] == {"variable": "gpu.power_limit_w", "from": 360.0, "to": 330,
+                                              "source": "adaptive", "shadow_only": True}
+assert game[cands[0]]["live"].startswith("hold: gaming priority") and game[cands[0]]["priority_layer"] == "interactive"
+assert "Yielding to the game" in game[cands[0]]["headline"] and "game running" in game[cands[0]]["abstentions"][0]
+assert "live policy: hold: gaming priority" in he.render_decision(game[cands[0]])
+# a qualified game profile (none exists yet) is the only way past the yield
+qualified = snap_of(load("gpu-bound-play"))
+qualified["game_profile_qualified"] = True
+assert he.decide(qualified, "adaptive", {"binding_streak": 10}, now)["proposal"]["to"] == 330
+# an automatic reduction made OUTSIDE play is handed back the moment a game starts, without waiting for settling
+inference_then_game = as_non_game(load("trace-gpu-play"))["samples"][:4] + load("trace-gpu-play")["samples"][4:10]
+mixed = he.replay(inference_then_game, "adaptive")
+assert [x["action"] for x in mixed[:5]] == ["none", "none", "step-down", "none", "yield"], [x["action"] for x in mixed]
+assert mixed[4]["proposal"] == {"variable": "gpu.power_limit_w", "from": 330.0, "to": 360, "source": "yield",
+                                "shadow_only": True}
+assert mixed[4]["t"] - mixed[2]["t"] < he.SETTLE_S  # inside the settling window: yield does not wait
+assert mixed[4]["live"].startswith("would hand back first") and mixed[4]["limiting_constraint"] == "gaming priority"
+assert not any(is_reduction(x) for x in mixed[4:]), [x["headline"] for x in mixed]  # and no step-down during play
+# the step-down itself is labelled withheld
+assert mixed[2]["live"].startswith("withheld: Adaptive is shadow-only")
+# an automatic reduction made DURING play (only possible with a qualified profile) is not "handed back" by the rule
+h = {"auto_from": 360.0, "auto_cap": 330, "auto_set_while": "gaming", "last_change_at": now - 10}
+s330 = snap_of(load("gpu-bound-play"))
+s330["gpu"]["limit_requested_w"]["value"] = s330["gpu"]["limit_enforced_w"]["value"] = 330.0
+assert he.decide(s330, "adaptive", h, now)["action"] != "yield"
+
+# a simulated (never applied) change in live watch is forgotten as soon as the card does not show it, so a later
+# external or knob limit at the same wattage is never taken for the governor's own and never "handed back"
+h: dict = {}
+he.update_history(h, {"proposal": {"from": 360.0, "to": 330, "source": "adaptive"}, "binding_now": True,
+                      "arbiter": "idle", "requested_w": 360.0}, now - 50)
+assert h["auto_cap"] == 330
+he.update_history(h, {"proposal": None, "binding_now": False, "requested_w": 360.0}, now - 40)  # watch: not applied
+assert "auto_cap" not in h, h
+s_ext = snap_of(load("gpu-bound-play"))
+s_ext["gpu"]["limit_requested_w"]["value"] = s_ext["gpu"]["limit_enforced_w"]["value"] = 330.0
+s_ext["control_owner"]["gpu_power_limit"] = "unknown external setter (limit differs from default and from the knob record)"
+stale = {"auto_cap": 330, "auto_from": 360.0, "auto_set_while": "idle"}
+d = he.decide(s_ext, "adaptive", dict(stale), now)  # even a stale history entry cannot claim a matching external limit
+assert d["action"] != "yield", d
+s_knob = copy.deepcopy(s_ext)
+s_knob["control_owner"]["gpu_power_limit"] = "owner knob (quiet)"
+assert he.decide(s_knob, "adaptive", dict(stale), now)["action"] != "yield"
+
+# --- never fight another writer: a limit set by something other than the knob, the default or the governor
+ext = snap_of(as_non_game(load("gpu-bound-play")))
+ext["gpu"]["limit_requested_w"]["value"] = ext["gpu"]["limit_enforced_w"]["value"] = 300.0
+ext["control_owner"]["gpu_power_limit"] = "unknown external setter (limit differs from default and from the knob record)"
+d = he.decide(ext, "adaptive", {"binding_streak": 10}, now)
+assert d["proposal"] is None and "never fights" in d["abstentions"][0], d
+assert d["limiting_constraint"] == "another limit owner"
+# ...even with a history entry at the same wattage: only replay's simulation marks a limit as the governor's own
+d = he.decide(ext, "adaptive", {"binding_streak": 10, "auto_cap": 300.0, "auto_from": 360.0}, now)
+assert "never fights" in d["abstentions"][0], d
+own = copy.deepcopy(ext)
+own["control_owner"]["gpu_power_limit"] = "governor (simulated change in replay)"
+d = he.decide(own, "adaptive", {"binding_streak": 10, "auto_cap": 300.0, "auto_from": 360.0}, now)
+assert "never fights" not in " ".join(d["abstentions"]), d
+# owner profiles are owner choices, not automation: the rule does not apply to them
+assert he.decide(ext, "quiet", None, now)["limiting_constraint"] != "another limit owner"
+
+# --- arbiter transitions: no adaptive inference while workload ownership changes hands
+for status in ("draining", "restoring", "error"):
+    d = he.decide(snap_of(as_non_game(load("gpu-bound-play"), status)), "adaptive", {"binding_streak": 10}, now)
+    assert d["proposal"] is None and d["limiting_constraint"] == "workload transition", (status, d)
+
+# --- an override only holds while the knob's own change is in effect (not across a reboot or another setter)
+held = snap_of(as_non_game(load("gpu-bound-play")))
+held["knob"] = {"mode": "quiet", "override_until": None, "in_effect": True}
+assert he.decide(held, "adaptive", {"binding_streak": 10}, now)["priority_layer"] == "owner-override"
+held["knob"]["in_effect"] = False
+assert he.decide(held, "adaptive", {"binding_streak": 10}, now)["priority_layer"] != "owner-override"
 
 # --- binding guard: a lower cap must actually bind (draw >= step + margin); sw_power_cap alone is not enough
 d = decide(load("gpu-busy-below-cap"), history={"binding_streak": 10})
@@ -508,11 +598,12 @@ with patch.dict("os.environ", {"http_proxy": "http://proxy.invalid:3128"}):
 
 # --- static guard, by AST: every filesystem write and every non-read-only command has an allowlisted home
 # (only the knob's attended actuation adapter has any). A mutant that adds one anywhere else fails here.
-ALLOWED_WRITERS: set[str] = {"_write_atomic", "knob_lock"}  # knob.json/journal.jsonl writes, and the knob flock
+# knob.json/journal.jsonl writes and the knob flock; the shadow log's append/rotate; recovery's own-leftover cleanup
+ALLOWED_WRITERS: set[str] = {"_write_atomic", "knob_lock", "_append_shadow_log", "_recover_files"}
 ALLOWED_ACTUATORS: set[str] = {"knob_set", "_apply_locked"}  # the explicit `knob set ... --apply` path only
 WRITE_CALLS = {"write_text", "write_bytes", "write", "mkdir", "unlink", "rename", "touch", "mkstemp", "chmod", "flock",
                "symlink_to", "rmdir"}
-READ_ONLY_SYSTEMCTL = {"is-active"}
+READ_ONLY_SYSTEMCTL = {"is-active", "show"}
 
 
 def violations(text: str, writers: set[str], actuators: set[str]) -> list[str]:
@@ -677,5 +768,155 @@ for mutant in ('def cc_get(p):\n    urllib.request.Request(u, method="POST")\n',
                'class R(urllib.request.Request):\n    method = "X"\n',
                'class R(urllib.request.Request):\n    def get_method(self):\n        return "X"\n'):
     assert http_violations(mutant), mutant
+
+# --- GPU operating state: extra fields parsed when present, unavailable (never guessed) when the driver lacks them
+EXTRA = ", 405, 27.10, 1950, 16303, Active, Not Active, 319195, 0, 0"
+ext_raw = copy.deepcopy(load("idle"))
+ext_raw["nvidia"] += EXTRA
+g = snap_of(ext_raw)["gpu"]
+assert he.val(g["clock_memory_mhz"]) == 405 and he.val(g["memory_total_mib"]) == 16303
+assert he.val(g["board_power_avg_w"]) == 27.1
+assert g["operating_state"]["pstate"] == "P8" and g["operating_state"]["summary"] == "idle"
+assert g["operating_state"]["limiters"] == ["reliability"]  # named by the driver, not guessed from bit 0x400
+assert g["event_counters_us"] == {"sw_power_cap": 319195.0, "sw_thermal_slowdown": 0.0, "hw_thermal_slowdown": 0.0}
+g = snap_of(load("idle"))["gpu"]  # base fields only (older driver fallback)
+assert g["clock_memory_mhz"]["status"] == "unavailable" and g["event_counters_us"]["sw_power_cap"] is None
+assert g["operating_state"]["limiters"] == [] and "GPU state  P8 (idle)" in he.render_snapshot(snap_of(load("idle")))
+play = snap_of(load("gpu-bound-play"))["gpu"]["operating_state"]
+assert play["summary"] == "full 3D performance" and play["limiters"] == ["sw_power_cap"], play
+
+
+# the live reader falls back to the base query when the driver rejects an extra field
+class FakeRun:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, args, timeout, check=True):
+        self.calls.append(args)
+        if any("clocks.mem" in a for a in args):
+            raise RuntimeError("nvidia-smi exited 2: Field is not a valid field to query")
+        return "base"
+
+
+fake_run = FakeRun()
+with patch.object(he, "_run", fake_run), patch.object(he.LiveSource, "extra_fields_ok", True):
+    assert he.LiveSource().nvidia() == "base" and len(fake_run.calls) == 2
+    assert he.LiveSource().nvidia() == "base" and len(fake_run.calls) == 3  # remembered: one query per sample after
+
+# --- acoustic proxies: RPM as a share of commissioned top speed; never a control input
+ac = snap_of(load("idle"))["acoustic"]
+by = {f["channel"]: f for f in ac["fans"]}
+assert ac["spinning"] == sum(1 for f in ac["fans"] if f["rpm"] > 0) and "proxies only" in ac["note"]
+assert by["nct6798/fan1"]["share_of_commissioned_high"] is not None
+assert by["nct6798/fan5"]["share_of_commissioned_high"] is None  # excluded channel: no commissioned top speed
+assert not any(c.startswith("gpu/") for c in by)  # the GPU reports duty, not RPM
+assert "Acoustic" in he.render_snapshot(snap_of(load("idle")))
+cc_ac = snap_of(load("coolercontrol-readonly"))["acoustic"]
+assert any(f["channel"].startswith("cc:") for f in cc_ac["fans"])  # CoolerControl readings with a read-only token
+dup = he.acoustic_proxies([{"channel": "nct6798/fan1", "rpm": he.sig(1000, "RPM", "hwmon"), "commissioned_high_rpm": 2000}],
+                          {"fans": [{"device": "nct6798", "channel": "fan1", "rpm": he.sig(1001, "RPM", "cc")},
+                                    {"device": "AIO", "channel": "pump", "rpm": he.sig(2500, "RPM", "cc")}]}, {})
+assert [f["channel"] for f in dup["fans"]] == ["nct6798/fan1", "cc:AIO/pump"] and dup["spinning"] == 2, dup
+# fan behaviour between samples: start/stop and surges
+before = {"fans": [{"channel": "a", "rpm": 0}, {"channel": "b", "rpm": 1000}, {"channel": "c", "rpm": 1000}]}
+after = {"fans": [{"channel": "a", "rpm": 800}, {"channel": "b", "rpm": 1500}, {"channel": "c", "rpm": 1100}]}
+ev = he.fan_behaviour(before, after)["events"]
+assert [(e["channel"], e["event"]) for e in ev] == [("a", "started"), ("b", "surge")], ev
+assert he.fan_behaviour(None, after) == {"events": []}
+# the decision never reads the acoustic proxies: changing them cannot change a decision
+for name in ("idle", "gpu-bound-play", "cpu-heavy-build"):
+    s1 = snap_of(load(name))
+    s2 = copy.deepcopy(s1)
+    s2["acoustic"] = {"fans": [{"channel": "x", "rpm": 99999}], "spinning": 9}
+    n0 = he.FixtureSource(load(name)).now()
+    assert he.decide(s1, "adaptive", {"binding_streak": 10}, n0) == he.decide(s2, "adaptive", {"binding_streak": 10}, n0)
+
+# --- power-capped share from the driver's cumulative counter
+prev = {"monotonic_s": 100.0, "gpu": {"event_counters_us": {"sw_power_cap": 1_000_000}}}
+cur = {"monotonic_s": 110.0, "gpu": {"event_counters_us": {"sw_power_cap": 6_000_000}}}
+assert he.power_capped_share(prev, cur) == 0.5
+assert he.power_capped_share(None, cur) is None
+assert he.power_capped_share(prev, {"monotonic_s": 110.0, "gpu": {"event_counters_us": {"sw_power_cap": 5}}}) is None  # reset
+assert he.power_capped_share(prev, {"monotonic_s": 110.0, "gpu": {}}) is None
+
+# --- shadow log: compact local records, append-only, one rotation generation, and a report
+game_trace = load("trace-gpu-play")["samples"][:6]
+with tempfile.TemporaryDirectory() as tmp:
+    log = pathlib.Path(tmp) / "env" / "shadow.jsonl"
+    history: dict = {}
+    previous = None
+    for raw in game_trace:
+        s = snap_of(raw)
+        n0 = he.FixtureSource(raw).now()
+        d = he.decide(s, "adaptive", history, n0)
+        he.update_history(history, d, n0)
+        rec = he.shadow_record(s, d, he.fan_behaviour((previous or {}).get("acoustic"), s["acoustic"]),
+                               he.power_capped_share(previous, s))
+        previous = s
+        assert rec["writes"] == "none (shadow)" and rec["decision"]["live"]
+        assert "uuid" not in json.dumps(rec).lower()  # no hardware identity in samples
+        he._append_shadow_log(rec, log)
+    lines = log.read_text().splitlines()
+    assert len(lines) == len(game_trace)
+    report = he.shadow_report(lines + ["not json", json.dumps({"schema": "other"})])
+    assert report["samples"] == len(game_trace) and report["counts"]["workload"] == {"gpu-bound": len(game_trace)}
+    assert report["gaming_candidates"] == len(game_trace) - (he.BINDING_SAMPLES - 1), report
+    assert report["counts"]["action"] == {"none": len(game_trace)} and report["counts"]["proposal_to_w"] == {}
+    assert report["gpu_temp_c_max"] is not None and "cannot establish real savings" in report["note"]
+    # rotation: past the size bound the log keeps exactly one previous generation
+    he._append_shadow_log({"schema": "x"}, log, max_bytes=10)
+    assert (log.parent / "shadow.jsonl.1").read_text().splitlines() == lines
+    assert log.read_text() == '{"schema": "x"}\n'
+    he._append_shadow_log({"schema": "y"}, log, max_bytes=10)
+    assert (log.parent / "shadow.jsonl.1").read_text() == '{"schema": "x"}\n'
+    assert sorted(x.name for x in log.parent.iterdir()) == ["shadow.jsonl", "shadow.jsonl.1", "shadow.jsonl.lock"]
+    # main(): watch --log writes the log; shadow-report reads both generations
+    niced = []
+    fake_time = type("T", (), {"time": staticmethod(lambda: 1.8e9), "sleep": staticmethod(lambda s: None),
+                               "monotonic": staticmethod(time.monotonic)})()
+    with patch.object(he, "time", fake_time), patch.object(he.os, "nice", niced.append):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            assert he.main(["watch", "--shadow", "--fixture", str(FIXTURES / "gpu-bound-play.json"), "--count", "2",
+                            "--log", str(pathlib.Path(tmp) / "w.jsonl")]) == 0
+            assert he.main(["shadow-report", "--log", str(pathlib.Path(tmp) / "w.jsonl"), "--json"]) == 0
+    assert len((pathlib.Path(tmp) / "w.jsonl").read_text().splitlines()) == 2
+    assert '"samples": 2' in buf.getvalue() and niced == [10]  # the watcher lowers its own priority
+
+# --- qualification readiness: pure, read-only, and never claims unattended calibration
+good_probe = {"unit": {"LoadState": "loaded", "Type": "oneshot", "RemainAfterExit": "no"}, "polkit_rule": True,
+              "session": {"locked": True, "idle_s": 4000.0}, "benchmark_tool": True,
+              "verified_modes": ["quiet", "restore", "stock"]}
+r = he.qualification_readiness(snap_of(load("idle")), good_probe)
+assert r["attended_knob"]["ready"] and r["attended_calibration"]["ready"], r
+assert not r["unattended_calibration"]["ready"]
+assert r["unattended_calibration"]["blocking"] == ["unattended calibration commissioned"], r  # never assumed
+assert "Attended knob commissioning: READY" in he.render_readiness(r)
+# each blocker is reported by name
+r = he.qualification_readiness(snap_of(load("gpu-bound-play")), dict(good_probe, verified_modes=[]))
+assert {"not in a game", "arbiter idle", "GPU idle", "knob commissioned"} <= set(r["attended_calibration"]["blocking"]), r
+assert "not in a game" in r["attended_knob"]["blocking"]
+bad_unit = dict(good_probe, unit={"LoadState": "loaded", "Type": "oneshot", "RemainAfterExit": "yes"}, polkit_rule=False)
+r = he.qualification_readiness(snap_of(load("idle")), bad_unit)
+assert {"actuation unit", "polkit start-only rule"} <= set(r["attended_knob"]["blocking"]), r
+pending = snap_of(load("idle"))
+pending["knob"] = {"pending": {"target_w": 300}, "in_effect": False}
+assert "no interrupted knob action" in he.qualification_readiness(pending, good_probe)["attended_knob"]["blocking"]
+blind = snap_of(load("idle"))
+blind["gpu"]["utilisation_pct"] = he.unavailable("x", "N/A", "%")
+blind["gpu"]["board_power_w"] = he.unavailable("x", "N/A", "W")
+assert "GPU idle" in he.qualification_readiness(blind, good_probe)["attended_calibration"]["blocking"]
+r = he.qualification_readiness(snap_of(load("missing-everything")), {})
+assert not r["attended_knob"]["ready"] and "designated GPU" in r["attended_knob"]["blocking"]
+away = he.qualification_readiness(snap_of(load("idle")), dict(good_probe, session={"locked": True, "idle_s": 60.0}))
+assert "owner away" in away["unattended_calibration"]["blocking"]
+# verified_modes reads only verified journal outcomes
+with tempfile.TemporaryDirectory() as tmp:
+    j = pathlib.Path(tmp) / "journal.jsonl"
+    j.write_text("\n".join(json.dumps(e) for e in [{"mode": "quiet", "outcome": "pending"},
+                                                    {"mode": "quiet", "outcome": "verified"},
+                                                    {"mode": "restore", "outcome": "readback mismatch"}]) + "\nnot json\n")
+    assert he.verified_modes(j) == ["quiet"]
+    assert he.verified_modes(pathlib.Path(tmp) / "missing") == []
 
 print("helix-environment: all offline tests passed")
