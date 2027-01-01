@@ -92,7 +92,7 @@ in
       # loginctl and systemctl is-active (read-only D-Bus queries), nvidia-smi queries.
       path = [
         pkgs.systemd
-        config.hardware.nvidia.package
+        config.hardware.nvidia.package.bin
       ];
       environment = {
         HOME = "/var/lib/${stateDirectory}";

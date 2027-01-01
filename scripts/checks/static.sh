@@ -185,6 +185,12 @@ helix_timing "subphase=fixture-fan seconds=$((SECONDS - fixture_started))"
 fixture_started=$SECONDS
 python3 tests/test-benchmark-profile.py
 python3 tests/test-game-benchmarks.py
+# The NVIDIA driver's tools live in its `bin` output; `${...nvidia.package}/bin/nvidia-smi` does not exist
+# (the knob's first attended actuation failed on it, 1 Jan 2027).
+if grep -rn --include='*.nix' 'nvidia\.package}/bin' . ; then
+  echo "static: use config.hardware.nvidia.package.bin for nvidia-smi and the other driver tools" >&2
+  exit 1
+fi
 # helix-environment (hamLife #831): read-only snapshot and shadow engine, offline fixtures only.
 python3 tests/test-helix-environment.py
 python3 tests/test-helix-environment-knob.py

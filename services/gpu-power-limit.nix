@@ -18,7 +18,7 @@
 let
   helix = import ../config/helix.nix;
   cfg = config.helix.gpuPowerLimit;
-  nvidiaSmi = "${config.hardware.nvidia.package}/bin/nvidia-smi";
+  nvidiaSmi = "${config.hardware.nvidia.package.bin}/bin/nvidia-smi";
 
   setLimit = pkgs.writeShellApplication {
     name = "helix-gpu-power-limit-set";
