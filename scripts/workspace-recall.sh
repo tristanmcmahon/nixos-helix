@@ -160,7 +160,18 @@ find_entry() {
 }
 # Preview explicitly opts in. Packaged login only selects the combined
 # slot if the operator has commissioned it and the launcher still exists.
-if [[ $login == true && -f ${XDG_CONFIG_HOME:-$HOME/.config}/helix/desktop-prime-hamyak ]]; then
+hamyak_marker() {
+  local dir
+  local -a config_dirs
+  [[ -f ${XDG_CONFIG_HOME:-$HOME/.config}/helix/desktop-prime-hamyak ]] && return 0
+  [[ -f /etc/xdg/helix/desktop-prime-hamyak ]] && return 0
+  IFS=: read -r -a config_dirs <<< "${XDG_CONFIG_DIRS:-/etc/xdg}"
+  for dir in "${config_dirs[@]}"; do
+    [[ -n $dir && -f $dir/helix/desktop-prime-hamyak ]] && return 0
+  done
+  return 1
+}
+if [[ $login == true ]] && hamyak_marker; then
   if find_entry "${entries[hamyak]}" >/dev/null; then
     hamyak=true
   else

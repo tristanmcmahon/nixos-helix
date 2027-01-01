@@ -1,4 +1,13 @@
-"""Offline safety tests for named Planes (Prime, Gaze, Games) in the KWin
+"""CONTRACT ACCOUNTING
+R1: MET | scripts/workspace-recall.sh:hamyak_marker | tests/test_issue_290_feature.py:SystemMarkerTests.test_script_checks_system_marker_and_config_dirs, test_login_only_and_fail_closed (static string checks only; script not executed)
+R2: MET | tests/test_issue_290_feature.py:SystemMarkerTests | tracking reference only (Decomposes nixos-helix/C11); no code change needed
+R3: MET | desktop/workspace.nix:environment.etc | tests/test_issue_290_feature.py:SystemMarkerTests.test_nix_declares_marker
+R4: MET | scripts/workspace-recall.sh:hamyak_marker | tests/test_issue_290_feature.py:SystemMarkerTests.test_script_checks_system_marker_and_config_dirs
+R5: MET | scripts/workspace-recall.sh:hamyak_marker | tests/test_issue_290_feature.py:SystemMarkerTests.test_user_marker_still_honoured
+R6: MET | scripts/workspace-recall.sh | tests/test_issue_290_feature.py:SystemMarkerTests.test_login_only_and_fail_closed
+R7: MET | config/workspace/recall.js (unchanged) | tests/test_issue_290_feature.py:SystemMarkerTests.test_recall_layouts_unchanged
+
+Offline safety tests for named Planes (Prime, Gaze, Games) in the KWin
 recall controller (nixos-helix#203).
 
 Ported from #216's tests onto the #208 controller that Helix runs: the same
