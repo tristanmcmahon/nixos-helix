@@ -22,6 +22,7 @@ from theme import DEFAULT, read_palette, palette_path, stylesheet, HEADER_HEIGHT
 import favorites
 from layout_template import render_layout, layout_report_script
 from signal_avatar import fetch_avatar
+from signal_daemon import SignalDaemon
 from send_intent import SendIntent
 from signal_history import history_off, open_history, status_suffix
 import shiboken6
@@ -247,6 +248,9 @@ class SignalPane(QWidget):
         self.visible_limit=200
         self.executor=concurrent.futures.ThreadPoolExecutor(max_workers=1)
         self.engine=adapter()
+        # One signal-cli process per connected session, not one per command
+        # (hamLife#16). Only the serial executor uses it.
+        self.backend=SignalDaemon(self.engine)
         self.settings=DESKTOP/"contact.json"
         try:
             saved=json.loads(self.settings.read_text())
@@ -377,7 +381,7 @@ class SignalPane(QWidget):
     def request_avatar(self):
         if self.closing or not self.peer or self.avatar_job is not None or self.avatar_peer==self.peer:return
         self.avatar_peer=self.peer
-        self.avatar_job=(self.peer,self.executor.submit(fetch_avatar,self.engine,self.peer))
+        self.avatar_job=(self.peer,self.executor.submit(fetch_avatar,self.engine,self.peer,self.backend))
 
     def paint_avatar(self):
         if self.avatar_image is None:
@@ -406,6 +410,7 @@ class SignalPane(QWidget):
         if peer!=self.peer:
             self.request_avatar()
             return
+        self.release_backend()
         if not data:return
         buffer=QBuffer();buffer.setData(QByteArray(data))
         if not buffer.open(QIODevice.OpenModeFlag.ReadOnly):return
@@ -435,8 +440,14 @@ class SignalPane(QWidget):
     def submit(self, op, **extra):
         if self.pending:return
         request={"op":"check-contact" if op=="startup-check" else op,"peer":self.peer,**extra}
-        self.pending=(op,self.executor.submit(self.engine.handle,request,account_context=True,expected_account=self.account if op in ("send","receive") else None),extra)
+        self.pending=(op,self.executor.submit(self.engine.handle,request,account_context=True,expected_account=self.account if op in ("send","receive") else None,backend=self.backend),extra)
         self.controls()
+
+    def release_backend(self):
+        # While not connected, stop signal-cli and release the profile lock.
+        # Queued behind any in-flight operation; a no-op if already stopped.
+        if not self.connected and not self.closing and not self.avatar_job:
+            self.executor.submit(self.backend.stop)
 
     def choose(self):
         if self.composer.toPlainText().strip():
@@ -456,6 +467,7 @@ class SignalPane(QWidget):
             self.connected=False
             self.intent.cancel()
             self.set_status("Paused")
+            self.release_backend()
         elif self.peer and self.pending is None:
             self.auto_connect()
         self.controls()
@@ -555,6 +567,7 @@ class SignalPane(QWidget):
                     self.set_status("Connected")
                     if self.intent.value is None:self.request_avatar()
             self.next_poll=time.monotonic()+1.2
+            self.release_backend()
             self.controls()
         elif self.intent.value is not None:
             self.dispatch_send()
@@ -793,6 +806,7 @@ class Workspace(QMainWindow):
             QTimer.singleShot(250,self.close)
             return
         self.signal.timer.stop();self.timer.stop();self.signal.executor.shutdown(wait=True)
+        self.signal.backend.stop()
         if self.signal.history:self.signal.history.close()
         super().closeEvent(event)
 

@@ -44,6 +44,8 @@ class Snapshot:
     export: dict | None = None
     reason: str | None = None
     read_at: float = field(default_factory=time.time)
+    session: dict | None = None     # ``hamlife session --json`` (hamlife-session/1) when the pilot publishes it, else None
+    session_why: str | None = None  # why there is no session document ("missing", or what failed)
 
     @property
     def ok(self):
@@ -62,6 +64,47 @@ def probe_argv(pilot, python=None):
 
 def feed_argv(pilot, python=None, merged_prs=False):
     return [python or sys.executable, "-I", "-B", "-c", LAUNCH, str(pilot), "inbox", "--json"] + (["--merged-prs"] if merged_prs else [])
+
+
+SESSION_SCHEMA = "hamlife-session/1"
+SESSION_EVERY = 120                 # the session reads GitHub once (the exception policy's signature); at most every 2 minutes
+MAX_SESSION = 1024 * 1024
+
+
+def session_argv(pilot, python=None):
+    return [python or sys.executable, "-I", "-B", "-c", LAUNCH, str(pilot), "session", "--json"]
+
+
+def read_session(pilot=None, run=subprocess.run):
+    """hamLife's session document, or None. ``read_session_why`` gives the reason for None. Read-only, same isolation and fixed argv as the feed."""
+    return read_session_why(pilot, run)[0]
+
+
+def read_session_why(pilot=None, run=subprocess.run):
+    """(document, None) or (None, why): ``why`` is "missing" for an older pilot without ``hamlife session`` (hamBay then derives the sections
+    from the inbox), else what failed (a timeout, the exit status, oversized or malformed output), so the panel says what happened."""
+    pilot = Path(pilot) if pilot is not None else pilot_dir()
+    if not (pilot / "hamlife" / "session.py").is_file():
+        return None, "missing"
+    try:
+        proc = run(session_argv(pilot), cwd=str(pilot), capture_output=True, timeout=TIMEOUT, check=False, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return None, "no answer within %d s" % TIMEOUT
+    except OSError as exc:
+        return None, "could not start: %s" % exc.strerror
+    out = proc.stdout or b""
+    if proc.returncode != 0:
+        err = (proc.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:]
+        return None, "exit status %s%s" % (proc.returncode, (": " + err[0][:100]) if err else "")
+    if len(out) > MAX_SESSION:
+        return None, "output too large"
+    try:
+        doc = json.loads(out.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None, "output is not JSON"
+    if isinstance(doc, dict) and doc.get("schema") == SESSION_SCHEMA and isinstance(doc.get("sections"), dict):
+        return doc, None
+    return None, "unrecognised session schema"
 
 
 def _predates_feed(proc):
@@ -131,12 +174,21 @@ def carry_direct(new, old):
         return new
 
 
+def _arrival_ids(export):
+    """The ids in the owner lanes (what hamBay shows as arrivals), to notice when the bay changed."""
+    lanes = ((export or {}).get("inbox") or {}).get("lanes") or {}
+    return frozenset(it.get("id") for lane in ("owner_decision", "ready_for_acceptance")
+                     for it in (lanes.get(lane) or ()) if isinstance(it, dict))
+
+
 class Reader:
     """The window's reader: the feed every refresh, with merged pull requests at most every ``MERGED_PRS_EVERY`` seconds."""
 
     def __init__(self, pilot=None, run=subprocess.run, clock=time.time):
         self.pilot, self.run, self.clock = pilot, run, clock
         self.prs_at, self.last = None, None
+        self.session_at, self.session, self.session_why = None, None, None
+        self.arrivals = None
 
     def __call__(self):
         due = self.prs_at is None or self.clock() - self.prs_at >= MERGED_PRS_EVERY
@@ -150,6 +202,14 @@ class Reader:
             if not due and self.last is not None:
                 snap.export = carry_direct(snap.export, self.last)
             self.last = snap.export
+        if snap.ok:
+            arrivals = _arrival_ids(snap.export)
+            if arrivals != self.arrivals:
+                self.arrivals, self.session_at = arrivals, None   # the bay changed (e.g. a signature): re-read the session now (review B1)
+            if self.session_at is None or self.clock() - self.session_at >= SESSION_EVERY:
+                self.session_at = self.clock()
+                self.session, self.session_why = read_session_why(self.pilot, run=self.run)
+            snap.session, snap.session_why = self.session, self.session_why
         return snap
 
 

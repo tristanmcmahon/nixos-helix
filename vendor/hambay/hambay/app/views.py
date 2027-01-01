@@ -34,6 +34,22 @@ class Canvas(QWidget):
         self.update()
 
 
+def ci_matches_head(card):
+    """True/False when the CI head and the head acceptance merges agree/differ (prefix, case-insensitive); None when either is missing (pure; never raises)."""
+    try:
+        q = card.get("qualification") if isinstance(card, dict) else None
+        ci = q.get("ci") if isinstance(q, dict) else None
+        a = ci.get("head") if isinstance(ci, dict) else None
+        ident = card.get("identity") if isinstance(card, dict) else None
+        b = ident.get("head") if isinstance(ident, dict) else None
+        if not isinstance(a, str) or not isinstance(b, str) or not a or not b:
+            return None
+        a, b = a.lower(), b.lower()
+        return a.startswith(b) or b.startswith(a)
+    except Exception:
+        return None
+
+
 def evidence_lines(card):
     """[(label, value, tone)] for the qualification plaques, in owner language."""
     q = card.get("qualification") or {}
@@ -46,7 +62,9 @@ def evidence_lines(card):
     else:
         out.append(("Independent review", "No review recorded", "warn"))
     ci = q.get("ci")
-    if ci:
+    if ci and ci_matches_head(card) is False:
+        out.append(("Continuous integration", "Passed at %s, not the head you would merge (%s)" % (ci["head"][:7], card["identity"]["head"][:7]), "warn"))
+    elif ci:
         out.append(("Continuous integration", "All checks passed at %s" % ci["head"][:7], "good"))
     else:
         out.append(("Continuous integration", "No CI result recorded", "warn"))
@@ -58,6 +76,28 @@ def evidence_lines(card):
     return out
 
 
+EFFECT_RECORDS = "On acceptance: records your decision only, nothing is merged"
+
+
+def _ascii(text):
+    return text.encode("ascii", "replace").decode("ascii")
+
+
+def acceptance_effect(card):
+    """One plain ASCII line saying what accepting this card changes (pure; never raises on odd input)."""
+    try:
+        ident = card.get("identity") if isinstance(card, dict) else None
+        if isinstance(ident, dict):
+            head, pr = ident.get("head"), ident.get("pr")
+            if isinstance(head, str) and isinstance(pr, int) and not isinstance(pr, bool):
+                ham = card.get("ham")
+                ham = ham if isinstance(ham, str) and ham else "?"
+                return _ascii("On acceptance: merges %s of %s#%d" % (head[:7], ham, pr))
+    except Exception:
+        pass
+    return EFFECT_RECORDS
+
+
 def evidence_badge(card):
     """(text, tone) for the arrival card badge, naming whichever proof is missing (pure; never raises on odd input)."""
     q = card.get("qualification") if isinstance(card, dict) else None
@@ -67,6 +107,8 @@ def evidence_badge(card):
     verdict = verdict if isinstance(verdict, str) and verdict else None
     ci = bool(q.get("ci"))
     if verdict == "fit" and ci:
+        if ci_matches_head(card) is False:
+            return ("Reviewed CI is for another head", "warn")
         return ("Reviewed CI passed", "good")
     if verdict is None:
         return ("No review recorded CI passed" if ci else "No review or CI recorded", "warn")
@@ -456,6 +498,14 @@ def state_copy(mode):
     return StatePlate.COPY.get(mode, StatePlate.COPY["unreadable"])
 
 
+CAUTION_TAIL = " The Observatory also lists items hamBay does not see: refresh before treating everything as decided."
+
+
+def attention_body(attention, caution):
+    """The empty plate's body when the session needs the owner; the Observatory disagreement is never dropped (review M1). Pure."""
+    return (attention or {}).get("body", "") + (CAUTION_TAIL if caution else "")
+
+
 class StatePlate(Canvas):
     """Full-bleed state: unreadable, unavailable, stale or empty. Never ambiguous."""
 
@@ -473,10 +523,12 @@ class StatePlate(Canvas):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.mode, self.detail, self.extra, self.caution = "empty", None, None, False
+        self.mode, self.detail, self.extra, self.caution, self.attention = "empty", None, None, False, None
 
-    def set_state(self, mode, detail=None, extra=None, caution=False):
+    def set_state(self, mode, detail=None, extra=None, caution=False, attention=None):
+        """``attention`` (``session.attention``) turns an empty bay into a warning that names what the session still asks of you."""
         self.mode, self.detail, self.extra, self.caution = mode, detail, extra, caution
+        self.attention = attention if mode == "empty" else None
         self.update()
 
     def paintEvent(self, _):
@@ -491,14 +543,19 @@ class StatePlate(Canvas):
         if self.mode == "empty" and self.caution:
             tone, head, body = ("warn", "Nothing new in hamLife's inbox", "hamLife's inbox has nothing awaiting you, but the Observatory "
                                 "lists items that hamBay does not see. Refresh before treating everything as decided.")
-        rad = min(r.height() * 0.16, self.u(90))
+        if self.mode == "empty" and self.attention:
+            tone, head = "warn", self.attention["head"]
+            body = attention_body(self.attention, self.caution)
+        rad = min(r.height() * (0.11 if self.attention else 0.16), self.u(90))
         cx = r.width() * 0.5
-        cy = r.height() * 0.32
+        cy = r.height() * (0.2 if self.attention else 0.32)
         art.insignia(p, QPointF(cx, cy), rad) if self.mode == "empty" else self.paint_fault(p, QPointF(cx, cy), rad)
         w = min(r.width() - self.u(80), self.u(760))
         x = cx - w / 2
         y = cy + rad * 1.5
         kicker = {"bad": "Inbox unavailable", "good": "All decided", "warn": "Check before relying on this"}.get(tone, "")
+        if self.mode == "empty" and self.attention:
+            kicker = "Needs you"
         if self.mode == "stale" and tone == "warn":
             kicker = "Out of date"
         paint.line(p, x, y, kicker, self.f("kicker"), QColor(TONE[tone]), w)
@@ -506,6 +563,7 @@ class StatePlate(Canvas):
         y += paint.text(p, x, y, w, head, self.f("title"), c("ivory"), max_lines=2)
         y += self.u(12)
         y += paint.text(p, x, y, w, body, self.f("body"), c("ivory2"), leading=1.3)
+        y += self.paint_rows(p, x, y, w, r.height())
         if self.detail:
             y += self.u(16)
             y += paint.text(p, x, y, w, "Reason: %s" % self.detail, self.f("mono"), c("dim"), max_lines=3, leading=1.3)
@@ -513,6 +571,40 @@ class StatePlate(Canvas):
             y += self.u(16)
             paint.text(p, x, y, w, self.extra, self.f("small"), c("dim"), leading=1.3)
         p.end()
+
+    def fit_rows(self, top, width, height):
+        """The attention rows that fit between ``top`` and the bottom (leaving room for the extra line); a cut ends with "and N more"
+        so it is visible, never painted off the widget (review M2)."""
+        rows = list((self.attention or {}).get("rows") or ())
+        if not rows:
+            return []
+        font, gap = self.f("small"), self.u(8)
+        limit = height - self.u(16) - (self.u(16) + paint.measure(self.extra, font, width, leading=1.3) if self.extra else 0)
+        n = len(rows) - (1 if rows[-1].startswith("and ") and rows[-1].endswith(" more") else 0)
+        total = n + (int(rows[-1].split()[1]) if n < len(rows) else 0)
+        step = lambda t: gap + paint.measure("\u2022 " + t, font, width, max_lines=2, leading=1.3)   # noqa: E731
+        fitted, y = [], top
+        for i, row in enumerate(rows[:n]):
+            if y + step(row) > limit:
+                break
+            fitted.append(row)
+            y += step(row)
+        if len(fitted) < total:
+            more = "and %d more" % (total - len(fitted))
+            while fitted and y + step(more) > limit:
+                y -= step(fitted.pop())
+                more = "and %d more" % (total - len(fitted))
+            if not fitted and top + step(more) > limit:
+                return []                         # below the minimum window size: nothing rather than paint off the widget
+            fitted.append(more)
+        return fitted
+
+    def paint_rows(self, p, x, y, w, height):
+        used = 0.0
+        for row in self.fit_rows(y, w, height):
+            used += self.u(8)
+            used += paint.text(p, x, y + used, w, "\u2022 " + row, self.f("small"), c("ivory2"), max_lines=2, leading=1.3)
+        return used
 
     def paint_fault(self, p, center, rad):
         p.save()
@@ -572,6 +664,7 @@ def collection_rows(cat):
 
 
 BRIEFING_UNAVAILABLE = "Briefing unavailable: the inbox was not read"
+BRIEFING_STALE = "Briefing may be out of date: the inbox read is over an hour old. Press F5 to refresh."
 
 
 def _num(v):
@@ -588,14 +681,29 @@ _HELD_CATEGORIES = (
 )
 
 
+def _no_candidate(card):
+    """True for a card with no code candidate: a physical_qualification reason, or lane owner_decision with no int identity.pr
+    (bool excluded). Same rule as summary.has_no_candidate, which views cannot import."""
+    if not isinstance(card, dict):
+        return False
+    if card.get("reason") == "physical_qualification":
+        return True
+    ident = card.get("identity") if isinstance(card.get("identity"), dict) else {}
+    pr = ident.get("pr")
+    return card.get("lane") == "owner_decision" and (isinstance(pr, bool) or not isinstance(pr, int))
+
+
 def _held_lines(arrivals):
     """Briefing lines for held arrivals: a total, then a count per reason category (fixed order). Empty when none are held."""
-    total, held = 0, 0
+    total, held, evidence = 0, 0, 0
     counts = [0] * len(_HELD_CATEGORIES)
     for card in arrivals:
         if not isinstance(card, dict):
             continue
         total += 1
+        if _no_candidate(card):
+            evidence += 1
+            continue
         reasons = [r for r in batchdesk.holds(card) if isinstance(r, str)]
         if not reasons:
             continue
@@ -603,13 +711,22 @@ def _held_lines(arrivals):
         for i, (_, prefixes) in enumerate(_HELD_CATEGORIES):
             if any(r.startswith(p) for r in reasons for p in prefixes):
                 counts[i] += 1
-    if not held:
+    if not held and not evidence:
         return []
     lines = ["%d arrival%s awaiting you, %d held" % (total, "" if total == 1 else "s", held)]
     for (name, _), n in zip(_HELD_CATEGORIES, counts):
         if n:
             lines.append("%s: %d" % (name, n))
+    if evidence:
+        lines.append("%d need your physical evidence, not a code review" % evidence)
     return lines
+
+
+def _physical_qualification_count(arrivals):
+    """Count dict arrival rows whose reason is 'physical_qualification' (non-dict rows are skipped)."""
+    if not isinstance(arrivals, list):
+        return 0
+    return sum(1 for r in arrivals if isinstance(r, dict) and r.get("reason") == "physical_qualification")
 
 
 def briefing_lines(cat, last_visit, now=None):
@@ -617,6 +734,8 @@ def briefing_lines(cat, last_visit, now=None):
     try:
         if not isinstance(cat, dict) or cat.get("state") == "unavailable":
             return [BRIEFING_UNAVAILABLE]
+        if cat.get("state") == "stale":
+            return [BRIEFING_STALE]
 
         def rows(key):
             v = cat.get(key)
@@ -630,6 +749,9 @@ def briefing_lines(cat, last_visit, now=None):
             new = sum(1 for r in rows("arrivals") if _num(r.get("presented_at")) is not None and r["presented_at"] > last)
             out.append("%d new since your last visit" % new)
         out.extend(_held_lines(rows("arrivals")))
+        physical = _physical_qualification_count(rows("arrivals"))
+        if physical > 0:
+            out.append("%d awaiting your physical qualification" % physical)
 
         def state(r):
             use = r.get("in_use")
@@ -640,10 +762,19 @@ def briefing_lines(cat, last_visit, now=None):
         waiting = sum(1 for r in coll if state(r) == "merged_not_in_use")
         returned = len(rows("returned"))
         deferred = rows("deferred")
+        if last is not None:
+            added = sum(1 for r in coll if _num(r.get("at")) is not None and r["at"] > last)
+            if added > 0:
+                out.append("%d added to My Collection since your last visit" % added)
         if in_use:
             out.append("%d accepted capabilities in use now" % in_use)
         if waiting:
             out.append("%d merged, not yet in use" % waiting)
+        ph = catalog.phases(coll)
+        if ph["awaiting_integration"]:
+            out.append("%d accepted, awaiting merge" % len(ph["awaiting_integration"]))
+        if ph["delegated"]:
+            out.append("%d delivered under delegated authority" % len(ph["delegated"]))
         if returned:
             out.append("%d returned for work" % returned)
         if deferred:
