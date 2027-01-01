@@ -19,6 +19,9 @@ let
 in
 {
   environment.systemPackages = [ workspace ];
+  environment.etc."xdg/helix/desktop-prime-hamyak".text = ''
+    # Commissions hamYak as the combined Prime messaging slot at login.
+  '';
   environment.etc."xdg/autostart/helix-desktop-prime.desktop".text = ''
     [Desktop Entry]
     Type=Application

@@ -1,4 +1,13 @@
-"""Offline safety tests for named Planes (Prime, Gaze, Games) in the KWin
+"""CONTRACT ACCOUNTING
+R1: MET | scripts/workspace-recall.sh:hamyak_marker_present | tests/test_issue_290_feature.py:SystemMarkerTests.test_preview_still_requires_flag (static only; XDG_CONFIG_DIRS unset defaults to /etc/xdg, launcher absent fails closed; not executed)
+R2: MET | decomposition reference only; implemented by this change | tests/test_issue_290_feature.py:SystemMarkerTests
+R3: MET | desktop/workspace.nix:environment.etc | tests/test_issue_290_feature.py:SystemMarkerTests.test_nix_declares_marker
+R4: MET | scripts/workspace-recall.sh:hamyak_marker_present | tests/test_issue_290_feature.py:SystemMarkerTests.test_script_references_system_marker_and_config_dirs
+R5: MET | scripts/workspace-recall.sh:hamyak_marker_present | tests/test_issue_290_feature.py:SystemMarkerTests.test_user_marker_still_honoured
+R6: MET | scripts/workspace-recall.sh login block | tests/test_issue_290_feature.py:SystemMarkerTests.test_fail_closed_message_kept
+R7: MET | config/workspace/recall.js unchanged | tests/test_issue_290_feature.py:SystemMarkerTests.test_recall_js_layouts_retained
+
+Offline safety tests for named Planes (Prime, Gaze, Games) in the KWin
 recall controller (nixos-helix#203).
 
 Ported from #216's tests onto the #208 controller that Helix runs: the same
