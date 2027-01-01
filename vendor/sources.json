@@ -51,6 +51,7 @@
       "README.md",
       "desktop",
       "docs/desktop-feasibility.md",
+      "extension/chat.css",
       "extension/inbox.css",
       "extension/signal.css",
       "scripts/native-host.py",

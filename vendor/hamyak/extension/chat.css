@@ -1,0 +1,30 @@
+/* First visual probe: deliberately semantic selectors, no invented Google class names.
+   Inspect the actual page before removing controls or tightening internal spacing. */
+html[data-hamyak="compact"] {
+  color-scheme: dark;
+  --hy-bg: #171b20;
+  --hy-nav: #20262d;
+  --hy-border: #343d47;
+  --hy-fg: #e0e6ee;
+}
+html[data-hamyak="compact"] body { background-color: var(--hy-bg) !important; }
+html[data-hamyak="compact"] [role="navigation"],
+html[data-hamyak="compact"] nav {
+  background-color: var(--hy-nav) !important;
+  border-inline-end: 1px solid var(--hy-border);
+}
+html[data-hamyak="compact"] [role="main"],
+html[data-hamyak="compact"] main {
+  background-color: var(--hy-bg) !important;
+}
+html[data-hamyak="compact"] [role="navigation"] [role="button"],
+html[data-hamyak="compact"] nav [role="button"] {
+  border-radius: 5px !important;
+}
+html[data-hamyak="compact"] [role="navigation"] [role="button"]:focus-visible,
+html[data-hamyak="compact"] nav [role="button"]:focus-visible,
+html[data-hamyak="compact"] [role="navigation"] button:focus-visible,
+html[data-hamyak="compact"] nav button:focus-visible {
+  outline: 2px solid #9cb9d5 !important;
+  outline-offset: -2px;
+}
