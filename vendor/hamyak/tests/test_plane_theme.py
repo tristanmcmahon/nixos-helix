@@ -1,4 +1,32 @@
 """CONTRACT ACCOUNTING
+R1: MET | extension/inbox.css:@media (forced-colors: active) block | InboxForcedColorsTests.test_balanced_ascii_and_no_new_important
+R2: MET | decomposition note only (hamYak/C2); no code needed | n/a
+R3: MET | extension/inbox.css:@media (forced-colors: active) | InboxForcedColorsTests.test_media_block_present
+R4: MET | extension/inbox.css:.entry.active outline 2px solid Highlight | InboxForcedColorsTests.test_active_entry_outline_highlight
+R5: MET | extension/inbox.css:button:focus-visible,input:focus-visible outline-color | InboxForcedColorsTests.test_focus_visible_outline_color_highlight
+R6: MET | extension/inbox.css (brace count) | InboxForcedColorsTests.test_balanced_ascii_and_no_new_important
+R7: MET | extension/inbox.css:.entry.active{background:var(--accent)} untouched | InboxForcedColorsTests.test_existing_active_background_kept
+Note: tests were written without being run (no execution available).
+
+Earlier accounting, kept as is (newer work from #106 follows the first line of each block unchanged):
+R1: MET | tests/test_plane_theme.py:ManageIdleLabelTests (uses _effective surface fallback; no hex added to template) | ManageIdleLabelTests.test_idle_manage_uses_text_secondary_and_contrast
+R2: MET | decomposition note only (hamYak/C3); no code needed | n/a
+R3: MET | desktop/theme.py:stylesheet | ManageIdleLabelTests.test_idle_manage_uses_text_secondary_and_contrast
+R4: MET | desktop/theme.py:stylesheet | ManageIdleLabelTests.test_idle_manage_uses_text_secondary_and_contrast
+R5: MET | desktop/theme.py:stylesheet (hover, pressed, focus lines untouched) | ManageIdleLabelTests.test_manage_hover_pressed_focus_unchanged
+R6: MET | desktop/theme.py:stylesheet (palette role only) | ManageIdleLabelTests.test_idle_manage_uses_text_secondary_and_contrast
+R7: MET | desktop/theme.py:stylesheet (palette role only) | PaletteLegibilityTests.test_no_hex_literal_in_template
+Note: tests were written without being run (no execution available).
+
+Earlier accounting, kept as is:
+R1: MET | extension/signal.css:button:active:not(:disabled) | PaneActiveFeedbackTests.test_signal_generic_active_rule
+R2: MET | extension/inbox.css:button:active:not(:disabled) | PaneActiveFeedbackTests.test_inbox_generic_active_rule
+R3: MET | extension/signal.css (generic rule after hover, before .composer rules) | PaneActiveFeedbackTests.test_signal_generic_before_composer_active
+R4: MET | extension/signal.css:.composer button:active (untouched) | PaneActiveFeedbackTests.test_composer_active_rule_unchanged
+R5: MET | extension/inbox.css, extension/signal.css (all active rules use :not(:disabled)) | PaneActiveFeedbackTests.test_no_active_rule_targets_disabled_or_transform_in_inbox
+Note: tests were written without being run (no execution available).
+
+Earlier accounting (rail disabled work), kept as is:
 R1: MET | desktop/theme.py:stylesheet (findChat:disabled textMuted, border) | RailDisabledTests.test_find_chat_disabled_rule
 R2: MET | desktop/theme.py:stylesheet (manage:disabled textMuted, transparent background) | RailDisabledTests.test_manage_disabled_rule
 R3: MET | desktop/theme.py:stylesheet (disabled after hover, pressed, focus) | RailDisabledTests.test_disabled_after_hover_and_pressed
@@ -184,7 +212,7 @@ PAIRS = [
     ("textSecondary", "surfaceRaised", 4.5, "QPushButton#findChat"),
     ("textMuted", "background", 3.0, "QPushButton#findChat"),
     ("text", "surfaceHover", 4.5, "QPushButton#findChat:hover"),
-    ("textMuted", "surface", 4.5, "QPushButton#manage"),
+    ("textSecondary", "surface", 4.5, "QPushButton#manage"),
     ("text", "surfaceHover", 4.5, "QPushButton#manage:hover"),
     ("accent", "background", 3.0, "QPushButton#findChat:focus"),
     ("accent", "surface", 3.0, "QPushButton#findChat:focus"),
@@ -726,6 +754,112 @@ class InboxHoverTests(unittest.TestCase):
                     "button:focus-visible,input:focus-visible{", "#adopt{", "[hidden]{",
                     ".entry .protocol:empty{"):
             self.assertIn(sel, self.CSS)
+
+
+class PaneActiveFeedbackTests(unittest.TestCase):
+    EXT = Path(__file__).resolve().parents[1] / "extension"
+    INBOX = (EXT / "inbox.css").read_text(encoding="utf-8")
+    SIGNAL = (EXT / "signal.css").read_text(encoding="utf-8")
+    GENERIC = "button:active:not(:disabled){background:#2a3d52}"
+    COMPOSER = ".composer button:active:not(:disabled){background:#2a3d52;transform:translateY(1px)}"
+
+    def test_signal_generic_active_rule(self):
+        self.assertIn(self.GENERIC, self.SIGNAL)
+        self.assertGreater(self.SIGNAL.index(self.GENERIC),
+                           self.SIGNAL.index("button:hover:not(:disabled)"))
+
+    def test_inbox_generic_active_rule(self):
+        self.assertIn(self.GENERIC, self.INBOX)
+        self.assertIn(".entry.active " + self.GENERIC, self.INBOX)
+        self.assertGreater(self.INBOX.index(self.GENERIC),
+                           self.INBOX.index("button:hover:not(:disabled)"))
+
+    def test_signal_generic_before_composer_active(self):
+        self.assertLess(self.SIGNAL.index(self.GENERIC),
+                        self.SIGNAL.index(".composer button:active"))
+
+    def test_composer_active_rule_unchanged(self):
+        self.assertEqual(self.SIGNAL.count(self.COMPOSER), 1)
+        self.assertEqual(self.SIGNAL.count(".composer button:active"), 1)
+
+    def test_no_active_rule_targets_disabled_or_transform_in_inbox(self):
+        for css in (self.INBOX, self.SIGNAL):
+            self.assertEqual(css.count("{") , css.count("}"))
+            for m in re.finditer(r"([^{}]*:active[^{}]*)\{", css):
+                sel = m.group(1)
+                self.assertIn(":not(:disabled)", sel)
+                self.assertNotRegex(sel, r":disabled(?!\))")
+        self.assertNotIn("transform", self.INBOX)
+
+
+class InboxForcedColorsTests(unittest.TestCase):
+    CSS = (Path(__file__).resolve().parents[1] / "extension" / "inbox.css").read_text(encoding="utf-8")
+    OPEN = "@media (forced-colors: active){"
+
+    def _block(self):
+        start = self.CSS.index(self.OPEN) + len(self.OPEN)
+        depth, i = 1, start
+        while depth:
+            c = self.CSS[i]
+            depth += (c == "{") - (c == "}")
+            i += 1
+        return self.CSS[start:i - 1]
+
+    def test_media_block_present(self):
+        self.assertEqual(self.CSS.count(self.OPEN), 1)
+
+    def test_active_entry_outline_highlight(self):
+        b = self._block()
+        self.assertIn(".entry.active{outline:2px solid Highlight;outline-offset:-2px}", b)
+        self.assertIn(".entry.active .name{font-weight:600}", b)
+
+    def test_focus_visible_outline_color_highlight(self):
+        self.assertIn("button:focus-visible,input:focus-visible{outline-color:Highlight}", self._block())
+
+    def test_footer_button_border(self):
+        self.assertIn("footer button{border:1px solid ButtonText}", self._block())
+
+    def test_existing_active_background_kept(self):
+        self.assertIn(".entry.active{background:var(--accent)}", self.CSS)
+        self.assertLess(self.CSS.index(".entry.active{background:var(--accent)}"),
+                        self.CSS.index(self.OPEN))
+
+    def test_balanced_ascii_and_no_new_important(self):
+        self.assertEqual(self.CSS.count("{"), self.CSS.count("}"))
+        self.CSS.encode("ascii")
+        self.assertNotIn("!important", self._block())
+        self.assertEqual(self.CSS.count("!important"), 1)
+
+
+class ManageIdleLabelTests(unittest.TestCase):
+    @staticmethod
+    def _rule(css, selector):
+        rules = [l for l in css.splitlines() if l.startswith(selector + " {")]
+        assert len(rules) == 1, selector
+        return rules[0]
+
+    def test_idle_manage_uses_text_secondary_and_contrast(self):
+        for name, p in PALETTES.items():
+            with self.subTest(theme=name):
+                rule = self._rule(stylesheet(p), "QPushButton#manage")
+                self.assertIn("color:%s;" % p["textSecondary"], rule)
+                if p["textMuted"] != p["textSecondary"]:
+                    self.assertNotIn(p["textMuted"], rule)
+                c = _effective(p)
+                self.assertGreaterEqual(
+                    contrast(c["textSecondary"], c["surface"]), 4.5, name)
+
+    def test_manage_hover_pressed_focus_unchanged(self):
+        for name, p in PALETTES.items():
+            with self.subTest(theme=name):
+                css = stylesheet(p)
+                c = _effective(p)
+                self.assertIn("QPushButton#manage:hover {background:%s;color:%s}"
+                              % (c["surfaceHover"], p["text"]), css)
+                self.assertIn("QPushButton#manage:pressed {background:%s;color:%s}"
+                              % (p["selection"], c["selectionInk"]), css)
+                self.assertIn("QPushButton#manage:focus {border-color:%s}"
+                              % p["accent"], css)
 
 
 class PlaneThemeTests(unittest.TestCase):

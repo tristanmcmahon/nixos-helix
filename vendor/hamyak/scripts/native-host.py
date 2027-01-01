@@ -1,4 +1,5 @@
 """Attended direct-text hamYak native host. No arbitrary commands."""
+import contextlib
 import fcntl
 import json
 import os
@@ -29,12 +30,55 @@ def run(args, timeout=45, text=None):
         return subprocess.run([binary(), *args], env=env, capture_output=True,
                               text=True, input=text, timeout=timeout, check=True).stdout
 
+class Busy(subprocess.SubprocessError):
+    """The shared Signal profile is in use, or the backend refused to start."""
+
+class OneShot:
+    """One signal-cli process per command, serialised by receive.lock.
+
+    The Firefox native host uses this. The desktop app uses a long-lived
+    backend with the same methods (desktop/signal_daemon.py)."""
+    def __init__(self, profile):
+        self.base = ["--data-dir", str(profile), "-o", "json"]
+
+    @contextlib.contextmanager
+    def session(self):
+        with (STATE / "receive.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Busy() from None
+            yield self
+
+    def list_accounts(self):
+        return json.loads(run([*self.base, "listAccounts"]))
+
+    def list_contacts(self, account, peer):
+        # The same unscoped lookup as the attended diagnostic.
+        return json.loads(run([*self.base, "listContacts", "--all-recipients", peer]))
+
+    def send(self, account, peer, text):
+        # Text goes via stdin, not argv.
+        return json.loads(run([*self.base, "-a", account, "send", "--message-from-stdin", peer],
+                              timeout=60, text=text))
+
+    def receive(self, account):
+        output = run([*self.base, "-a", account, "receive", "--timeout", "3",
+                      "--max-messages", "20", "--ignore-attachments", "--ignore-stories",
+                      "--ignore-avatars", "--ignore-stickers"])
+        return [json.loads(line) for line in output.splitlines() if line.strip()]
+
+    def avatar(self, account, peer):
+        return json.loads(run([*self.base, "-a", account, "getAvatar", "--profile", peer], timeout=25))
+
 def selected_messages(output, peer):
+    return selected_items([json.loads(line) for line in output.splitlines() if line.strip()], peer)
+
+def selected_items(items, peer):
     messages, skipped = [], 0
-    for line in output.splitlines():
-        if not line.strip():
-            continue
-        item = json.loads(line)
+    if not isinstance(items, list):
+        raise ValueError("unexpected receive format")
+    for item in items:
         if not isinstance(item, dict):
             raise ValueError("unexpected receive format")
         envelope = item.get("envelope") or {}
@@ -90,7 +134,7 @@ def send_result(result):
         return {"ok": True, "timestamp": result["timestamp"]}
     return {"ok": False, "uncertain": True, "error": "Send not confirmed; check Signal before retrying"}
 
-def handle(request, *, account_context=False, expected_account=None):
+def handle(request, *, account_context=False, expected_account=None, backend=None):
     if request == {"op": "status"}:
         version = re.search(r"\b\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?\b", run(["--version"], 15))
         return {"ok": True, "version": version.group()} if version else {"ok": False, "error": "version unavailable"}
@@ -110,50 +154,48 @@ def handle(request, *, account_context=False, expected_account=None):
     if not profile.is_dir() or profile.is_symlink() or profile.stat().st_uid != os.getuid() or profile.stat().st_mode & 0o077:
         return {"ok": False, "error": "Private linked profile unavailable"}
     os.umask(0o077)
-    with (STATE / "receive.lock").open("a") as lock:
+    if backend is None:
+        backend = OneShot(profile)
+    try:
+        with backend.session() as cli:
+            return _handle(cli, op, request, peer, account_context, expected_account)
+    except Busy as ex:
+        return {"ok": False, "error": str(ex) or "Another receive is in progress"}
+
+def _handle(cli, op, request, peer, account_context, expected_account):
+    accounts = cli.list_accounts()
+    if not isinstance(accounts, list) or len(accounts) != 1:
+        return {"ok": False, "error": "Expected exactly one linked account"}
+    account = accounts[0].get("number") or accounts[0].get("aci")
+    if not isinstance(account, str) or not account:
+        return {"ok": False, "error": "Linked account identity unavailable"}
+    identity = accounts[0].get("aci") or accounts[0].get("number")
+    if not isinstance(identity,str) or not identity or len(identity)>128:
+        return {"ok":False,"error":"Linked account identity unavailable"}
+    if expected_account is not None and identity != expected_account:
+        return {"ok":False,"error":"Linked account changed; reconnect before continuing"}
+    def contextual(reply):
+        return dict(reply,account=identity) if account_context and reply.get("ok") else reply
+    if accounts[0].get("number") == peer:
+        return {"ok": False, "error": "Enter the other person's number, not your own"}
+    if op in ("send", "check-contact"):
+        # Exactly one account was established above. Look the peer up,
+        # then match the number exactly.
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return {"ok": False, "error": "Another receive is in progress"}
-        base = ["--data-dir", str(profile), "-o", "json"]
-        accounts = json.loads(run([*base, "listAccounts"]))
-        if not isinstance(accounts, list) or len(accounts) != 1:
-            return {"ok": False, "error": "Expected exactly one linked account"}
-        account = accounts[0].get("number") or accounts[0].get("aci")
-        if not isinstance(account, str) or not account:
-            return {"ok": False, "error": "Linked account identity unavailable"}
-        identity = accounts[0].get("aci") or accounts[0].get("number")
-        if not isinstance(identity,str) or not identity or len(identity)>128:
-            return {"ok":False,"error":"Linked account identity unavailable"}
-        if expected_account is not None and identity != expected_account:
-            return {"ok":False,"error":"Linked account changed; reconnect before continuing"}
-        def contextual(reply):
-            return dict(reply,account=identity) if account_context and reply.get("ok") else reply
-        if accounts[0].get("number") == peer:
-            return {"ok": False, "error": "Enter the other person's number, not your own"}
-        if op in ("send", "check-contact"):
-            scoped = [*base, "-a", account]
-            # Exactly one account was established above. Use the same unscoped
-            # lookup as the attended diagnostic, then match the number exactly.
-            try:
-                contacts = json.loads(run([*base, "listContacts", "--all-recipients", peer]))
-                checked = contact_check(contacts, peer)
-            except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-                return {"ok": False, "error": "Contact lookup failed; no message sent"}
-            if op == "check-contact" or not checked["ok"]:
-                return contextual(checked)
-            # Text goes via stdin, not argv. No trust overrides or automatic retry.
-            try:
-                result = json.loads(run([*scoped, "send", "--message-from-stdin", peer],
-                                        timeout=60, text=request["text"]))
-                return contextual(send_result(result))
-            except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-                return {"ok": False, "uncertain": True, "error": "Send not confirmed; check Signal before retrying"}
-        output = run([*base, "-a", account, "receive", "--timeout", "3",
-                      "--max-messages", "20", "--ignore-attachments", "--ignore-stories",
-                      "--ignore-avatars", "--ignore-stickers"])
-        messages, skipped = selected_messages(output, peer)
-        return contextual({"ok": True, "messages": messages, "skipped": skipped})
+            contacts = cli.list_contacts(account, peer)
+            checked = contact_check(contacts, peer)
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+            return {"ok": False, "error": "Contact lookup failed; no message sent"}
+        if op == "check-contact" or not checked["ok"]:
+            return contextual(checked)
+        # Text goes via a pipe, never argv. No trust overrides or automatic retry.
+        try:
+            result = cli.send(account, peer, request["text"])
+            return contextual(send_result(result))
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+            return {"ok": False, "uncertain": True, "error": "Send not confirmed; check Signal before retrying"}
+    messages, skipped = selected_items(cli.receive(account), peer)
+    return contextual({"ok": True, "messages": messages, "skipped": skipped})
 
 def main():
     while True:

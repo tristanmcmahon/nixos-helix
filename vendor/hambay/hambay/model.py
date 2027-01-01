@@ -356,6 +356,47 @@ def matches(card, text):
         return False
 
 
+HOLD_MODES = ("all", "eligible", "held")
+
+
+def matches_hold(card, mode):
+    """Hold-status filter. mode is 'all', 'eligible' or 'held'; an unknown mode is 'all'. A non-dict card never matches. For a dict
+    card 'eligible' is batchdesk.eligible and 'held' is its negation (holds non-empty or not batchable). Never raises."""
+    try:
+        if not isinstance(card, dict):
+            return False
+        if mode == "eligible":
+            return bool(batchdesk.eligible(card))
+        if mode == "held":
+            return not batchdesk.eligible(card)
+        return True
+    except Exception:
+        return False
+
+
+def risk_of(card):
+    """The card's risk class: batch['class'] when it is 'A', 'B' or 'C', else 'unknown'. Non-dict cards are 'unknown'. Never raises."""
+    try:
+        batch = card.get("batch") if isinstance(card, dict) else None
+        cls = batch.get("class") if isinstance(batch, dict) else None
+        return cls if cls in ("A", "B", "C") else "unknown"
+    except Exception:
+        return "unknown"
+
+
+def filter_risk(cards, risk):
+    """A new list of the cards of one risk class ('A','B','C','unknown'), in input order. risk None returns every card. Only dict
+    cards can match a class. A non-list input returns []. Never mutates its input, never raises."""
+    try:
+        if not isinstance(cards, list):
+            return []
+        if risk is None:
+            return list(cards)
+        return [c for c in cards if isinstance(c, dict) and risk_of(c) == risk]
+    except Exception:
+        return []
+
+
 SORT_MODES = ("newest", "ham", "risk", "eligible")
 
 
@@ -529,6 +570,32 @@ def queue_progress(queue_ids, done_ids, current):
         return {"position": position, "total": total, "decided": decided, "remaining": remaining, "line": line}
     except Exception:
         return {"position": None, "total": 0, "decided": 0, "remaining": 0, "line": ""}
+
+
+def queue_wrapup(results, total):
+    """Plain ASCII tally of a finished queue from (choice, settled_ok) pairs; states only what was recorded. Never raises."""
+    try:
+        if isinstance(total, bool) or not isinstance(total, int) or total <= 0:
+            return ""
+        counts = {"accept": 0, "return": 0, "defer": 0, "unsigned": 0}
+        if isinstance(results, (list, tuple)):
+            for entry in results:
+                if not isinstance(entry, (tuple, list)) or len(entry) != 2:
+                    continue
+                choice, ok = entry
+                if not isinstance(choice, str) or choice not in ("accept", "return", "defer"):
+                    continue
+                if ok is True:
+                    counts[choice] += 1
+                else:
+                    counts["unsigned"] += 1
+        names = (("accept", "accepted"), ("return", "returned"), ("defer", "deferred"), ("unsigned", "not recorded"))
+        parts = ["%d %s" % (counts[k], label) for k, label in names if counts[k]]
+        if not parts:
+            parts = ["0 recorded"]
+        return "Queue finished: %s of %d" % (", ".join(parts), total)
+    except Exception:
+        return ""
 
 
 def reselect(old_ids, new_ids, current):

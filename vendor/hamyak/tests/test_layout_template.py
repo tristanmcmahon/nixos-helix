@@ -1,9 +1,11 @@
 """CONTRACT ACCOUNTING
-R1: MET | tests/test_layout_template.py:SignalSendButtonFeedbackTests | test_hover_rule_differs_from_resting
-R2: MET | tests/test_layout_template.py:SignalSendButtonFeedbackTests | test_active_rule_differs_from_hover_and_resting
-R3: MET | tests/test_layout_template.py:SignalSendButtonFeedbackTests | test_hover_and_active_contrast
-R4: MET | tests/test_layout_template.py:SignalSendButtonFeedbackTests | test_rules_after_base_rule
-R5: MET | tests/test_layout_template.py:SignalSendButtonFeedbackTests | test_disabled_rule_unchanged
+R1: MET | tests/test_layout_template.py:ChatCompactFocusRingTests | test_all_selectors_scoped_to_compact
+R2: NOT MET | "Decomposes: hamYak/C2" is a tracking reference to a parent item, not a testable code behaviour; nothing to implement or assert in the allowed files
+R3: MET | tests/test_layout_template.py:ChatCompactFocusRingTests | test_nav_role_button_focus_visible_rule
+R4: MET | tests/test_layout_template.py:ChatCompactFocusRingTests | test_all_selectors_scoped_to_compact
+R5: MET | tests/test_layout_template.py:ChatCompactFocusRingTests | test_outline_declaration
+R6: MET | tests/test_layout_template.py:ChatCompactFocusRingTests | test_existing_rules_remain
+R7: MET | tests/test_layout_template.py:ChatCompactFocusRingTests | test_braces_balanced
 """
 import re
 import sys
@@ -54,6 +56,50 @@ def _luminance(hex_color):
 def _contrast(a, b):
     hi, lo = sorted((_luminance(a), _luminance(b)), reverse=True)
     return (hi + 0.05) / (lo + 0.05)
+
+
+class ChatCompactFocusRingTests(unittest.TestCase):
+    SCOPE = 'html[data-hamyak="compact"]'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.css = (ROOT / "extension/chat.css").read_text()
+        cls.focus_rules = [
+            (sel, body) for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", cls.css)
+            if ":focus-visible" in sel
+        ]
+
+    def _selectors(self):
+        out = []
+        for sel, _ in self.focus_rules:
+            out.extend(s.strip() for s in sel.split(","))
+        return out
+
+    def test_nav_role_button_focus_visible_rule(self):
+        sels = self._selectors()
+        for tail in ('[role="navigation"] [role="button"]:focus-visible',
+                     'nav [role="button"]:focus-visible',
+                     '[role="navigation"] button:focus-visible',
+                     'nav button:focus-visible'):
+            self.assertIn(self.SCOPE + " " + tail, sels)
+
+    def test_all_selectors_scoped_to_compact(self):
+        self.assertTrue(self.focus_rules)
+        for sel in self._selectors():
+            self.assertTrue(sel.startswith(self.SCOPE + " "), sel)
+
+    def test_outline_declaration(self):
+        for _, body in self.focus_rules:
+            self.assertRegex(body, r"outline:\s*2px solid #9cb9d5\s*!important")
+            self.assertRegex(body, r"outline-offset:\s*-2px")
+
+    def test_existing_rules_remain(self):
+        for var in ("--hy-bg", "--hy-nav", "--hy-border", "--hy-fg"):
+            self.assertIn(var + ":", self.css)
+        self.assertRegex(self.css, r'nav \[role="button"\]\s*\{\s*border-radius: 5px !important;')
+
+    def test_braces_balanced(self):
+        self.assertEqual(self.css.count("{"), self.css.count("}"))
 
 
 class SignalSendButtonFeedbackTests(unittest.TestCase):

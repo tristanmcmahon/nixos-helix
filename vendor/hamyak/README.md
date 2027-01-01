@@ -51,6 +51,15 @@ history stays off for that session; no key is created while a journal exists. If
 application runs session-only and the status line reads "history off:
 <reason>"; the same reason is printed to the log without key material. A
 missing or wrong key never replaces or deletes an existing database.
+Signal runs through one `signal-cli jsonRpc` process per connected session
+instead of a new JVM for every command (hamLife#16). It starts on connect,
+receives only when polled (`--receive-mode manual`), holds the profile's
+`receive.lock` while it runs, and stops on Pause, on failure and on close.
+After a crash or timeout the failed operation is reported (a send as
+uncertain, never retried) and restarts are bounded: a backoff of 0, 2, 5, 15
+and 60 s after consecutive failures, and at most 6 starts in 5 minutes.
+While hamYak is connected, the Firefox native host and manual signal-cli
+diagnostics report the profile as busy; pause hamYak first.
 No background receiver, historical import, calls, attachments, group or
 disappearing-message support is claimed. A receive/commit crash gap remains.
 This is a usable prototype, not a production-qualified replacement for Signal.

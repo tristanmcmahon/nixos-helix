@@ -68,7 +68,7 @@ QPushButton#findChat:hover {background:%(surfaceHover)s;color:%(text)s}
 QPushButton#findChat:pressed {background:%(selection)s;color:%(selectionInk)s}
 QPushButton#findChat:focus {border-color:%(accent)s}
 QPushButton#findChat:disabled {background:%(background)s;color:%(textMuted)s;border:1px solid %(border)s}
-QPushButton#manage {background:transparent;border:1px solid transparent;color:%(textMuted)s;text-align:left;padding:5px 9px}
+QPushButton#manage {background:transparent;border:1px solid transparent;color:%(textSecondary)s;text-align:left;padding:5px 9px}
 QPushButton#manage:hover {background:%(surfaceHover)s;color:%(text)s}
 QPushButton#manage:pressed {background:%(selection)s;color:%(selectionInk)s}
 QPushButton#manage:focus {border-color:%(accent)s}

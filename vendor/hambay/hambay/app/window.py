@@ -6,9 +6,9 @@ import time
 
 from PySide6.QtCore import QObject, QRunnable, QSettings, Qt, QThreadPool, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QMainWindow, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import catalog, model, source
+from .. import catalog, model, session, source
 from . import theme, views
 from .. import ceremony, decide
 from .batch import BatchDialog
@@ -53,6 +53,7 @@ class Window(QMainWindow):
         self.selected, self.page, self.busy, self.reading = None, "summary", False, False
         self.origin = "arrivals"
         self.queue_ids, self.queue_done = [], []
+        self.queue_results, self.queue_wrapup = [], ""
         self.zoom = float(self.prefs.value("view/zoom", 1.0))
         self.grouping = self.prefs.value("collection/grouping", "ham")
         self.scale = 1.0
@@ -218,6 +219,7 @@ class Window(QMainWindow):
         key("F5", self.refresh)
         key("Ctrl+R", self.refresh)
         key("Ctrl+F", self.focus_search)
+        key("Ctrl+Shift+A", self.tick_all_eligible)
         key("Ctrl+=", lambda: self.set_zoom(self.zoom * 1.1))
         key("Ctrl++", lambda: self.set_zoom(self.zoom * 1.1))
         key("Ctrl+-", lambda: self.set_zoom(self.zoom / 1.1))
@@ -254,13 +256,19 @@ class Window(QMainWindow):
             status.append(("bad", "Inbox unreadable"))
         self.disagree = False
         if self.cat["state"] in ("ready", "empty"):
-            agree = catalog.agreement([c_["id"] for c_ in self.cat["arrivals"]], self.feed_reader())
+            try:
+                feed = self.feed_reader()
+            except Exception:                     # a feed that cannot be read is an unavailable feed, never a broken window
+                feed = None
+            agree = catalog.agreement([c_["id"] for c_ in self.cat["arrivals"]], feed)
             if agree["state"] == "agree":
                 status.append(("good", "Observatory agrees"))
             elif agree["state"] == "disagree":
                 self.disagree = True
                 status.append(("warn", "Observatory differs on %d item%s" % (len(agree["only_hambay"]) + len(agree["only_observatory"]),
                                                                               "" if len(agree["only_hambay"]) + len(agree["only_observatory"]) == 1 else "s")))
+            else:
+                status.append(("info", "Observatory not checked: feed unavailable"))
         # only the LATEST read speaks for the ledger (an unreadable inbox may still carry it); an older read could show a cleared fault or hide a new one
         alert = catalog.ledger_alert(snap.export if isinstance(snap.export, dict) else None)
         if alert is not None:
@@ -289,6 +297,11 @@ class Window(QMainWindow):
         self.summary.populate(self.arrivals(), self.scale)
         self.summary.set_acceptance(cat.get("batch_acceptance"))
         self.summary.set_briefing(views.briefing_lines(self.cat, self.last_visit))
+        shown = self.snapshot if (self.snapshot is not None and self.snapshot.ok) else self.good
+        if cat["state"] in ("ready", "empty") and shown is not None:
+            self.summary.set_session(session.build(shown.export, self.arrivals(), getattr(shown, "session", None), getattr(shown, "session_why", None)))
+        else:
+            self.summary.set_session(None)
         old = [w.card["id"] for w in self.shelf.cards]
         was = self.selected
         queued_next = None
@@ -299,9 +312,9 @@ class Window(QMainWindow):
                     self.queue_done.append(cid)
             queued_next = model.next_in_queue(self.queue_ids, self.queue_done, was)
             if all(cid in self.queue_done for cid in self.queue_ids):
-                self.queue_ids, self.queue_done = [], []
+                self.queue_ids, self.queue_done, self.queue_results = [], [], []
                 self.update_queue_line()
-        self.selected = model.reselect(old, ids, self.selected or self.prefs.value("view/selected"))
+        self.selected =model.reselect(old, ids, self.selected or self.prefs.value("view/selected"))
         if queued_next is not None and was is not None and was not in ids:
             self.selected = queued_next
         if self.page == "detail" and was is not None and self.selected != was:
@@ -338,6 +351,8 @@ class Window(QMainWindow):
         line = ""
         if self.queue_ids and self.page == "detail":
             line = model.queue_progress(self.queue_ids, self.queue_done, self.selected)["line"]
+        elif not self.queue_ids and self.queue_wrapup:
+            line = self.queue_wrapup      # the finished queue's tally stays until the next page change or queue start
         self.queue_label.setText(line)
         self.queue_label.setVisible(bool(line))
 
@@ -355,16 +370,21 @@ class Window(QMainWindow):
         if not queue:
             return
         self.queue_ids, self.queue_done = queue, []
+        self.queue_results, self.queue_wrapup = [], ""
         self.select(queue[0])
         self.show_page("detail")
 
     def go_back(self):
         if self.page == "detail":
             self.queue_ids, self.queue_done = [], []     # leaving the item ends the queue
+            self.queue_results, self.queue_wrapup = [], ""
             self.update_queue_line()
         self.show_page(self.origin if self.page == "detail" else "summary")
 
     def show_page(self, page):
+        if self.queue_wrapup and page != self.page:
+            self.queue_wrapup = ""
+            self.update_queue_line()
         if page == "detail" and self.page in ("arrivals", "summary"):
             self.origin = self.page
         state = (self.cat or {}).get("state", "unavailable")
@@ -405,7 +425,9 @@ class Window(QMainWindow):
                 mode = "unavailable" if self.snapshot is not None and self.snapshot.state == "unavailable" else "unreadable"
                 detail = self.snapshot.reason if self.snapshot else None
                 extra = "Press F5 to try again. Nothing is shown as empty unless hamLife says it is empty."
-            self.state_plate.set_state(mode, detail, extra, caution=mode == "empty" and getattr(self, "disagree", False))
+            shown = self.snapshot if (self.snapshot is not None and self.snapshot.ok) else self.good
+            need = session.attention(self.summary.session_view, shown.export if shown is not None else None) if mode == "empty" else None
+            self.state_plate.set_state(mode, detail, extra, caution=mode == "empty" and getattr(self, "disagree", False), attention=need)
             self.stack.setCurrentIndex(3)
         self.update_queue_line()
 
@@ -440,6 +462,16 @@ class Window(QMainWindow):
         if self.page != "summary" or self.stack.currentWidget() is not self.summary:
             return
         self.summary.focus_search()
+
+    def tick_all_eligible(self):
+        """Ctrl+Shift+A: tick every eligible arrival, only while the summary page is current. Holds are never ticked, existing
+        ticks stay, nothing is signed or decided. Never acts while a text field has focus (Ctrl+A keeps its text-select meaning)."""
+        if self.page != "summary" or self.stack.currentWidget() is not self.summary:
+            return
+        focus = self.focusWidget()
+        if isinstance(focus, QLineEdit) or self.summary.search.hasFocus():
+            return
+        self.summary.select_all(True)
 
     def toggle_identity(self):
         if self.page == "detail":
@@ -518,14 +550,20 @@ class Window(QMainWindow):
         outcome = ("deferred" if choice == "defer" else "recorded") if done else "retry"
         step = model.advance(self.queue_ids, self.queue_done, card["id"], outcome)
         self.queue_done = step["done"]
+        if done:
+            self.queue_results.append((choice, done))     # retries are not tallied as decided
         if step["next"] is not None:
             self.select(step["next"])
             if self.page != "detail":
                 self.show_page("detail")
         else:
-            self.queue_ids, self.queue_done = [], []
+            total = len(self.queue_ids)
+            wrapup = model.queue_wrapup(self.queue_results, total)
+            self.queue_ids, self.queue_done, self.queue_results = [], [], []
             self.update_queue_line()
             self.show_page(self.origin)
+            self.queue_wrapup = wrapup
+            self.update_queue_line()
 
     # ------------------------------------------------------------------------------------------- scale
     def set_zoom(self, zoom):

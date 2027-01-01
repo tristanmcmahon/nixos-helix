@@ -1,7 +1,7 @@
 {
   "hamcade": {
     "repository": "tristanmcmahon/hamCade",
-    "commit": "3e887d3a6bc155d7878c84a560778910ca7a3022",
+    "commit": "1bdaec83481a3369a1df370c5ca50549a40b3223",
     "paths": [
       "dependencies.nix"
     ]
@@ -38,7 +38,7 @@
   },
   "hambay": {
     "repository": "tristanmcmahon/hamBay",
-    "commit": "b80ceafe3ae2c738da087402d2506df397eff711",
+    "commit": "9d55f2d1c1ef208470f3190c536dd28b7a85f52c",
     "paths": [
       "pyproject.toml",
       "hambay"
@@ -46,7 +46,7 @@
   },
   "hamyak": {
     "repository": "tristanmcmahon/hamYak",
-    "commit": "d44ae6445058c0ab12d32926078e739a8130c394",
+    "commit": "80460ef443f2789d4d81fac28b18328f19c73637",
     "paths": [
       "README.md",
       "desktop",

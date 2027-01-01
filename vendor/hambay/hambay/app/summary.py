@@ -10,10 +10,12 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineE
                                QScrollArea, QVBoxLayout, QWidget)
 
 from .. import batchdesk, model
+from .. import session as session_mod
 from .theme import INK, TONE, Type
-from .views import limitation_lines, selection_summary
+from .views import acceptance_effect, limitation_lines, media_caption, selection_summary
 
 NO_MATCH = "No arrival matches the search."
+NO_FILTER_MATCH = "No arrival matches the filter."
 STALE_VERIFICATION ="contained verification"     # a brief's presentation-time verification sentence, superseded by item.verification
 
 
@@ -68,7 +70,26 @@ class Summary(QWidget):
         self.feed = []           # the cards as last given to populate, in feed order
         self.scale = 1.0
         self.limits = []
+        self.media_labels = []
+        self.effects = []
         self.layout_ = QVBoxLayout(self)
+        # The owner's session (Operation Sovereign W4): how many minutes, and the five sections, before anything else. Read-only.
+        self.session_view = None
+        srow = QHBoxLayout()
+        self.session_panel = QLabel("")
+        self.session_panel.setObjectName("session")
+        self.session_panel.setTextFormat(Qt.TextFormat.PlainText)
+        self.session_panel.setWordWrap(True)
+        self.session_panel.setAccessibleName("Owner session")
+        srow.addWidget(self.session_panel, 1)
+        self.session_tick = QPushButton("Tick the session batch")
+        self.session_tick.setToolTip("Ticks the eligible items the session puts in front of ONE signature (bulk, then the ones to examine). "
+                                     "Holds are never ticked. Each class C item is still confirmed individually on the batch review screen. "
+                                     "Ticking never signs.")
+        self.session_tick.setEnabled(False)
+        self.session_tick.clicked.connect(lambda _=False: self.tick_session())
+        srow.addWidget(self.session_tick, 0, Qt.AlignmentFlag.AlignTop)
+        self.layout_.addLayout(srow)
         top = QHBoxLayout()
         self.layout_.addLayout(top)
         self.heading = QLabel()
@@ -97,6 +118,15 @@ class Summary(QWidget):
             self.sort.addItem(text, mode)
         self.sort.currentIndexChanged.connect(self.resort)
         top.addWidget(self.sort)
+        self.risk_filter = QComboBox()
+        self.risk_filter.setAccessibleName("Filter by risk class")
+        self.risk_filter.setToolTip("Shows only the arrivals of one risk class, together with the search. Hidden rows keep their ticks. "
+                                    "Filtering never signs.")
+        for text, mode in (("All classes", None), ("Class A", "A"), ("Class B", "B"), ("Class C", "C"),
+                           ("Class not published", "unknown")):
+            self.risk_filter.addItem(text, mode)
+        self.risk_filter.currentIndexChanged.connect(self.apply_search)
+        top.addWidget(self.risk_filter)
         self.recommended = QPushButton("Tick recommended")
         self.recommended.setToolTip("Ticks the eligible items whose independent review is FIT and whose CI passed; existing ticks "
                                     "stay and holds are never ticked. Ticking never signs.")
@@ -122,7 +152,7 @@ class Summary(QWidget):
         self.hint = QLabel("Tick items to review them one at a time, or to accept up to %d with one signature on the batch review "
                            "screen, where you confirm each class C item individually. Select all ticks only eligible items; a hold "
                            "(verification not proven now, or not mergeable) says why and can be ticked deliberately. Ticking never signs. "
-                           "Ctrl+F searches."
+                           "Ctrl+F searches. Ctrl+Shift+A ticks all eligible."
                            % batchdesk.MAX_BATCH)
         self.hint.setWordWrap(True)
         self.layout_.addWidget(self.hint)
@@ -148,7 +178,16 @@ class Summary(QWidget):
         self.search.setPlaceholderText("Search arrivals by Ham, title or id")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.apply_search)
-        self.layout_.addWidget(self.search)
+        self.hold_filter = QComboBox()
+        self.hold_filter.setAccessibleName("Filter by hold status")
+        self.hold_filter.setToolTip("Shows all arrivals, only the eligible ones, or only the held ones. Ticks are kept. Filtering never signs.")
+        for text, data in (("All", "all"), ("Eligible", "eligible"), ("Held", "held")):
+            self.hold_filter.addItem(text, data)
+        self.hold_filter.currentIndexChanged.connect(self.apply_search)
+        bar = QHBoxLayout()
+        bar.addWidget(self.search, 1)
+        bar.addWidget(self.hold_filter)
+        self.layout_.addLayout(bar)
         self.area = QScrollArea()
         self.area.setWidgetResizable(True)
         self.layout_.addWidget(self.area, 1)
@@ -157,6 +196,22 @@ class Summary(QWidget):
         """Give the search box focus and select its text. Changes no tick and decides nothing."""
         self.search.setFocus()
         self.search.selectAll()
+
+    def set_session(self, view):
+        """Show the owner's session (``hambay.session.build``). Never signs; the button only ticks."""
+        self.session_view = view
+        self.session_panel.setText("\n".join(session_mod.lines(view)) if view else "")
+        self.session_tick.setEnabled(bool(view and session_mod.session_ids(view)))
+
+    def tick_session(self):
+        """Tick the eligible rows the session puts in front of one signature, keeping existing ticks. Holds are never ticked."""
+        ids = set(session_mod.session_ids(self.session_view)) if self.session_view else set()
+        eligible = set(self.eligible_keys())
+        todo = [k for k in self.rows if k[0] in ids and k in eligible]
+        for k in todo:
+            self.rows[k][0].setChecked(True)
+        self.group_note = "" if todo else "Nothing ticked: no item of the session batch is eligible now (holds are never ticked). "
+        self.count()
 
     def set_briefing(self, lines):
         self.briefing.setText("\n".join(lines or []))
@@ -187,6 +242,8 @@ class Summary(QWidget):
         placed = dict(self.placed)
         pos = self.area.verticalScrollBar().value()
         self.cards, self.rows, self.limits, self.widgets = cards, {}, [], {}
+        self.media_labels = []
+        self.effects = []
         self.placed, self.unticked = {}, []
         self.fill_groups()
         body = QWidget()
@@ -225,6 +282,18 @@ class Summary(QWidget):
             status.setTextFormat(Qt.TextFormat.PlainText)
             status.setWordWrap(True)
             words.addWidget(status)
+            media = QLabel(media_caption(card))      # text only: no media ref is ever read or opened
+            media.setObjectName("media")
+            media.setTextFormat(Qt.TextFormat.PlainText)
+            media.setWordWrap(True)
+            words.addWidget(media)
+            self.media_labels.append(media)
+            effect =QLabel(acceptance_effect(card))
+            effect.setObjectName("effect")
+            effect.setTextFormat(Qt.TextFormat.PlainText)
+            effect.setWordWrap(True)
+            words.addWidget(effect)
+            self.effects.append(effect)
             flag = None              # created only when there is something to say: hiding labels disturbs the window's focus chain
             if alone or held:
                 flag = QLabel(("Cannot join a batch: %s" % alone) if alone and not has_no_candidate(card)
@@ -244,7 +313,7 @@ class Summary(QWidget):
             line.addWidget(button)
             rows.addWidget(row)
             self.widgets[key(card)] = row
-            row.setVisible(model.matches(card, self.search.text()))
+            row.setVisible(self._visible(card))
             self.rows[key(card)] = tick, title, why, status, flag
         rows.addStretch()
         self.area.setWidget(body)
@@ -278,6 +347,12 @@ class Summary(QWidget):
             if flag is not None:
                 flag.setFont(fonts.font("small", s))
                 flag.setStyleSheet("color: " + TONE["warn"])
+        for effect in self.effects:
+            effect.setFont(fonts.font("small", s))
+            effect.setStyleSheet("color: " + INK["ivory2"])
+        for media in self.media_labels:
+            media.setFont(fonts.font("small", s))
+            media.setStyleSheet("color: " + INK["ivory2"])
         for limits in self.limits:
             limits.setFont(fonts.font("small", s))
             limits.setStyleSheet("color: " + INK["ivory2"])
@@ -300,7 +375,7 @@ class Summary(QWidget):
         eligible = self.eligible_keys()
         held = sum(1 for k in self.rows if not batchdesk.eligible(self._card(k)))
         head = "%d awaiting review  ·  %d eligible  ·  %d held" % (total, len(eligible), held)
-        if self.searching():
+        if self.filtering():
             head += "  ·  %d shown" % len(self.shown())
         self.heading.setText(head)
         self.all.setText("Select all eligible (%d)" % len(eligible))
@@ -326,23 +401,46 @@ class Summary(QWidget):
         self.why_off.setVisible(bool(off))
         note = "".join("Unticked: %s (%s). " % u for u in self.unticked)
         note += self.group_note
-        if self.rows and self.searching() and not self.shown():
-            note += NO_MATCH + " "
+        if self.rows and not self.shown():
+            # Each note is true on its own: the search note only when the search alone matches no row.
+            if self.searching() and not any(model.matches(self._card(k), self.search.text()) for k in self.rows):
+                note += NO_MATCH + " "
+            if self.risk_mode() is not None and not any(self.risk_ok(self._card(k)) for k in self.rows):
+                note += NO_FILTER_MATCH + " "
+            if not note.endswith((NO_MATCH + " ", NO_FILTER_MATCH + " ")):
+                note += NO_FILTER_MATCH + " "
         self.selection.setText(note + batchdesk.summary_line(self.cards, self.ticks(), self.acceptance))
         self.selection.setStyleSheet("color: %s" % (TONE["warn"] if sel["blocked"] or sel["held"] or self.unticked else INK["ivory2"]))
 
     def searching(self):
         return bool(self.search.text().strip())
 
+    def hold_mode(self):
+        return self.hold_filter.currentData() or "all"
+
+    def filtering(self):
+        """True while the search text is non-empty or the hold filter is not All."""
+        return self.searching() or self.hold_mode() != "all" or self.risk_mode() is not None
+
+    def risk_mode(self):
+        return self.risk_filter.currentData()
+
+    def risk_ok(self, card):
+        mode = self.risk_mode()
+        return mode is None or model.risk_of(card) == mode
+
+    def _visible(self, card):
+        return (model.matches(card, self.search.text()) and model.matches_hold(card, self.hold_mode())
+                and self.risk_ok(card))
+
     def shown(self):
-        """The keys of the rows the search leaves visible (all of them when no search is active)."""
-        return [k for k in self.rows if model.matches(self._card(k), self.search.text())]
+        """The keys of the rows the search and the hold filter leave visible (all of them when neither is active)."""
+        return [k for k in self.rows if self._visible(self._card(k))]
 
     def apply_search(self, _text=None):
         """Show or hide the existing row widgets; ticks live on the rows, so hidden ticked rows stay ticked and counted."""
-        text = self.search.text()
         for k, row in self.widgets.items():
-            row.setVisible(model.matches(self._card(k), text))
+            row.setVisible(self._visible(self._card(k)))
         self.count()
 
     def _placed(self, k, on):
