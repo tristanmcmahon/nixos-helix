@@ -41,6 +41,22 @@ class Entry:
     status: str = "Unreviewed"
     note: str = ""
     alternates: tuple = ()
+    controller: dict | None = None
+    controller_text: str = "no controller profile"
+
+
+_MODEL_LABELS = {"dualsense": "DualSense", "dualsense-edge": "Edge"}
+
+
+def controller_info(profile):
+    """Plain-data controller readiness and a short label; pure, no I/O."""
+    if profile is None:
+        return None, "no controller profile"
+    models = list(profile.models)
+    text = ", ".join([_MODEL_LABELS.get(x, x) for x in models]
+                     + ["rumble on" if profile.rumble else "rumble off",
+                        f"v{profile.version}"])
+    return {"version": profile.version, "models": models, "rumble": profile.rumble}, text
 
 
 _STAGE_RANK = {"playable": 0, "beta": 1, "in-progress": 2, "early": 3}
@@ -354,12 +370,14 @@ def snapshot(paths) -> Snapshot:
                     warnings.append(title + ": " + str(exc))
             if key in queued and status not in ("Installed", "Ready to test"):
                 status = "Requested"
+            controller, controller_text = controller_info(m.controller if m else None)
             row = Entry(repo=key, name=title, platform=m.platform if m else identity["platform"],
                         game_id=m.id if m else "", stars=stars,
                         updated=str(raw.get("updated_at") or ""),
                         seen=str(raw.get("seen") or ""), score=score,
                         review_source=review_source, assets=assets, maturity=maturity,
-                        status=status, note=note)
+                        status=status, note=note, controller=controller,
+                        controller_text=controller_text)
             if status in ("Installed", "Ready to test"):
                 library.append(row)
             else:

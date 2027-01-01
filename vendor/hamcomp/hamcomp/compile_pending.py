@@ -155,8 +155,11 @@ def arbiter_state(root: Path = ARBITER, unit_active: Callable[[], bool] | None =
 
 # --- what is pending ----------------------------------------------------------
 
-def _rom_owned(state: Path, manifest) -> bool:
-    """Whether the persisted inventory lists a file with one of the definition's SHA-1s."""
+def _rom_owned(state: Path, manifest, roms: Path | None = None) -> bool:
+    """Whether the persisted inventory lists a file with one of the definition's SHA-1s, or, for a named-file definition
+    (owner decision 7), whether that exact file is present at its declared size (its SHA-1 is checked at install)."""
+    if any(r.named for r in manifest.roms):
+        return roms is not None and game.named_present(roms, manifest)
     index = romscan.sha1_index(romscan.load_inventory(state / "inventory" / "inventory.json"))
     return any(index.get(sha1) for r in manifest.roms for sha1 in r.sha1)
 
@@ -212,7 +215,7 @@ def survey(paths: Paths, state: Path, record: dict, now: datetime) -> Survey:
         except game.GameError as exc:
             skipped[game_id] = f"definition unusable: {exc}"
             continue
-        if not _rom_owned(state, manifest):
+        if not _rom_owned(state, manifest, paths.roms):
             first = manifest.roms[0]
             skipped[game_id] = f"needs {first.name} ({first.region}, sha1 {first.sha1[0]}) in the inventory"
             continue
@@ -761,6 +764,11 @@ def run(paths: Paths, *, max_games: int = 1, max_seconds: float = MAX_SECONDS,
                 with checked_state(paths) as checked:
                     record = note_outcome(load_record(checked.state), game_id, digest, outcome, now())
                     write_record(checked.state, record)
+                from . import metrics
+                if outcome.status == BUILT:
+                    metrics.record(paths.state, game_id, "build-staged", "machine")
+                elif outcome.status != PREEMPTED:
+                    metrics.record(paths.state, game_id, "build-failed", "machine", note=f"{outcome.status}: {outcome.detail}")
                 if outcome.status == BUILT:
                     log(f"{game_id}: staged {outcome.artifact or ''}; ready for the owner to play and "
                         f"accept ({outcome.detail})")

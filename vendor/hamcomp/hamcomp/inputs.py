@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat as stat_mod
 from pathlib import Path
 import tempfile
 import lzma
@@ -176,3 +177,47 @@ def prepare_sm64_us(source: Path, workspace: Path) -> str:
     """The sm64ex recipe's ROM (the pipeline's historical default stage_rom)."""
     return prepare_rom(source, workspace, name="baserom.us.z64", sha1s=(SM64_US_SHA1,),
                        size=SM64_US_SIZE)
+
+
+def provision_named(source: Path, sha1s, size, directory: Path, name: str) -> Path:
+    """A verified per-launch copy of one exact named file (owner decision 7): exact ``size`` (when given) and a SHA-1 in
+    ``sha1s``, written to ``directory/name`` (0600) via an exclusive temporary file and a rename, so no unverified copy
+    ever appears. The source is opened without following a final symbolic link and must be a regular file; reading
+    stops one byte past the declared size, so a file growing during the copy cannot fill the runtime folder."""
+    if not name or name in (".", "..") or "/" in name or "\\" in name or "\0" in name:
+        raise InputError("the runtime target must be one safe path component")
+    final = Path(directory) / name
+    tmp = Path(directory) / f".{name}.partial"
+    try:
+        src = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError as exc:
+        raise InputError(f"{Path(source).name}: {exc}") from exc
+    try:
+        st = os.fstat(src)
+        if not stat_mod.S_ISREG(st.st_mode):
+            raise InputError(f"{Path(source).name}: not a regular file")
+        if size is not None and st.st_size != size:
+            raise InputError(f"{Path(source).name}: {st.st_size} bytes, the recipe declares {size}")
+        limit = (size if size is not None else st.st_size) + 1
+        h, total = hashlib.sha1(), 0
+        dst = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            while total < limit:
+                chunk = os.read(src, min(1 << 20, limit - total))
+                if not chunk:
+                    break
+                total += len(chunk)
+                h.update(chunk)
+                os.write(dst, chunk)
+        finally:
+            os.close(dst)
+        if size is not None and total != size:
+            raise InputError(f"{Path(source).name}: changed size while being copied")
+        if h.hexdigest() not in {str(x).lower() for x in sha1s}:
+            raise InputError(f"{Path(source).name}: SHA-1 does not match the recipe")
+        os.replace(tmp, final)
+    finally:
+        os.close(src)
+        if tmp.exists() or tmp.is_symlink():
+            tmp.unlink()
+    return final

@@ -1,0 +1,43 @@
+id = "mario-kart-64-vanilla"
+name = "Mario Kart 64 · Vanilla (N64 emulation)"
+platform = "n64"
+kind = "emulation"
+stability = "experimental"
+tags = ["mario", "racing", "vanilla", "ares"]
+
+# The vanilla edition (Solemnace C13): the North American cartridge exactly as released, executed on accurate
+# emulation. Not SpaghettiKart (a separate, enhanced native experience). See docs/vanilla-emulation-route.md.
+[upstream]
+repo = "ares-emulator/ares"
+
+# ares 148 from Helix's pinned Nixpkgs behind the shared emulator route (recipes/lib/ares-route.nix); no ROM in
+# the store.
+[recipe]
+route = "nix"
+attr = "package"
+
+[[rom]]
+name = "Mario Kart 64"
+region = "US"
+sha1 = ["579c48e211ae952530ffc8738709f078d5dd215e"]
+size = 12582912
+archive = ["N64/Mario Kart 64 (U)*"]
+
+# hamComp copies the verified cartridge in per launch as mario-kart-64.z64 (ares titles its window after it) and
+# removes it after exit. Settings and saves live in this edition's own save directory (HOME/ares).
+[runtime]
+entrypoint = "bin/mario-kart-64-vanilla"
+args = ["{rom}"]
+rom_target = "mario-kart-64.z64"
+
+# The smoke proves ares starts with the cartridge, opens its window for it and stays up, under software rendering.
+# It cannot prove the picture or the feel: that is the owner's first play.
+[smoke]
+seconds = 30
+window = "mario-kart-64"
+
+[controller]
+version = 1
+models = ["dualsense", "dualsense-edge"]
+deadzone = 0.1
+rumble = false

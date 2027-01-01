@@ -16,7 +16,8 @@ from . import asset_roots
 SHA1 = re.compile(r"^[0-9a-f]{40}$")
 ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-KINDS = {"port", "matching-decomp", "enhancement", "randomiser", "recomp"}
+# "emulation": the original release run unmodified on an emulator (a vanilla edition), never a port or enhancement.
+KINDS = {"port", "matching-decomp", "enhancement", "randomiser", "recomp", "emulation"}
 STABILITY = {"stable", "beta", "experimental", "weird"}
 
 
@@ -31,6 +32,17 @@ class RomRequirement:
     sha1: tuple[str, ...]  # any one match satisfies the requirement
     size: int | None = None            # exact normalised byte size, when the recipe needs it
     archive: tuple[str, ...] = ()      # globs under the ROM archive root that may hold it
+    # Owner decision 7 (2026-12-31): ONE exact file in a catalogue collection that allows named files (asset_roots),
+    # e.g. "eXoDOS/eXo/eXoDOS/Theme Hospital (1997).zip"; never a glob, never walked. It is copied, SHA-1-verified,
+    # into the private per-launch runtime folder like any ROM; the recipe unpacks what it needs from there.
+    named: str | None = None
+    # Set only for a multi-file required set (e.g. an arcade ROM board): the
+    # exact filename this entry is provisioned under. Its absence on every
+    # [[rom]] entry (the default) is the original, unchanged one-file-with-
+    # alternatives model, where [runtime].rom_target names the single
+    # provisioned file instead. A manifest may not mix the two: either every
+    # entry has one, or none do.
+    target: str | None = None
 
 
 @dataclass(frozen=True)
@@ -60,7 +72,11 @@ class ControllerProfile:
     models: tuple[str, ...]
     deadzone: float
     rumble: bool
+    prompts: str = "playstation"
+    trigger_deadzone: float | None = None
 
+
+CONTROLLER_PROMPTS = ("playstation", "nintendo")
 
 CONTROLLER_MODELS = ("dualsense", "dualsense-edge")
 
@@ -85,16 +101,74 @@ class Manifest:
     rom_target: str | None = None
     smoke: SmokeSpec | None = None
     controller: ControllerProfile | None = None
+    profiles: tuple["Profile", ...] = ()
 
 
 ROUTES = {"source", "nix"}
 ATTR = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 ENV_KEY = re.compile(r"^[A-Z_][A-Z0-9_]*$")
-ENV_FORBIDDEN = {"PATH", "LD_PRELOAD", "LD_LIBRARY_PATH"}
+ENV_FORBIDDEN = {"PATH", "LD_PRELOAD", "LD_LIBRARY_PATH",
+                 "HAMCOMP_CONTROLLER_PROMPTS", "HAMCOMP_CONTROLLER_TRIGGER_DEADZONE",
+                 "SDL_GAMECONTROLLER_USE_BUTTON_LABELS"}
 ROM_TARGET = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 PLACEHOLDERS = {"saves", "data", "tree", "rom", "romdir"}
 ROM_PLACEHOLDERS = {"rom", "romdir"}   # only valid when [runtime].rom_target is set
 _BRACED = re.compile(r"\{([^{}]*)\}")
+
+
+@dataclass(frozen=True)
+class Profile:
+    """A named runtime configuration of the same build (owner direction 2026-12-31: Helix and Steam Deck, or an Arcade
+    reference beside an enhanced play profile). It only adds environment values; a non-default profile also gets its own save
+    directory, so playing one can never change another's saves or settings."""
+    id: str
+    label: str
+    default: bool
+    env: tuple[tuple[str, str], ...]
+
+
+PROFILE_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+
+
+def _parse_profiles(data: dict, source: str, entrypoint, route=None, rom_target=None, run_env=()) -> tuple:
+    raw = data.get("profile", [])
+    if not isinstance(raw, list):
+        raise ManifestError(f"{source}: [[profile]] must be an array of tables")
+    if raw and entrypoint is None:
+        raise ManifestError(f"{source}: [[profile]] needs [runtime] entrypoint")
+    if raw and (route != "nix" or rom_target is None):    # only the Nix-route runtime path applies profiles
+        raise ManifestError(f"{source}: [[profile]] needs a Nix-route runtime with rom_target")
+    run_keys = {k for k, _ in run_env}
+    out, seen = [], set()
+    for i, p in enumerate(raw):
+        where = f"{source}.profile[{i}]"
+        if not isinstance(p, dict) or not set(p) <= {"id", "label", "default", "env"}:
+            raise ManifestError(f"{where}: a profile is {{id, label, default, env}}")
+        pid = p.get("id")
+        if not isinstance(pid, str) or not PROFILE_ID.match(pid) or pid in seen:
+            raise ManifestError(f"{where}: id must be a unique lowercase slug")
+        seen.add(pid)
+        label = p.get("label")
+        if not isinstance(label, str) or not label.strip() or len(label) > 60:
+            raise ManifestError(f"{where}: label must be short text")
+        default = p.get("default", False)
+        if not isinstance(default, bool):
+            raise ManifestError(f"{where}: default must be true or false")
+        env = p.get("env", {})
+        if not isinstance(env, dict) or not env or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
+            raise ManifestError(f"{where}: env must be a non-empty table of strings")
+        for k, v in env.items():
+            # A profile only tunes the game: never hamComp's own contract (HAMCOMP_*: ROM dir, controller), the
+            # isolation it relies on (HOME, any XDG_* directory), SDL's controller handling, or the manifest's run_env.
+            if (not ENV_KEY.match(k) or k in ENV_FORBIDDEN or k == "HOME" or k.startswith(("XDG_", "SDL_", "HAMCOMP_"))
+                    or k in run_keys):
+                raise ManifestError(f"{where}: env key '{k}' is not allowed in a profile")
+            if "{" in v:
+                raise ManifestError(f"{where}: profile values take no placeholders")
+        out.append(Profile(pid, label.strip(), default, tuple(sorted(env.items()))))
+    if out and sum(1 for p in out if p.default) != 1:
+        raise ManifestError(f"{source}: exactly one [[profile]] must be the default")
+    return tuple(out)
 
 
 def _check_placeholders(value: str, where: str, has_rom: bool = True) -> None:
@@ -248,7 +322,8 @@ def _parse_smoke(data: dict, source: str, entrypoint: str | None, rom_target: st
 
 
 def _parse_controller(data: dict, source: str) -> ControllerProfile | None:
-    table = _table(data, "controller", {"version", "models", "deadzone", "rumble"}, source)
+    table = _table(data, "controller", {"version", "models", "deadzone", "rumble", "prompts",
+                                        "trigger_deadzone"}, source)
     if table is None:
         return None
     where = f"{source}: [controller]"
@@ -270,8 +345,18 @@ def _parse_controller(data: dict, source: str) -> ControllerProfile | None:
     rumble = table.get("rumble", True)
     if not isinstance(rumble, bool):
         raise ManifestError(f"{where} rumble must be a boolean")
+    prompts = table.get("prompts", "playstation")
+    if not isinstance(prompts, str) or prompts not in CONTROLLER_PROMPTS:
+        raise ManifestError(f"{where} prompts must be one of {list(CONTROLLER_PROMPTS)}")
+    trigger_deadzone = table.get("trigger_deadzone")
+    if "trigger_deadzone" in table:
+        if (not isinstance(trigger_deadzone, (int, float)) or isinstance(trigger_deadzone, bool)
+                or not 0.0 <= trigger_deadzone <= 0.3):
+            raise ManifestError(f"{where} trigger_deadzone must be a number from 0.0 to 0.3")
+        trigger_deadzone = float(trigger_deadzone)
     return ControllerProfile(version=version, models=tuple(models),
-                             deadzone=float(deadzone), rumble=rumble)
+                             deadzone=float(deadzone), rumble=rumble, prompts=prompts,
+                             trigger_deadzone=trigger_deadzone)
 
 
 def _require(data: dict, key: str, kind: type, where: str):
@@ -308,12 +393,31 @@ def parse(data: dict, source: str = "manifest") -> Manifest:
         hashes = tuple(h.lower() for h in raw_hashes)
         if not hashes or not all(SHA1.match(h) for h in hashes):
             raise ManifestError(f"{where}: sha1 must be a non-empty list of 40-hex digests")
+        named = entry.get("named")
         size = entry.get("size")
-        if size is not None and (not isinstance(size, int) or isinstance(size, bool)
-                                 or not 4 <= size <= 64 * 1024 * 1024 or size % 4):
+        if named is not None:
+            if not isinstance(named, str) or any(c in named for c in "*?[]") or "\\" in named \
+                    or any(ord(c) < 32 for c in named):
+                raise ManifestError(f"{where}: named must be one exact path, no wildcards")
+            parts = named.split("/")
+            if len(parts) < 2 or parts[0] not in asset_roots.named_collections() or any(p in ("", ".", "..") for p in parts):
+                raise ManifestError(f"{where}: named must be an exact file in a collection that allows named files "
+                                    f"({', '.join(sorted(asset_roots.named_collections()))})")
+            if entry.get("archive") or entry.get("target"):
+                raise ManifestError(f"{where}: named replaces archive and target")
+            if size is not None and (not isinstance(size, int) or isinstance(size, bool) or not 1 <= size <= 4 * 1024 ** 3):
+                raise ManifestError(f"{where}: size must be the exact byte size, at most 4 GiB")
+        elif size is not None and (not isinstance(size, int) or isinstance(size, bool)
+                                   or not 4 <= size <= 64 * 1024 * 1024 or size % 4):
             raise ManifestError(f"{where}: size must be a positive multiple of 4, at most 64 MiB")
         archive = tuple(_archive_glob(g, f"{where}.archive")
                         for g in _string_list(entry, "archive", where))
+        target = entry.get("target")
+        if target is not None:
+            if not isinstance(target, str) or not ROM_TARGET.match(target):
+                raise ManifestError(f"{where}: target is not a valid filename")
+            if not archive:
+                raise ManifestError(f"{where}: target requires at least one archive glob")
         roms.append(
             RomRequirement(
                 name=_require(entry, "name", str, where),
@@ -321,10 +425,23 @@ def parse(data: dict, source: str = "manifest") -> Manifest:
                 sha1=hashes,
                 size=size,
                 archive=archive,
+                target=target,
+                named=named,
             )
         )
     if not roms:
         raise ManifestError(f"{source}: at least one [[rom]] is required")
+    if any(r.named for r in roms) and len(roms) != 1:
+        raise ManifestError(f"{source}: a named [[rom]] must be the only [[rom]]")
+    targeted = sum(1 for r in roms if r.target is not None)
+    if targeted not in (0, len(roms)):
+        raise ManifestError(f"{source}: either every [[rom]] has a target, or none do")
+    if targeted and len({r.target for r in roms}) != targeted:
+        raise ManifestError(f"{source}: [[rom]] targets must be unique")
+    if targeted:
+        collections = {r.archive[0].split("/", 1)[0] for r in roms}
+        if len(collections) != 1:
+            raise ManifestError(f"{source}: a multi-file [[rom]] set must share one collection")
 
     launch_table = data.get("launch", {})
     if not isinstance(launch_table, dict):
@@ -344,6 +461,7 @@ def parse(data: dict, source: str = "manifest") -> Manifest:
     controller = _parse_controller(data, source)
     if controller is not None and entrypoint is None:
         raise ManifestError(f"{source}: [controller] needs [runtime] entrypoint")
+    profiles = _parse_profiles(data, source, entrypoint, route, rom_target, run_env)
     return Manifest(
         id=pid,
         name=_require(data, "name", str, source),
@@ -363,6 +481,7 @@ def parse(data: dict, source: str = "manifest") -> Manifest:
         rom_target=rom_target,
         smoke=smoke,
         controller=controller,
+        profiles=profiles,
     )
 
 

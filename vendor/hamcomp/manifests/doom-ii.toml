@@ -1,0 +1,31 @@
+# DOOM II: Hell on Earth (id Software, 1994) through Crispy Doom 7.2. The data is the owner's eXoDOS copy, read as one
+# exact named file (owner decision 7, 2026-12-31); hamComp never lists or walks the eXoDOS collection.
+id = "doom-ii"
+name = "DOOM II: Hell on Earth"
+platform = "dos"
+kind = "port"
+stability = "stable"
+tags = ["fps", "id-software", "doom"]
+
+[upstream]
+repo = "fabiangreffrath/crispy-doom"
+
+[recipe]
+route = "nix"
+attr = "package"
+
+[[rom]]
+name = "DOOM II: Hell on Earth (eXoDOS 6.04)"
+region = "DOS"
+sha1 = ["14decaf933914be4588056494a34a285e74dbf25"]
+size = 21264221
+named = "eXoDOS/eXo/eXoDOS/DOOM II (1994).zip"
+
+[runtime]
+entrypoint = "bin/doom-ii"
+args = ["{rom}"]
+rom_target = "doom-ii.zip"
+
+[smoke]
+seconds = 30
+window = "Crispy Doom"

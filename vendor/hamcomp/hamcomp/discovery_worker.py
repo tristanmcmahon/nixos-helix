@@ -209,7 +209,7 @@ def _capacity(state: dict) -> dict:
     for name in ("skipped", "evicted", "invalid"):
         if not isinstance(cap.get(name), int) or isinstance(cap.get(name), bool):
             cap[name] = 0
-    for name in ("skipped_repos", "invalid_keys"):
+    for name in ("skipped_repos", "invalid_keys", "evicted_repos"):
         if not isinstance(cap.get(name), list):
             cap[name] = []
     return cap
@@ -220,6 +220,8 @@ def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, 
     """One bounded tick. Injected fetch/adviser are for offline fixture tests."""
     state = load_state(directory)
     entries = state["candidates"]
+    if "capacity" in state:
+        _capacity(state)    # normalise older or damaged list fields on every tick
     timestamp = now or datetime.now(timezone.utc).isoformat()
     # Fetch one page per topic; don't publish a partial crawl on failure.
     found = []
@@ -232,11 +234,14 @@ def tick(directory: Path, *, fetch=fetch_public, adviser=None, researcher=None, 
         note = item.note[:1000]
         if key not in entries and len(entries) >= MAX_CANDIDATES:
             cap = _capacity(state)
-            if _make_room(entries) is None:
+            evicted_key = _make_room(entries)
+            if evicted_key is None:
                 cap["skipped"] += 1
                 cap["skipped_repos"] = (cap["skipped_repos"] + [item.repo])[-MAX_SKIPPED_REPOS:]
                 continue
             cap["evicted"] += 1
+            cap["evicted_repos"] = (cap["evicted_repos"]
+                                    + [str(evicted_key)[:100]])[-MAX_SKIPPED_REPOS:]
         existing = entries.get(key, {})
         if existing.get("note") != note:
             existing.pop("advice", None)

@@ -1,0 +1,31 @@
+# Star Wars: Dark Forces (LucasArts, 1995) through The Force Engine. The data is the owner's eXoDOS copy, read as one
+# exact named file (owner decision 7, 2026-12-31); hamComp never lists or walks the eXoDOS collection.
+id = "dark-forces"
+name = "Star Wars: Dark Forces"
+platform = "dos"
+kind = "port"
+stability = "stable"
+tags = ["fps", "lucasarts", "star-wars"]
+
+[upstream]
+repo = "luciusDXL/TheForceEngine"
+
+[recipe]
+route = "nix"
+attr = "package"
+
+[[rom]]
+name = "Star Wars: Dark Forces (eXoDOS 6.04)"
+region = "DOS"
+sha1 = ["645723266e7f0b27fa62fd1c9578ef84897f7ed8"]
+size = 217658322
+named = "eXoDOS/eXo/eXoDOS/Star Wars - Dark Forces (1995).zip"
+
+[runtime]
+entrypoint = "bin/dark-forces"
+args = ["{rom}"]
+rom_target = "dark-forces.zip"
+
+[smoke]
+seconds = 40
+window = "The Force Engine"

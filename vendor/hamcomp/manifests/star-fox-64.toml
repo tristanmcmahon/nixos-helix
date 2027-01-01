@@ -1,0 +1,40 @@
+# Star Fox 64 through Starship (HarbourMasters' native port), Helix's pinned Nixpkgs package with the first-run
+# dialogs made unattended when hamComp supplies the ROM (recipes/star-fox-64.nix). The held cartridge is the US
+# 1.0 release; Starship lists it (and US 1.1) as supported. The Star Fox 64: Recompiled package would need US
+# Rev 1 and the ROM at build time, so it is not used (docs/asset-handling.md).
+id = "star-fox-64"
+name = "Star Fox 64"
+platform = "n64"
+kind = "port"
+stability = "stable"
+tags = ["shooter", "rail-shooter", "nintendo", "harbourmasters"]
+
+[upstream]
+repo = "HarbourMasters/Starship"
+
+[recipe]
+route = "nix"
+attr = "package"
+
+[[rom]]
+name = "Star Fox 64"
+region = "US"
+sha1 = ["d8b1088520f7c5f81433292a9258c1184afa1457"]
+size = 12582912
+archive = ["N64/Star Fox 64 (U)*"]
+
+[runtime]
+entrypoint = "bin/star-fox-64"
+args = ["{rom}"]
+rom_target = "sf64.z64"
+
+# First run extracts sf64.o2r from the ROM (no dialogs now), then the game window opens.
+[smoke]
+seconds = 150
+window = "Starship"
+
+[controller]
+version = 1
+models = ["dualsense", "dualsense-edge"]
+deadzone = 0.1
+rumble = true

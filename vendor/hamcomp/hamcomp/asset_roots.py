@@ -21,6 +21,7 @@ checks that every shipped manifest's platform has a ``hash`` collection, so a re
 from __future__ import annotations
 
 import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,14 +35,30 @@ class Collection:
     directory: str  # exact folder name directly under the ROM root
     platform: str   # for HASH: the manifest ``platform`` it serves; for CATALOGUE: a descriptive platform id
     access: str     # HASH or CATALOGUE
+    # HASH only: hash every regular file, whatever its suffix. Arcade board sets name files by board position
+    # (epr-10380b.133), so the console-ROM suffix allowlist (romscan.ROM_SUFFIXES) would skip all of them.
+    any_suffix: bool = False
+    # CATALOGUE only: a manifest may name ONE exact file in it (owner decision 7, 2026-12-31: "Allow exact named-file
+    # reads" from eXoDOS / eXo95-97). The collection is still never listed, walked or hashed: named_file opens exactly
+    # the path the manifest gives and nothing else.
+    named_files: bool = False
 
 
 COLLECTIONS: tuple[Collection, ...] = (
     Collection("N64", "n64", HASH),
     Collection("SNES", "snes", HASH),
-    Collection("eXoDOS", "dos", CATALOGUE),
-    Collection("eXo95-97", "windows-9x", CATALOGUE),
+    Collection("eXoDOS", "dos", CATALOGUE, named_files=True),
+    Collection("eXo95-97", "windows-9x", CATALOGUE, named_files=True),
+    # The OutRun Revision B arcade ROM set for Cannonball (manifests/
+    # cannonball-outrun.toml) -- deliberately its own dedicated collection,
+    # separate from MAME, which is never registered here.
+    Collection("OutRun-Arcade", "arcade-outrun", HASH, any_suffix=True),
 )
+
+
+def scannable(collection: Collection, path: Path, suffixes) -> bool:
+    """Whether status/readiness should hash this file: any file in an ``any_suffix`` collection, else a known suffix."""
+    return collection.any_suffix or path.suffix.lower() in suffixes
 
 
 def hashable(collections: tuple[Collection, ...] = COLLECTIONS) -> tuple[Collection, ...]:
@@ -92,3 +109,27 @@ def walk(roms: Path, tick=None, collections: tuple[Collection, ...] = COLLECTION
                 except OSError:
                     continue
             stack.extend(reversed(dirs))
+
+
+def named_collections(collections: tuple[Collection, ...] = COLLECTIONS) -> frozenset[str]:
+    return frozenset(c.directory for c in collections if c.named_files)
+
+
+def named_file(roms: Path, relpath: str, collections: tuple[Collection, ...] = COLLECTIONS) -> Path:
+    """The one exact file ``relpath`` (``<collection>/<path inside it>``) names, opened without listing anything.
+
+    Refused unless its first part is a collection that allows named files, the path has no empty, '.' or '..' parts, and
+    no component (the collection folder included) is a symbolic link; the result must be a regular file."""
+    parts = relpath.split("/")
+    if len(parts) < 2 or parts[0] not in named_collections(collections) or any(p in ("", ".", "..") for p in parts) \
+            or "\\" in relpath or "\0" in relpath:
+        raise FileNotFoundError(f"{relpath}: not an exact file in a collection that allows named files")
+    current = Path(roms)
+    for part in parts:
+        current = current / part
+        st = os.lstat(current)               # raises FileNotFoundError when absent
+        if stat.S_ISLNK(st.st_mode):
+            raise FileNotFoundError(f"{relpath}: a symbolic link on the way is never followed")
+    if not stat.S_ISREG(st.st_mode):
+        raise FileNotFoundError(f"{relpath}: not a regular file")
+    return current

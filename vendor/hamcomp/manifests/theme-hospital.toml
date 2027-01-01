@@ -1,0 +1,31 @@
+# Theme Hospital (Bullfrog, 1997) through CorsixTH 0.70.3. The data is the owner's eXoDOS copy, read as one exact named
+# file (owner decision 7, 2026-12-31); hamComp never lists or walks the eXoDOS collection.
+id = "theme-hospital"
+name = "Theme Hospital"
+platform = "dos"
+kind = "port"
+stability = "stable"
+tags = ["management", "simulation", "bullfrog"]
+
+[upstream]
+repo = "CorsixTH/CorsixTH"
+
+[recipe]
+route = "nix"
+attr = "package"
+
+[[rom]]
+name = "Theme Hospital (eXoDOS 6.04)"
+region = "DOS"
+sha1 = ["6854cea03711332045a16801d700e24109674c33"]
+size = 225271890
+named = "eXoDOS/eXo/eXoDOS/Theme Hospital (1997).zip"
+
+[runtime]
+entrypoint = "bin/theme-hospital"
+args = ["{rom}"]
+rom_target = "theme-hospital.zip"
+
+[smoke]
+seconds = 60
+window = "CorsixTH"

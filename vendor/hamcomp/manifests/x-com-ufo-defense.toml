@@ -1,0 +1,31 @@
+# X-COM: UFO Defense (MicroProse, 1994) through OpenXcom. The data is the owner's eXoDOS copy, read as one exact named
+# file (owner decision 7, 2026-12-31); hamComp never lists or walks the eXoDOS collection.
+id = "x-com-ufo-defense"
+name = "X-COM: UFO Defense"
+platform = "dos"
+kind = "port"
+stability = "stable"
+tags = ["strategy", "tactics", "microprose"]
+
+[upstream]
+repo = "OpenXcom/OpenXcom"
+
+[recipe]
+route = "nix"
+attr = "package"
+
+[[rom]]
+name = "X-COM: UFO Defense (eXoDOS 6.04)"
+region = "DOS"
+sha1 = ["edc2133ffab4f62988d44564be359d511e00d92e"]
+size = 52779494
+named = "eXoDOS/eXo/eXoDOS/X-COM - UFO Defense (1994).zip"
+
+[runtime]
+entrypoint = "bin/x-com-ufo-defense"
+args = ["{rom}"]
+rom_target = "x-com-ufo-defense.zip"
+
+[smoke]
+seconds = 45
+window = "OpenXcom"

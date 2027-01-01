@@ -97,9 +97,9 @@ def scan(roms: Path, cache_path: Path, *, logical_root: Path | None = None) -> d
     if not isinstance(cache, dict):
         cache = {}
     fresh: dict[str, dict] = {}
-    for _collection, entry in asset_roots.walk(roms):
+    for collection, entry in asset_roots.walk(roms):
         path = Path(entry.path)
-        if path.suffix.lower() not in ROM_SUFFIXES:
+        if not asset_roots.scannable(collection, path, ROM_SUFFIXES):
             continue
         stat = path.stat()
         key = str(logical_root / path.relative_to(roms)) if logical_root else str(path)

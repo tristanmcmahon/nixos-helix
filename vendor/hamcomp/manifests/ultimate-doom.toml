@@ -1,0 +1,31 @@
+# The Ultimate DOOM (id Software, 1995) through Crispy Doom 7.2. The data is the owner's eXoDOS copy, read as one exact
+# named file (owner decision 7, 2026-12-31); hamComp never lists or walks the eXoDOS collection.
+id = "ultimate-doom"
+name = "The Ultimate DOOM"
+platform = "dos"
+kind = "port"
+stability = "stable"
+tags = ["fps", "id-software", "doom"]
+
+[upstream]
+repo = "fabiangreffrath/crispy-doom"
+
+[recipe]
+route = "nix"
+attr = "package"
+
+[[rom]]
+name = "The Ultimate DOOM (eXoDOS 6.04)"
+region = "DOS"
+sha1 = ["9e8671a92b56e4f85d6c99cc52e0c349de7864df"]
+size = 5932748
+named = "eXoDOS/eXo/eXoDOS/Ultimate DOOM, The (1995).zip"
+
+[runtime]
+entrypoint = "bin/ultimate-doom"
+args = ["{rom}"]
+rom_target = "ultimate-doom.zip"
+
+[smoke]
+seconds = 30
+window = "Crispy Doom"
