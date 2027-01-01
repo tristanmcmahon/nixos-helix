@@ -1,0 +1,31 @@
+# Quake (id Software, 1996) through Ironwail. The data is the owner's eXoDOS copy, read as one exact named file (owner
+# decision 7, 2026-12-31); hamComp never lists or walks the eXoDOS collection.
+id = "quake"
+name = "Quake"
+platform = "dos"
+kind = "port"
+stability = "stable"
+tags = ["fps", "id-software", "quake"]
+
+[upstream]
+repo = "andrei-drexler/ironwail"
+
+[recipe]
+route = "nix"
+attr = "package"
+
+[[rom]]
+name = "Quake (eXoDOS 6.04)"
+region = "DOS"
+sha1 = ["e1816208330c06e63bcd3428adafb4a63d6a511b"]
+size = 617345674
+named = "eXoDOS/eXo/eXoDOS/Quake (1996).zip"
+
+[runtime]
+entrypoint = "bin/quake"
+args = ["{rom}"]
+rom_target = "quake.zip"
+
+[smoke]
+seconds = 60
+window = "Ironwail"

@@ -1,0 +1,323 @@
+id = "cannonball-outrun"
+name = "OutRun (Cannonball engine)"
+platform = "arcade-outrun"
+kind = "enhancement"
+stability = "experimental"
+tags = ["arcade", "racing", "sega", "cannonball"]
+
+[upstream]
+repo = "djyt/cannonball"
+
+# Cannonball is not in Nixpkgs: recipes/cannonball-outrun.nix builds it from
+# a pinned upstream tag (v0.34). No ROM in the store.
+[recipe]
+route = "nix"
+
+# The OutRun Revision B arcade ROM set djyt/cannonball's own roms/roms.txt
+# and src/main/roms.cpp require, individually, cross-checked against
+# mamedev/mame's src/mame/sega/segaorun.cpp ROM_START( outrun ) -- every
+# CRC32 in Cannonball's own source matches that MAME listing file-for-file,
+# and the SHA1s below are MAME's own published values for those same
+# files. Not from any local archive, MAME install or the NAS: these are all
+# from the two projects' own public source repositories. All 31 are
+# required together, each under its own `target` (its real filename): this
+# is a multi-file [[rom]] set, provisioned and verified as a set by
+# game.py's provision_rom_set, scoped strictly to this manifest's own
+# OutRun-Arcade collection. The owner still places the complete set
+# directly into OutRun-Arcade/ themselves; nothing here downloads one.
+
+# maincpu (68000 program, interleaved)
+[[rom]]
+name = "OutRun (Revision B) -- Main CPU 1"
+region = "World"
+sha1 = ["31e870f307f44eb4f293b607123b623beee2bc3c"]
+size = 65536
+archive = ["OutRun-Arcade/epr-10380b.133"]
+target = "epr-10380b.133"
+
+[[rom]]
+name = "OutRun (Revision B) -- Main CPU 2"
+region = "World"
+sha1 = ["69236cf9f27691dee290c79db1fc9b5e73ea77d7"]
+size = 65536
+archive = ["OutRun-Arcade/epr-10382b.118"]
+target = "epr-10382b.118"
+
+[[rom]]
+name = "OutRun (Revision B) -- Main CPU 3"
+region = "World"
+sha1 = ["bf3ff05bbf81bdd44567f3b9bb4919ed4a499624"]
+size = 65536
+archive = ["OutRun-Arcade/epr-10381b.132"]
+target = "epr-10381b.132"
+
+[[rom]]
+name = "OutRun (Revision B) -- Main CPU 4"
+region = "World"
+sha1 = ["1970895145ad8b5735f66ed8c837d9d453ce9b23"]
+size = 65536
+archive = ["OutRun-Arcade/epr-10383b.117"]
+target = "epr-10383b.117"
+
+# subcpu (second 68000, interleaved)
+[[rom]]
+name = "OutRun (Revision B) -- Sub CPU 1"
+region = "World"
+sha1 = ["f715bde96c73ed47035acf5a41630fdeb41bb2f9"]
+size = 65536
+archive = ["OutRun-Arcade/epr-10327a.76"]
+target = "epr-10327a.76"
+
+[[rom]]
+name = "OutRun (Revision B) -- Sub CPU 2"
+region = "World"
+sha1 = ["57d5219bd0e2fd886217e37e8773fd76be9b40eb"]
+size = 65536
+archive = ["OutRun-Arcade/epr-10329a.58"]
+target = "epr-10329a.58"
+
+[[rom]]
+name = "OutRun (Revision B) -- Sub CPU 3"
+region = "World"
+sha1 = ["a4e3cfca4d803e72bc4fcf91ab00e21bf3f8959f"]
+size = 65536
+archive = ["OutRun-Arcade/epr-10328a.75"]
+target = "epr-10328a.75"
+
+[[rom]]
+name = "OutRun (Revision B) -- Sub CPU 4"
+region = "World"
+sha1 = ["2136c9572e26b7ae6de402c0cd53174407cc6018"]
+size = 65536
+archive = ["OutRun-Arcade/epr-10330a.57"]
+target = "epr-10330a.57"
+
+# gfx1 (tiles)
+[[rom]]
+name = "OutRun (Revision B) -- Tiles 1"
+region = "World"
+sha1 = ["b3480714b11fc49b449660431f85d4ba92f799ba"]
+size = 32768
+archive = ["OutRun-Arcade/opr-10268.99"]
+target = "opr-10268.99"
+
+[[rom]]
+name = "OutRun (Revision B) -- Tiles 2"
+region = "World"
+sha1 = ["e3477961d19e694c97643066534a1f720e0c4327"]
+size = 32768
+archive = ["OutRun-Arcade/opr-10232.102"]
+target = "opr-10232.102"
+
+[[rom]]
+name = "OutRun (Revision B) -- Tiles 3"
+region = "World"
+sha1 = ["a7e0143dee5a47e679fd5155e58e717813912692"]
+size = 32768
+archive = ["OutRun-Arcade/opr-10267.100"]
+target = "opr-10267.100"
+
+[[rom]]
+name = "OutRun (Revision B) -- Tiles 4"
+region = "World"
+sha1 = ["8e1237b640a6f26bdcbfd5e201dadb2687c4febb"]
+size = 32768
+archive = ["OutRun-Arcade/opr-10231.103"]
+target = "opr-10231.103"
+
+[[rom]]
+name = "OutRun (Revision B) -- Tiles 5"
+region = "World"
+sha1 = ["09164e858ebeedcff4d389524ddf89e7c216dcae"]
+size = 32768
+archive = ["OutRun-Arcade/opr-10266.101"]
+target = "opr-10266.101"
+
+[[rom]]
+name = "OutRun (Revision B) -- Tiles 6"
+region = "World"
+sha1 = ["03697b892f911177968aa40de6c5f464eb0258e7"]
+size = 32768
+archive = ["OutRun-Arcade/opr-10230.104"]
+target = "opr-10230.104"
+
+# segaic16road (road graphics, 2 identical ROMs)
+[[rom]]
+name = "OutRun (Revision B) -- Road 1"
+region = "World"
+sha1 = ["a554d4b68e71861a0d0da4d031b3b811b246f082"]
+size = 32768
+archive = ["OutRun-Arcade/opr-10185.11"]
+target = "opr-10185.11"
+
+[[rom]]
+name = "OutRun (Revision B) -- Road 2"
+region = "World"
+sha1 = ["a554d4b68e71861a0d0da4d031b3b811b246f082"]
+size = 32768
+archive = ["OutRun-Arcade/opr-10186.47"]
+target = "opr-10186.47"
+
+# sprites (interleaved x4, two banks)
+[[rom]]
+name = "OutRun (Revision B) -- Sprites 1"
+region = "World"
+sha1 = ["21320f945f7c8e990c97c9b1232a0f4b6bd00f8f"]
+size = 131072
+archive = ["OutRun-Arcade/mpr-10371.9"]
+target = "mpr-10371.9"
+
+[[rom]]
+name = "OutRun (Revision B) -- Sprites 2"
+region = "World"
+sha1 = ["3a9ce8547cd43b7b04abddf9a9ab5634e0bbfaba"]
+size = 131072
+archive = ["OutRun-Arcade/mpr-10373.10"]
+target = "mpr-10373.10"
+
+[[rom]]
+name = "OutRun (Revision B) -- Sprites 3"
+region = "World"
+sha1 = ["e5d8c67e020608edd24ba87b7687b2ac2483ee7f"]
+size = 131072
+archive = ["OutRun-Arcade/mpr-10375.11"]
+target = "mpr-10375.11"
+
+[[rom]]
+name = "OutRun (Revision B) -- Sprites 4"
+region = "World"
+sha1 = ["9f7210cb4153ac9029a785dcd4b45f4513a4b008"]
+size = 131072
+archive = ["OutRun-Arcade/mpr-10377.12"]
+target = "mpr-10377.12"
+
+[[rom]]
+name = "OutRun (Revision B) -- Sprites 5"
+region = "World"
+sha1 = ["a3746a2da077a8df4932348f650a061f413e8430"]
+size = 131072
+archive = ["OutRun-Arcade/mpr-10372.13"]
+target = "mpr-10372.13"
+
+[[rom]]
+name = "OutRun (Revision B) -- Sprites 6"
+region = "World"
+sha1 = ["9c8509fbed170b4ac74c169da573393e54774f49"]
+size = 131072
+archive = ["OutRun-Arcade/mpr-10374.14"]
+target = "mpr-10374.14"
+
+[[rom]]
+name = "OutRun (Revision B) -- Sprites 7"
+region = "World"
+sha1 = ["a5f2532613f33a64441e0f75443c10ba78dccc6e"]
+size = 131072
+archive = ["OutRun-Arcade/mpr-10376.15"]
+target = "mpr-10376.15"
+
+[[rom]]
+name = "OutRun (Revision B) -- Sprites 8"
+region = "World"
+sha1 = ["4399030a155caf71f2dec7f75c4b65531ab53576"]
+size = 131072
+archive = ["OutRun-Arcade/mpr-10378.16"]
+target = "mpr-10378.16"
+
+# soundcpu (Z80)
+[[rom]]
+name = "OutRun (Revision B) -- Sound CPU"
+region = "World"
+sha1 = ["01c8a819587a66d2ee4d255656e36fa0904377b0"]
+size = 32768
+archive = ["OutRun-Arcade/epr-10187.88"]
+target = "epr-10187.88"
+
+# pcm (sound sample data)
+[[rom]]
+name = "OutRun (Revision B) -- PCM 1"
+region = "World"
+sha1 = ["417ce1d7242884640c5b14f4db8ee57cde7d085d"]
+size = 32768
+archive = ["OutRun-Arcade/opr-10193.66"]
+target = "opr-10193.66"
+
+[[rom]]
+name = "OutRun (Revision B) -- PCM 2"
+region = "World"
+sha1 = ["686bdf44d45c1d6002622f6658f037735382f3e0"]
+size = 32768
+archive = ["OutRun-Arcade/opr-10192.67"]
+target = "opr-10192.67"
+
+[[rom]]
+name = "OutRun (Revision B) -- PCM 3"
+region = "World"
+sha1 = ["7c9027416d4122791ba53782fe2230cf02b7d506"]
+size = 32768
+archive = ["OutRun-Arcade/opr-10191.68"]
+target = "opr-10191.68"
+
+[[rom]]
+name = "OutRun (Revision B) -- PCM 4"
+region = "World"
+sha1 = ["a3c581d2b438630d0d4c39481dcfd85681c9f889"]
+size = 32768
+archive = ["OutRun-Arcade/opr-10190.69"]
+target = "opr-10190.69"
+
+[[rom]]
+name = "OutRun (Revision B) -- PCM 5"
+region = "World"
+sha1 = ["f467a6b807694d5832a985f5381c170d24aaee4e"]
+size = 32768
+archive = ["OutRun-Arcade/opr-10189.70"]
+target = "opr-10189.70"
+
+[[rom]]
+name = "OutRun (Revision B) -- PCM 6"
+region = "World"
+sha1 = ["f70dd3a6362c314adef313b064102f7a250401c8"]
+size = 32768
+archive = ["OutRun-Arcade/opr-10188.71"]
+target = "opr-10188.71"
+
+# Cannonball only takes a ROM/resource directory through its own config.xml
+# (-cfgfile is the only relevant CLI flag); the wrapper in
+# recipes/cannonball-outrun.nix bridges this to hamComp's {romdir} itself.
+# [runtime].rom_target (distinct from each [[rom]] entry's own `target`
+# above) names one of the 31 files purely to satisfy manifest.py's
+# requirement for unlocking the {romdir} placeholder in [runtime].env --
+# the actual provisioning of the complete set is driven by the per-entry
+# `target` fields above, via game.py's provision_rom_set, not by this.
+[runtime]
+entrypoint = "bin/cannonball"
+rom_target = "epr-10187.88"
+env = { HAMCOMP_ROM_DIR = "{romdir}" }
+
+[smoke]
+seconds = 20
+window = "Cannonball"
+# No saves_any: Cannonball writes hiscores.xml only after a player enters initials
+# for a new high score (src/main/engine/ohiscore.cpp, STATE_DONE), which an unattended
+# 20 s smoke that ends with kill -9 can never do. The window check is the evidence.
+
+[controller]
+version = 1
+models = ["dualsense", "dualsense-edge"]
+deadzone = 0.1
+rumble = true
+trigger_deadzone = 0.05
+
+# Runtime profiles (owner direction 2026-12-31): the same verified build, two configurations. The Arcade
+# profile is the curatorial control for "does 60 fps change the handling?"; it is still Cannonball (a
+# community engine), so it is not the vanilla edition. Each non-default profile keeps its own saves.
+[[profile]]
+id = "helix"
+label = "Helix: 60 fps, widescreen, high resolution"
+default = true
+env = { CANNONBALL_FPS = "2", CANNONBALL_WIDESCREEN = "1", CANNONBALL_HIRES = "1", CANNONBALL_FIXBUGS = "1" }
+
+[[profile]]
+id = "arcade"
+label = "Arcade reference: original timing, 4:3, original bugs"
+env = { CANNONBALL_FPS = "1", CANNONBALL_WIDESCREEN = "0", CANNONBALL_HIRES = "0", CANNONBALL_FIXBUGS = "0", CANNONBALL_FPS_COUNTER = "0" }

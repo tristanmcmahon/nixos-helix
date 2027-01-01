@@ -28,7 +28,7 @@
   },
   "hamcomp": {
     "repository": "tristanmcmahon/hamComp",
-    "commit": "28f7829bc11b4d569d4b7d8c79e410b1407dbb12",
+    "commit": "dcafbdf978d979a1f6af74badfcd8127892baac5",
     "paths": [
       "bin/hamcomp",
       "hamcomp",

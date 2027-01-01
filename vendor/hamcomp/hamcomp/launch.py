@@ -113,6 +113,12 @@ def build_command(spec: RuntimeSpec, tree: Path, save_dir: Path, data_dir: Path,
         env["HAMCOMP_CONTROLLER_VERSION"] = str(int(spec.controller.version))
         env["HAMCOMP_CONTROLLER_DEADZONE"] = format(spec.controller.deadzone, "g")
         env["HAMCOMP_CONTROLLER_MODELS"] = ",".join(spec.controller.models)
+        if spec.controller.trigger_deadzone is not None:
+            env["HAMCOMP_CONTROLLER_TRIGGER_DEADZONE"] = format(
+                spec.controller.trigger_deadzone, "g")
+        env["HAMCOMP_CONTROLLER_PROMPTS"] = spec.controller.prompts
+        env["SDL_GAMECONTROLLER_USE_BUTTON_LABELS"] = (
+            "1" if spec.controller.prompts == "nintendo" else "0")
     env.update({k: _fill(v, values) for k, v in spec.env})
     exe = tree / spec.entrypoint
     argv = (str(exe.absolute()), *(_fill(a, values) for a in spec.args))

@@ -26,8 +26,8 @@ import sys
 import tempfile
 import tomllib
 
-from . import (evidence, inputs, launch, manifest as manifest_mod, pipeline, publish, romscan,
-               runtime, smoke, trust, verifier, worklock)
+from . import (asset_roots, evidence, inputs, launch, manifest as manifest_mod, pipeline,
+               publish, romscan, runtime, smoke, trust, verifier, worklock)
 from .paths import NAS_STATE, ROM_MOUNT, Paths
 from .recipes import SM64EX, Recipe, nix_recipe_digest, recipe_digest
 from .storage import checked_state, storage_check
@@ -176,7 +176,10 @@ def policy_digests(paths: Paths) -> dict[str, str]:
     for name in names:
         m = manifest_game(paths, name)
         if m is not None and m.route == "nix" and m.entrypoint and name not in RECIPES:
-            digests[name] = nix_recipe_digest(recipe_file(paths, name), m.attr, m.entrypoint)
+            try:
+                digests[name] = nix_recipe_digest(recipe_file(paths, name), m.attr, m.entrypoint)
+            except ValueError as exc:  # a shared-code reference the identity cannot cover: refuse, naming the recipe
+                raise GameError(f"{name}: recipe identity refused: {exc}") from exc
     return digests
 
 
@@ -210,7 +213,36 @@ def _sandbox_ok() -> bool:
     return out.returncode == 0 and out.stdout.strip() == "true"
 
 
+def named_present(roms: Path, manifest) -> bool:
+    """A named-file definition's input is present: the exact file exists at its declared size (cheap; no hash)."""
+    try:
+        return all(r.size is None or asset_roots.named_file(roms, r.named).stat().st_size == r.size for r in manifest.roms)
+    except OSError:
+        return False
+
+
+def _named_verified(roms: Path, manifest) -> bool:
+    """Every named requirement's file exists, has its size and hashes to one of its SHA-1s (once per install)."""
+    import hashlib
+    for r in manifest.roms:
+        try:
+            p = asset_roots.named_file(roms, r.named)
+            if r.size is not None and p.stat().st_size != r.size:
+                return False
+            h = hashlib.sha1()
+            with open(p, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            if h.hexdigest() not in r.sha1:
+                return False
+        except OSError:
+            return False
+    return True
+
+
 def _rom_ok(paths: Paths, manifest) -> bool:
+    if any(r.named for r in manifest.roms):     # owner decision 7: the exact named file, hashed before PASS is recorded
+        return _named_verified(paths.roms, manifest)
     index = romscan.sha1_index(romscan.load_inventory(paths.state / "inventory" / "inventory.json"))
     for requirement in manifest.roms:
         for sha1 in requirement.sha1:
@@ -374,20 +406,20 @@ def _install_nix(paths: Paths, game: str, manifest, attended: bool = True) -> di
 
 
 def _smoke_rom_supplier(paths: Paths, manifest):
-    """For a definition with a runtime ROM: write a verified copy for the smoke to use."""
-    if manifest.rom_target is None:
+    """For a definition with a runtime ROM: write a verified copy (or, for a multi-file set,
+    every declared file) for the smoke to use."""
+    multi = any(r.target is not None for r in manifest.roms)
+    if not multi and manifest.rom_target is None:
         return None
-    sha1s = [h for r in manifest.roms for h in r.sha1]
-
     def supply(directory: Path, name: str) -> None:
-        for source in _rom_sources(paths, manifest):
-            try:
-                inputs.provision_rom(source, sha1s, directory, name)
-                return
-            except inputs.InputError:
-                continue
-        raise GameError(f"{_needs(manifest.roms[0])}; no archive file verified for the smoke. "
-                        "Nothing was downloaded.")
+        # smoke.py always calls with name=plan.rom_target (one file); for a multi-file set
+        # that name is just one of the declared targets, so staging the whole declared set
+        # into the same directory satisfies the caller without smoke.py knowing the
+        # difference -- see provision_rom_set's own scoping and per-file error contract.
+        if multi:
+            provision_rom_set(paths, manifest, directory)
+            return
+        _provision_single(paths, manifest, directory, name)
     return supply
 
 
@@ -564,7 +596,9 @@ def production_snapshot(paths: Paths, now: datetime | None = None, *, workspace_
     games: dict[str, dict] = {}
     for m in sorted(manifests, key=lambda m: m.id):
         wanted = [h for r in m.roms for h in r.sha1]
-        if hashed is not None and any(h in hashed for h in wanted):
+        if any(r.named for r in m.roms):        # named file: present at its size (SHA-1 is checked at install/launch)
+            rom = "matched" if named_present(paths.roms, m) else "missing"
+        elif hashed is not None and any(h in hashed for h in wanted):
             rom = "matched"
         elif hashed is not None and complete:
             rom = "missing"
@@ -594,12 +628,18 @@ def production_snapshot(paths: Paths, now: datetime | None = None, *, workspace_
             blocker = "not independently verified" if verified is False else "candidate evidence unreadable"
         else:
             blocker = "awaiting owner acceptance"
+        profile = getattr(m, "controller", None)
+        controller = (None if profile is None else
+                      {"version": int(profile.version), "models": [str(x) for x in profile.models],
+                       "deadzone": float(profile.deadzone), "rumble": bool(profile.rumble)})
         games[m.id] = {"name": m.name, "platform": m.platform,
                        "route": getattr(m, "route", "source"), "recipe": recipe, "rom": rom,
                        "candidate": candidate, "verified": verified, "published": version,
                        "saves": _save_count(paths.state, m.id), "stage": stage, "blocker": blocker,
                        "controller_profile": (m.controller.version
-                                              if getattr(m, "controller", None) else None)}
+                                              if getattr(m, "controller", None) else None),
+                       "controller": controller,
+                       "controller_missing": bool(getattr(m, "entrypoint", None) and profile is None)}
 
     workspace = None
     if workspace_ok:
@@ -672,6 +712,25 @@ def _remove_stale_rom_dirs(base: Path) -> None:
         shutil.rmtree(entry, ignore_errors=True)
 
 
+def _provision_single(checked: Paths, manifest, directory: Path, name: str) -> Path:
+    """One runtime input for a definition: a named exact file (owner decision 7), verified and optionally extracted,
+    or a ROM found through the hashed inventory. Raises GameError naming what is missing."""
+    req = manifest.roms[0]
+    if req.named:
+        try:
+            source = asset_roots.named_file(checked.roms, req.named)
+            return inputs.provision_named(source, req.sha1, req.size, directory, name)
+        except (OSError, inputs.InputError) as exc:
+            raise GameError(f"needs {req.name} ({req.named}): {exc}. Nothing was downloaded.") from exc
+    sha1s = [h for r in manifest.roms for h in r.sha1]
+    for source in _rom_sources(checked, manifest):
+        try:
+            return inputs.provision_rom(source, sha1s, directory, name)
+        except inputs.InputError:
+            continue
+    raise GameError(f"{_needs(req)}; no archive file verified. Nothing was downloaded.")
+
+
 def _rom_sources(checked: Paths, manifest) -> list[Path]:
     index = romscan.sha1_index(romscan.load_inventory(
         checked.state / "inventory" / "inventory.json"))
@@ -680,6 +739,62 @@ def _rom_sources(checked: Paths, manifest) -> list[Path]:
         for sha1 in requirement.sha1:
             sources.extend(checked.roms / rel for rel in index.get(sha1, []))
     return sources
+
+
+def _rom_set_collection(manifest):
+    """The one registered hash collection a multi-file [[rom]] set belongs to, or None for a
+    manifest that doesn't use one (the original, unchanged single-target model below)."""
+    targeted = [r for r in manifest.roms if r.target is not None]
+    if not targeted:
+        return None
+    # manifest.py already requires every targeted entry to share one collection and that it
+    # be registered (_archive_glob), so this lookup cannot fail.
+    name = targeted[0].archive[0].split("/", 1)[0]
+    return next(c for c in asset_roots.hashable() if c.directory == name)
+
+
+def _rom_set_candidates(checked: Paths, collection) -> dict[str, Path]:
+    """{sha1: path} for every regular file directly in this one registered collection.
+
+    asset_roots.walk's own collections= filter: this never opens any other collection, and
+    never MAME, which asset_roots never registers at all -- scoping is structural, not a
+    convention this function has to get right on its own.
+    """
+    found: dict[str, Path] = {}
+    for _collection, entry in asset_roots.walk(checked.roms, collections=(collection,)):
+        path = Path(entry.path)
+        digest = romscan.hash_file(path)
+        if digest:
+            found.setdefault(digest, path)
+    return found
+
+
+def provision_rom_set(checked: Paths, manifest, directory: Path) -> dict[str, Path]:
+    """Provision every file of a multi-file [[rom]] set (e.g. an arcade board) into
+    ``directory``, each under its own declared ``target`` name.
+
+    A missing or wrong-hash file raises naming that specific requirement, never a generic
+    failure. Unlike the single-target path, nothing here is matched against more than one
+    collection, and nothing outside the declared targets is ever copied: nowhere does this
+    read the collection's own directory listing except to look up a requirement's own sha1.
+    """
+    collection = _rom_set_collection(manifest)
+    if collection is None:
+        raise GameError(f"{manifest.id}: manifest has no multi-file [[rom]] set")
+    candidates = _rom_set_candidates(checked, collection)
+    staged: dict[str, Path] = {}
+    for requirement in manifest.roms:
+        if requirement.target is None:
+            continue
+        source = next((candidates[h] for h in requirement.sha1 if h in candidates), None)
+        if source is None:
+            raise GameError(
+                f"{manifest.id}: {requirement.name} ({requirement.target}) not found in "
+                f"{collection.directory}/ -- missing, or present with the wrong hash. "
+                "Nothing was downloaded.")
+        staged[requirement.target] = inputs.provision_rom(
+            source, requirement.sha1, directory, requirement.target)
+    return staged
 
 
 def _run_child(argv, env, cwd) -> int:
@@ -750,7 +865,27 @@ def _candidate_run_tree(paths: Paths, game: str, manifest, saves_root: Path, *, 
     return tree
 
 
-def _play_manifest(paths: Paths, game: str, spec, manifest, *, dry_run: bool):
+def select_profile(manifest, name: str | None):
+    """The profile to run (None when the manifest declares none). No name means the default; an unknown name is refused."""
+    profiles = getattr(manifest, "profiles", ()) or ()
+    if not profiles:
+        if name is not None:
+            raise GameError(f"{manifest.id} declares no profiles")
+        return None
+    if name is None:
+        return next(p for p in profiles if p.default)
+    found = next((p for p in profiles if p.id == name), None)
+    if found is None:
+        raise GameError(f"unknown profile {name!r}; {manifest.id} offers: {', '.join(p.id for p in profiles)}")
+    return found
+
+
+def profile_save_name(game: str, profile) -> str:
+    """The save directory name: the game's own for the default profile, a separate one for every other profile."""
+    return game if profile is None or profile.default else f"{game}@{profile.id}"
+
+
+def _play_manifest(paths: Paths, game: str, spec, manifest, *, dry_run: bool, profile=None):
     """Copy the ROM in, run the game as a child, remove the copy however it ends."""
     base = Path(os.environ.get("XDG_RUNTIME_DIR") or paths.workspace)
     rom_dir = base / f"hamcomp-rom-{game}-{os.getpid()}"
@@ -780,36 +915,54 @@ def _play_manifest(paths: Paths, game: str, spec, manifest, *, dry_run: bool):
                     # can play it before accepting (accept requires saves from a real play).
                     tree = _candidate_run_tree(paths, game, manifest, saves_root, dry_run=dry_run)
                     version, origin = tree.name, "candidate (awaiting your acceptance)"
+                save_name = profile_save_name(game, profile)
+                if not dry_run:
+                    (saves_root / save_name).mkdir(parents=True, exist_ok=True)
                 argv, env, cwd = launch.build_command(
-                    spec, tree, saves_root / game, launch.data_dir_for(saves_root, game), rom_dir)
+                    spec, tree, saves_root / save_name, launch.data_dir_for(saves_root, save_name), rom_dir)
+                if profile is not None:
+                    clash = sorted(set(dict(profile.env)) & set(env))
+                    if clash:                             # parse-time checks make this unreachable; refuse, never override
+                        raise GameError(f"profile {profile.id} would override {', '.join(clash)}")
+                    env.update(dict(profile.env))
+                    env["HAMCOMP_PROFILE"] = profile.id
             except launch.LaunchError as exc:
                 raise GameError(str(exc)) from exc
             first = manifest.roms[0]
-            sources = _rom_sources(checked, manifest)
-            if not sources:
-                raise GameError(f"needs {first.name} ({first.region}, sha1 {first.sha1[0]}); "
-                                "no matching file in the ROM archive. Nothing was downloaded.")
-            print(f"{game} {version[:12]} ({origin})\nsaves: {saves_root / game}",
-                  file=sys.stderr)
+            multi = any(r.target is not None for r in manifest.roms)
+            if multi:
+                collection = _rom_set_collection(manifest)
+                candidates = _rom_set_candidates(checked, collection)
+                missing = next((r for r in manifest.roms
+                               if r.target is not None and not any(h in candidates for h in r.sha1)),
+                              None)
+                if missing is not None:
+                    raise GameError(
+                        f"needs {missing.name} ({missing.target}); not found in "
+                        f"{collection.directory}/. Nothing was downloaded.")
+            elif first.named:
+                if not named_present(checked.roms, manifest):
+                    raise GameError(f"needs {first.name} ({first.named}) at its declared size. Nothing was downloaded.")
+            else:
+                sources = _rom_sources(checked, manifest)
+                if not sources:
+                    raise GameError(f"needs {first.name} ({first.region}, sha1 {first.sha1[0]}); "
+                                    "no matching file in the ROM archive. Nothing was downloaded.")
+            print(f"{game} {version[:12]} ({origin})" + (f" profile {profile.id}" if profile else "")
+                  + f"\nsaves: {saves_root / profile_save_name(game, profile)}", file=sys.stderr)
             if dry_run:
                 print(" ".join(argv), file=sys.stderr)
                 return argv
-            sha1s = [h for r in manifest.roms for h in r.sha1]
             if rom_dir.exists() or rom_dir.is_symlink():   # our own pid: a leftover, not a live run
                 shutil.rmtree(rom_dir, ignore_errors=True)
             base.mkdir(parents=True, exist_ok=True)
             rom_dir.mkdir(mode=0o700)
             made = True
             os.chmod(rom_dir, 0o700)
-            for source in sources:
-                try:
-                    inputs.provision_rom(source, sha1s, rom_dir, spec.rom_target)
-                    break
-                except inputs.InputError:
-                    continue
+            if multi:
+                provision_rom_set(checked, manifest, rom_dir)
             else:
-                raise GameError(f"needs {first.name} ({first.region}, sha1 {first.sha1[0]}); "
-                                "no archive file verified. Nothing was downloaded.")
+                _provision_single(checked, manifest, rom_dir, spec.rom_target)
         return _run_child(argv, {**_play_env(), **env}, cwd)
     finally:
         if made:
@@ -820,14 +973,18 @@ _CONTROLLER_ENV = ("SDL_JOYSTICK_HIDAPI_PS5", "SDL_JOYSTICK_HIDAPI_PS5_RUMBLE",
                    "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD",
                    "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "SDL_JOYSTICK_HIDAPI_STEAM",
                    "HAMCOMP_CONTROLLER_VERSION", "HAMCOMP_CONTROLLER_DEADZONE",
-                   "HAMCOMP_CONTROLLER_MODELS")
+                   "HAMCOMP_CONTROLLER_MODELS", "HAMCOMP_CONTROLLER_PROMPTS",
+                   "HAMCOMP_CONTROLLER_TRIGGER_DEADZONE",
+                   "SDL_GAMECONTROLLER_USE_BUTTON_LABELS")
 
 
 def _direct_env(command_env: dict[str, str], manifest) -> dict[str, str]:
     """Exec env for the source-route direct path.
 
     The caller's play env, the definition's own run_env keys, and, when the
-    definition has a [controller] profile, the SDL_* keys it produces. The
+    definition has a [controller] profile, the SDL_* and HAMCOMP_CONTROLLER_*
+    keys it produces (including prompts, button labels and, only when set, the
+    trigger dead zone, since build_command omits that key otherwise). The
     direct path keeps the caller's HOME, so build_command's HOME and
     XDG_DATA_HOME are never forwarded (unless the definition sets them itself).
     A run_env value wins over a profile default because build_command applied it last.
@@ -837,7 +994,7 @@ def _direct_env(command_env: dict[str, str], manifest) -> dict[str, str]:
     return {**_play_env(), **{k: command_env[k] for k in keys}}
 
 
-def play(paths: Paths, game: str, *, dry_run: bool = False):
+def play(paths: Paths, game: str, *, dry_run: bool = False, profile: str | None = None):
     """Verify, then run the game. Saves live on the NAS.
 
     A Nix-route game gets its ROM copied in per launch and runs as a child; a
@@ -853,7 +1010,9 @@ def play(paths: Paths, game: str, *, dry_run: bool = False):
             if spec is None:
                 raise GameError("unknown game")
             raise GameError("manifest game has no rom_target; nothing to supply at runtime")
-        return _play_manifest(paths, game, spec, manifest, dry_run=dry_run)
+        return _play_manifest(paths, game, spec, manifest, dry_run=dry_run, profile=select_profile(manifest, profile))
+    if profile is not None:
+        raise GameError(f"{game} declares no profiles")
     manifest = definition(paths, game, require_smoke=False)
     with checked_state(paths) as checked:       # NAS identity is verified before use
         library = checked.state / "library"

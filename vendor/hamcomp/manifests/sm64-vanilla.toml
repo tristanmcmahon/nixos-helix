@@ -1,0 +1,43 @@
+id = "sm64-vanilla"
+name = "Super Mario 64 · Vanilla (N64 emulation)"
+platform = "n64"
+kind = "emulation"
+stability = "experimental"
+tags = ["mario", "platformer", "vanilla", "ares"]
+
+# The vanilla edition (Solemnace C13): the North American 1.0 cartridge exactly as released, executed on accurate
+# emulation. Not the sm64ex port (a separate, enhanced native experience). See docs/vanilla-emulation-route.md.
+[upstream]
+repo = "ares-emulator/ares"
+
+# ares 148 from Helix's pinned Nixpkgs behind the shared emulator route (recipes/lib/ares-route.nix); no ROM in
+# the store.
+[recipe]
+route = "nix"
+attr = "package"
+
+[[rom]]
+name = "Super Mario 64"
+region = "US"
+sha1 = ["9bef1128717f958171a4afac3ed78ee2bb4e86ce"]
+size = 8388608
+archive = ["N64/Super_Mario_64_(U)*", "N64/Super Mario 64 (U)*"]
+
+# hamComp copies the verified cartridge in per launch as super-mario-64.z64 (ares titles its window after it) and
+# removes it after exit. Settings and saves live in this edition's own save directory (HOME/ares).
+[runtime]
+entrypoint = "bin/sm64-vanilla"
+args = ["{rom}"]
+rom_target = "super-mario-64.z64"
+
+# The smoke proves ares starts with the cartridge, opens its window for it and stays up, under software rendering.
+# It cannot prove the picture or the feel: that is the owner's first play.
+[smoke]
+seconds = 30
+window = "super-mario-64"
+
+[controller]
+version = 1
+models = ["dualsense", "dualsense-edge"]
+deadzone = 0.1
+rumble = false

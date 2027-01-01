@@ -1,0 +1,31 @@
+# Duke Nukem 3D: Atomic Edition (3D Realms, 1996) through EDuke32. The data is the owner's eXoDOS copy, read as one
+# exact named file (owner decision 7, 2026-12-31); hamComp never lists or walks the eXoDOS collection.
+id = "duke-nukem-3d"
+name = "Duke Nukem 3D: Atomic Edition"
+platform = "dos"
+kind = "port"
+stability = "stable"
+tags = ["fps", "3d-realms", "build-engine"]
+
+[upstream]
+repo = "terminx/eduke32"
+
+[recipe]
+route = "nix"
+attr = "package"
+
+[[rom]]
+name = "Duke Nukem 3D: Atomic Edition (eXoDOS 6.04)"
+region = "DOS"
+sha1 = ["52a1657144fb686e21b4653ae8100eddb5142afd"]
+size = 702053536
+named = "eXoDOS/eXo/eXoDOS/Duke Nukem 3D - Atomic Edition (1996).zip"
+
+[runtime]
+entrypoint = "bin/duke-nukem-3d"
+args = ["{rom}"]
+rom_target = "duke-nukem-3d.zip"
+
+[smoke]
+seconds = 30
+window = "EDuke32"

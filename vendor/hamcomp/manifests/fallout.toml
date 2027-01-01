@@ -1,0 +1,31 @@
+# Fallout (Interplay, 1997) through fallout-ce. The data is the owner's eXoDOS copy, read as one exact named file (owner
+# decision 7, 2026-12-31); hamComp never lists or walks the eXoDOS collection.
+id = "fallout"
+name = "Fallout"
+platform = "dos"
+kind = "port"
+stability = "stable"
+tags = ["rpg", "interplay", "post-apocalyptic"]
+
+[upstream]
+repo = "alexbatalov/fallout1-ce"
+
+[recipe]
+route = "nix"
+attr = "package"
+
+[[rom]]
+name = "Fallout (eXoDOS 6.04)"
+region = "DOS"
+sha1 = ["90a0dc79269c985a412d78f5ff153e625b00feb7"]
+size = 1223041686
+named = "eXoDOS/eXo/eXoDOS/Fallout (1997).zip"
+
+[runtime]
+entrypoint = "bin/fallout"
+args = ["{rom}"]
+rom_target = "fallout.zip"
+
+[smoke]
+seconds = 60
+window = "FALLOUT"

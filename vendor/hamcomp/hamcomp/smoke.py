@@ -81,6 +81,35 @@ GENERIC_XWININFO = (
     "     0x400001 (has no name): ()  1x1+-1+-1  +-1+-1\n")
 # A client window line: indented id, then its quoted name.
 _CLIENT_WINDOW = re.compile(r'^\s+0x[0-9a-fA-F]+ "(?P<name>.*)": \(')
+# A title with line breaks (The Force Engine 1.22 sets "The Force Engine  \n1.22.420\n") makes xwininfo split the client
+# line: the id and the start of the name, up to MAX_TITLE_BREAKS plain middle lines, then a line beginning with the
+# closing '": ('. Only that exact shape is rejoined (the head and middle lines joined by spaces); a middle line that could
+# be another window line, a quote or a marker leaves every line unjoined. A title can still contain text that xwininfo
+# prints as a separate window line, as before this rejoin; that gains a game nothing, since it sets its titles anyway.
+MAX_TITLE_BREAKS = 3
+_CLIENT_WINDOW_HEAD = re.compile(r'^\s+0x[0-9a-fA-F]+ "[^"]*$')
+_TITLE_MIDDLE = re.compile(r'[ -!#-~]*')          # printable, no double quote
+
+
+def _client_window_names(body: list[str]) -> list[str]:
+    names, i = [], 0
+    while i < len(body):
+        line = body[i]
+        if _CLIENT_WINDOW_HEAD.match(line):
+            for k in range(1, MAX_TITLE_BREAKS + 1):
+                if i + k >= len(body):
+                    break
+                nxt = body[i + k]
+                if nxt.startswith('": ('):
+                    line, i = " ".join([line, *body[i + 1:i + k]]) + nxt, i + k
+                    break
+                if not _TITLE_MIDDLE.fullmatch(nxt) or re.match(r"\s*0x", nxt) or nxt.startswith("hamcomp-smoke-"):
+                    break
+        m = _CLIENT_WINDOW.match(line)
+        if m:
+            names.append(m.group("name"))
+        i += 1
+    return names
 
 
 @dataclass(frozen=True)
@@ -387,7 +416,7 @@ def harness_report(log_text: str, nonce: str):
     alive = [line for line in body if re.fullmatch(r"alive=[01]", line)]
     if len(alive) != 1:
         return None
-    names = [m.group("name") for m in map(_CLIENT_WINDOW.match, body) if m]
+    names = _client_window_names(body)
     return alive[0] == "alive=1", names
 
 

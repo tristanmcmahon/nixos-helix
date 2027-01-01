@@ -51,7 +51,7 @@ def cmd_status(paths: Paths, _args) -> int:
     if index is None:
         return 2
     for m in sorted(manifests, key=lambda m: m.id):
-        status = match.evaluate(m, index)
+        status = match.evaluate(m, index, paths.roms)
         print(f"{'ready' if status.ready else 'needs-rom':10} {m.id:24} {m.platform}")
         for line in status.missing:
             print(f"           needs {line}")
@@ -165,7 +165,8 @@ def cmd_build(paths: Paths, args) -> int:
 
 
 def cmd_game(paths: Paths, args) -> int:
-    from . import game
+    from . import game, metrics
+    actor = "claude" if os.environ.get("CLAUDECODE") else "owner"   # who typed the command (metrics only, never a gate)
     if not game.known_game(paths, args.game):
         print("error: unknown game", file=sys.stderr)
         return 1
@@ -181,12 +182,18 @@ def cmd_game(paths: Paths, args) -> int:
                           "finished (or stop it: systemctl stop hamcomp-compile)", file=sys.stderr)
                     return 1
                 print(json.dumps(game.install(paths, args.game, rom=args.rom), indent=1, sort_keys=True))
+                metrics.record(paths.state, args.game, "install-staged", actor, terminal=True)
         elif args.command == "play":
-            game.play(paths, args.game, dry_run=args.dry_run)
+            if not args.dry_run:
+                metrics.record(paths.state, args.game, "launch", actor, terminal=sys.stdin.isatty())
+            game.play(paths, args.game, dry_run=args.dry_run, profile=getattr(args, "profile", None))
         elif args.command == "accept":
             import json
             print(json.dumps(game.accept(paths, args.game, approver=args.approver), indent=1))
+            metrics.record(paths.state, args.game, "accepted", "owner", terminal=sys.stdin.isatty())
     except game.GameError as exc:
+        if args.command == "install":
+            metrics.record(paths.state, args.game, "build-failed", actor, terminal=True, note=str(exc))
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0
@@ -232,9 +239,9 @@ def _playable_count(paths: Paths, reasons: dict):
             cache = {}
         logical = ROM_MOUNT if paths.production else None
         index: dict[str, list[str]] = {}
-        for _collection, found in asset_roots.walk(paths.roms):
+        for collection, found in asset_roots.walk(paths.roms):
             path = Path(found.path)
-            if path.suffix.lower() not in romscan.ROM_SUFFIXES:
+            if not asset_roots.scannable(collection, path, romscan.ROM_SUFFIXES):
                 continue
             info = path.stat()
             entry = cache.get(str(logical / path.relative_to(paths.roms)) if logical else str(path))
@@ -245,7 +252,7 @@ def _playable_count(paths: Paths, reasons: dict):
                 digest = romscan.hash_file(path)
             if isinstance(digest, str):
                 index.setdefault(digest, []).append(str(path))
-        return sum(1 for m in manifests if match.evaluate(m, index).ready)
+        return sum(1 for m in manifests if match.evaluate(m, index, paths.roms).ready)
     except (OSError, ValueError):
         reasons["playable"] = "the manifests or ROM archive could not be read"
         return None
@@ -295,6 +302,23 @@ def cmd_progress(paths: Paths, args) -> int:
     return 0
 
 
+def cmd_metrics(paths: Paths, args) -> int:
+    import json
+    from . import metrics
+    rep = metrics.report(metrics.load(paths.state))
+    if args.json:
+        print(json.dumps(rep, indent=1, sort_keys=True))
+        return 0
+    if not rep:
+        print("no preparation events recorded yet")
+    for game, m in sorted(rep.items()):
+        mins = "unknown" if m["minutes_to_first_launch"] is None else f"{m['minutes_to_first_launch']} min"
+        print(f"{game:24} first launch {mins}; owner commands {m['owner_terminal_commands']}; approvals {m['owner_approvals']}; "
+              f"interventions {m['interventions']}; unattended {m['unattended_successes']}; failures {m['failures']} "
+              f"(recovered {m['failures_recovered']}); accepted {'yes' if m['accepted'] else 'no'}")
+    return 0
+
+
 def cmd_production(paths: Paths, args) -> int:
     """Per-title production snapshot; writes only state/production/status.json with --write."""
     from . import game
@@ -338,6 +362,8 @@ def build_parser() -> argparse.ArgumentParser:
     production.add_argument("--json", action="store_true", help="print the snapshot as JSON")
     production.add_argument("--write", action="store_true",
                             help="atomically write state/production/status.json (the only write)")
+    met = sub.add_parser("metrics", help="preparation friction per game: time to first launch, owner commands, approvals")
+    met.add_argument("--json", action="store_true")
     sub.add_parser("discover", help="show configured paths")
     sub.add_parser("check", help="validate manifests")
     sub.add_parser("storage-check", help="inspect storage identities and headroom without writes")
@@ -370,6 +396,7 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--rom", type=Path, help="override the ROM found in the archive")
         if name == "play":
             sp.add_argument("--dry-run", action="store_true", help="verify and print the command only")
+            sp.add_argument("--profile", help="a named runtime profile the manifest declares (default: its default profile)")
         if name == "accept":
             sp.add_argument("--approver", required=True, help="your name; recorded in the evidence")
     pending = sub.add_parser("compile-pending",
@@ -404,7 +431,7 @@ def main(argv: list[str] | None = None, paths: Paths | None = None) -> int:
                    "candidates": cmd_candidates, "crawl": cmd_crawl,
                    "storage-check": cmd_storage_check, "build": cmd_build,
                    "install": cmd_game, "play": cmd_game, "accept": cmd_game,
-                   "progress": cmd_progress, "production": cmd_production, "inventory": cmd_inventory,
+                   "progress": cmd_progress, "production": cmd_production, "metrics": cmd_metrics, "inventory": cmd_inventory,
                    "compile-pending": cmd_compile_pending}[args.command]
         if args.command in {"status", "candidates", "crawl", "inventory"}:
             with checked_state(paths, roms=args.command in {"status", "inventory"}) as checked:
