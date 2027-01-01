@@ -16,7 +16,7 @@ let
 
     jobs:
       - name: helix-gpu
-        binary_path: ${config.hardware.nvidia.package}/bin/nvidia-smi
+        binary_path: ${config.hardware.nvidia.package.bin}/bin/nvidia-smi
         loop_mode: yes
         timeout: 10
   '';

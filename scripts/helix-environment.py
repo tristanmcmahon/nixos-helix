@@ -600,10 +600,13 @@ def parse_cpu_util(raw: dict[str, Any] | None, now: float) -> dict[str, Any]:
     data = raw.get("netdata")
     if data:
         labels, row = data["labels"], data["data"][0]
-        busy = sum(v for k, v in zip(labels[1:], row[1:]) if k != "iowait" and not k.startswith("guest"))
-        age = max(0.0, now - row[0])
-        status = "stale" if age > NETDATA_STALE_S else "ok"
-        return sig(round(busy, 1), "%", "netdata system.cpu (10 s average)", status, age)
+        counted = [v for k, v in zip(labels[1:], row[1:]) if k != "iowait" and not k.startswith("guest")]
+        # Netdata answers null for a dimension it has no point for yet (seen 1 Jan 2027 on Helix: the logger
+        # crashed on it). A partial row is not a reading: fall through to /proc/stat instead.
+        if row and row[0] is not None and counted and all(isinstance(v, (int, float)) for v in counted):
+            age = max(0.0, now - row[0])
+            status = "stale" if age > NETDATA_STALE_S else "ok"
+            return sig(round(sum(counted), 1), "%", "netdata system.cpu (10 s average)", status, age)
     stats = raw.get("proc_stat")
     if stats and len(stats) == 2:
         a, b = stats

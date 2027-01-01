@@ -1140,4 +1140,12 @@ with tempfile.TemporaryDirectory() as tmp, patch.multiple(he, **traps), patch.ob
     assert live[1]["interval_s"] <= 2 * 10.0  # real elapsed time, capped at twice the planned interval
 assert any(a[0] == "nvidia-smi" for a in ran) and any(a[0] == "loginctl" for a in ran)
 
+# Netdata can answer null for a dimension; that row is not a reading and must not crash the logger (1 Jan 2027).
+_nul = {"netdata": {"labels": ["time", "user", "system", "iowait"], "data": [[1000.0, 10.0, None, 1.0]]},
+        "proc_stat": [[0, 0, 0, 90, 0, 0, 0, 0], [10, 0, 0, 180, 0, 0, 0, 0]]}
+_u = he.parse_cpu_util(_nul, 1001.0)
+assert _u["value"] == 10.0 and "/proc/stat" in _u["source"], _u
+_u = he.parse_cpu_util({"netdata": _nul["netdata"]}, 1001.0)
+assert _u["value"] is None, _u
+
 print("helix-environment: all offline tests passed")
