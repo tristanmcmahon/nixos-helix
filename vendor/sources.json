@@ -57,5 +57,14 @@
       "scripts/native-host.py",
       "tests"
     ]
+  },
+  "hamsteam": {
+    "repository": "tristanmcmahon/hamSteam",
+    "commit": "9a6ee673f763b2b645ba22650ab5162d4039bd52",
+    "paths": [
+      "README.md",
+      "hamsteam.py",
+      "hamsteam"
+    ]
   }
 }

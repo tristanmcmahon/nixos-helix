@@ -3,19 +3,37 @@
 let
   helix = import ../config/helix.nix;
   inherit (helix) user home;
-  repo = "${home}/Projects/hamSteam";
-  entrypoint = "${repo}/hamsteam.py";
-  serviceImplementation = "${repo}/hamsteam/service.py";
+  repo = "${home}/Projects/hamSteam"; # legacy checkout: used only by the one-time unit-link cleanup below
+
+  # The code is the vendored snapshot pinned in vendor/sources.json, so what runs is an exact reviewed
+  # commit, never whatever the development checkout happens to hold. Update it with
+  # ./scripts/vendor-sync.sh hamsteam <commit>.
+  code = ../vendor/hamsteam;
+  entrypoint = "${code}/hamsteam.py";
+
+  # Policy (hamsteam.toml, overrides.toml) and runtime state live in one owner-managed root outside
+  # this public repository and outside the checkout. hamSteam already resolves this location.
+  # scripts/hamsteam-migrate-root.sh moves an existing checkout root here. Until that runs the service
+  # does nothing (ConditionPathExists), so maintenance fails safe instead of running without policy.
+  root = "${home}/.config/hamsteam";
+
+  # Attended commands use the same pinned code and root as the service.
+  hamsteamCli = pkgs.writeShellScriptBin "hamsteam" ''
+    export HAMSTEAM_ROOT="''${HAMSTEAM_ROOT:-${root}}"
+    exec ${pkgs.python3}/bin/python3 ${entrypoint} "$@"
+  '';
 in
 {
-  # nixos-helix owns hamSteam's lifecycle. hamSteam remains a separately
-  # developed checkout; this module owns when and how its quiet maintainer runs.
+  # nixos-helix owns hamSteam's lifecycle and its pinned code; this module owns when and how its quiet
+  # maintainer runs.
+  environment.systemPackages = [ hamsteamCli ];
+
   systemd.user.services.hamsteam-maintain = {
     description = "hamSteam quiet Steam storage maintenance";
 
     unitConfig = {
       ConditionUser = user;
-      ConditionPathExists = serviceImplementation;
+      ConditionPathExists = "${root}/hamsteam.toml";
     };
 
     # Let the NixOS systemd module construct PATH rather than overriding its
@@ -33,8 +51,8 @@ in
 
     serviceConfig = {
       Type = "oneshot";
-      WorkingDirectory = repo;
-      ExecStart = "${pkgs.python3}/bin/python ${entrypoint} service";
+      WorkingDirectory = root;
+      ExecStart = "${pkgs.python3}/bin/python ${entrypoint} service --root ${root}";
 
       # Storage housekeeping should always yield to interactive work and games.
       Nice = 19;
