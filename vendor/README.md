@@ -17,7 +17,7 @@ does not delete paths dropped from `paths`; remove those with `git rm`.
 To update a snapshot after the change has merged upstream:
 
 ```bash
-./scripts/vendor-sync.sh hamcade <commit>   # or hamllm, modern-bash, hamcomp, hambay, hamyak
+./scripts/vendor-sync.sh hamcade <commit>   # or hamllm, modern-bash, hamcomp, hambay, hamyak, hamsteam
 git diff vendor/
 ./scripts/dev-shell.sh --run './scripts/check.sh'
 ```
